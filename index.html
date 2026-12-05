@@ -123,13 +123,13 @@
               <h3>Cube</h3>
               <label class="field"><span>Cube</span><input id="fCube" list="cubeList" placeholder="e.g. GAN 356, stickerless"></label>
               <datalist id="cubeList"></datalist>
+              <div class="field"><span>Hold the cube with</span><div id="fOrient"></div></div>
               <div class="seg" role="radiogroup" aria-label="Cube state">
                 <label><input type="radio" name="fState" value="solved" checked><span>Solved</span></label>
                 <label><input type="radio" name="fState" value="scramble"><span>Scrambled</span></label>
                 <label><input type="radio" name="fState" value="unknown"><span>Label later</span></label>
               </div>
               <div id="scrambleBox" hidden>
-                <div class="field"><span>Hold the cube with</span><div id="fOrient"></div></div>
                 <label class="field"><span>Scramble</span><textarea id="fScramble" rows="2" spellcheck="false" placeholder="R U R' U' F2 …"></textarea></label>
                 <div class="row"><button type="button" class="btn sm" id="genScramble">Generate scramble</button><span class="mut sm" id="scrambleMsg"></span></div>
               </div>
