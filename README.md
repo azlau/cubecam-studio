@@ -1,0 +1,66 @@
+# CubeCam Studio
+
+Record webcam videos of a Rubik's cube under varied conditions, then label the visible faces frame by frame. The result is a training dataset for a webcam cube tracker.
+
+- **Record**: streams VP9/AV1 video straight to a folder on your disk (constant memory, about 7.5 MB per minute at 720p), with a keyframe every second for exact seeking, an exact timestamp for every frame, optional audio for turn clicks, and capture conditions (lighting, light direction, location, background, cube).
+- **Library**: every recording with thumbnail, size and label progress, plus coverage of conditions across the dataset, so gaps are easy to spot.
+- **Annotate**: frame-exact player. Click the four corners of a face; the app guesses which face it is and how it is rotated from the cube state. Corners are interpolated between keyframes, and covered stickers can be marked. The cube state is checked against the real cube constraints (colour counts, valid pieces, twist, flip and parity).
+
+Everything stays on your computer. There is no server, account or upload.
+
+## Requirements
+
+- **Google Chrome or Microsoft Edge** (version 114 or newer) on Windows, macOS or Linux. The app uses WebCodecs and the File System Access API, which Firefox and Safari do not support yet.
+- Python 3, only to serve the app locally (any static web server works).
+
+## Start
+
+| System | How |
+|---|---|
+| macOS | Double-click `start.command` (first time: right-click, Open) |
+| Windows | Double-click `start.bat` |
+| Linux / terminal | `./start.sh` |
+
+Your browser opens `http://localhost:8765`. Choose a **dataset folder** (an empty folder for a new dataset) and allow editing. The app remembers the folder next time.
+
+To use it like a desktop app, click the install icon in Chrome's address bar (or menu → *Cast, save and share* → *Install page as app*). CubeCam Studio then opens in its own window. It still needs the local server running, unless you host the folder on an HTTPS site such as GitHub Pages.
+
+## Recording workflow
+
+1. **Record** tab: pick camera and quality. Compact (720p, 1 Mbps) is enough for colour and geometry; Standard leaves headroom.
+2. Fill in the **cube** and **conditions**. They are remembered between recordings, so you only change what varies.
+3. Set the **cube state**: *Solved*, *Scrambled* (the app generates a scramble; apply it with white on top, green in front), or *Label later*. With a known state, labeling a face takes 4 clicks.
+4. Press **Record** (or Space) and follow the protocol on screen: show every face slowly, tilt, let fingers cover a few stickers, move around the frame. **Do not turn layers**, so the state stays constant. 20–60 s is enough.
+5. Click **Lock exposure** before recording if your webcam supports it, so colours don't drift mid-video.
+
+Vary one or two conditions per recording (lighting, room, background, distance, cube) rather than recording long videos. The Library shows which conditions are under-represented.
+
+## Labeling workflow
+
+1. Open a recording. Press **N** and click the 4 corners of one visible face, in any order.
+2. The overlay shows the expected sticker colours. If they don't match the video, press **R** to rotate or pick the right face (1–6).
+3. Step through frames (←/→, Shift for 10). When the overlay drifts, drag a corner or the whole face: this creates a keyframe, and frames in between are interpolated. Every 10–20 frames is typical for slow motion.
+4. Double-click a sticker (or click it in the panel) to mark it as covered.
+5. Press **G** on a keyframe if the face was hidden since the previous keyframe.
+6. **Cube state** tab: if the state wasn't known, paint the net, or select a face in the video and press **C** to read its colours. The validator lists impossible pieces and parity problems.
+
+Labels save automatically (Ctrl+Z / Ctrl+Shift+Z undo and redo). Press **?** for all shortcuts.
+
+## Files
+
+See [docs/FORMAT.md](docs/FORMAT.md) for the dataset layout and label schema. `tools/cubecam_labels.py` expands labels into per-frame sticker positions and colours for training.
+
+## Project layout
+
+```
+index.html, css/app.css     interface
+js/app.js                   folder gate, library, recording screen
+js/recorder.js              camera → WebCodecs → WebM muxer → disk
+js/annotate.js              player, face tracks, timeline, cube state editor
+js/cube.js                  cube model: moves, scrambles, validation, colours
+js/store.js                 dataset folder access
+vendor/webm-muxer.mjs       webm-muxer 5.1.4 (MIT)
+tools/cubecam_labels.py     Python reference loader
+```
+
+Developer note: `?storage=opfs` in the URL uses the browser's private storage instead of a folder (for automated tests).

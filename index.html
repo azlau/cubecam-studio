@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CubeCam Studio</title>
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0f1115">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-lib" viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-rec" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="4" fill="currentColor"/></symbol>
+  <symbol id="i-ann" viewBox="0 0 24 24"><path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M9 9h6v6H9z" fill="currentColor" opacity=".55"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-kprev" viewBox="0 0 24 24"><path d="M6 5v14M18 6l-7 6 7 6z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+  <symbol id="i-knext" viewBox="0 0 24 24"><path d="M18 5v14M6 6l7 6-7 6z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-rot" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6M8 12h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><path d="M12 3l7 9-7 9-7-9z" fill="currentColor"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.5V14M12 17.2v.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+</svg>
+
+<!-- Folder gate -->
+<div id="gate" class="gate" hidden>
+  <div class="gate-card">
+    <div class="brand big"><img src="icon.svg" alt="" width="44" height="44"><span>CubeCam <b>Studio</b></span></div>
+    <h1>Build a cube video dataset</h1>
+    <p class="mut">Record short videos of a Rubik's cube under different conditions, then label the visible faces. Everything is saved as plain files in a folder you choose. Nothing is uploaded.</p>
+    <div id="gateBody"></div>
+  </div>
+</div>
+
+<div id="app" class="app" hidden>
+  <nav class="rail" aria-label="Main">
+    <div class="brand"><img src="icon.svg" alt="" width="28" height="28"><span>CubeCam <b>Studio</b></span></div>
+    <button class="navbtn" data-view="library"><svg><use href="#i-lib"/></svg><span>Library</span></button>
+    <button class="navbtn" data-view="record"><svg><use href="#i-rec"/></svg><span>Record</span></button>
+    <button class="navbtn" data-view="annotate" disabled><svg><use href="#i-ann"/></svg><span>Annotate</span></button>
+    <div class="rail-foot">
+      <div class="ds"><svg><use href="#i-folder"/></svg><div><div class="ds-label">Dataset folder</div><div class="ds-name" id="dsName"></div></div></div>
+      <button class="btn sm ghost" id="switchDs">Change folder</button>
+    </div>
+  </nav>
+
+  <main>
+    <!-- LIBRARY -->
+    <section id="v-library" class="view" hidden>
+      <header class="vhead">
+        <div><h1>Library</h1><p class="mut" id="libSummary">Loading…</p></div>
+        <button class="btn primary" data-go="record"><svg><use href="#i-rec"/></svg>New recording</button>
+      </header>
+      <div class="stats" id="libStats"></div>
+      <div class="cov card" id="libCoverage"></div>
+      <div class="toolbar">
+        <input type="search" id="libSearch" placeholder="Search name, location, cube, notes" aria-label="Search recordings">
+        <select id="libLight" aria-label="Filter by lighting"><option value="">All lighting</option></select>
+        <select id="libStatus" aria-label="Filter by label status">
+          <option value="">All label status</option><option value="none">Not labeled</option><option value="partial">Partly labeled</option><option value="full">All 6 faces labeled</option>
+        </select>
+      </div>
+      <div class="cards" id="libCards"></div>
+      <div class="empty-state" id="libEmpty" hidden>
+        <svg viewBox="0 0 24 24"><use href="#i-rec"/></svg>
+        <h2>No recordings yet</h2>
+        <p class="mut">Record a first video: hold the cube 30–50 cm from the camera and show every face slowly.</p>
+        <button class="btn primary" data-go="record">Record a video</button>
+      </div>
+    </section>
+
+    <!-- RECORD -->
+    <section id="v-record" class="view" hidden>
+      <div class="rec-layout">
+        <div class="rec-main">
+          <div class="stage" id="recStage">
+            <video id="recVideo" muted playsinline></video>
+            <div class="guide-box" aria-hidden="true"></div>
+            <div class="hud" id="hud" hidden><span class="rec-dot"></span><b id="hudTime">0:00</b><span id="hudSize">0 MB</span><span id="hudDrop"></span></div>
+            <div class="stage-msg" id="recMsg">Starting camera…</div>
+          </div>
+          <div class="rec-bar">
+            <button id="recBtn" class="recbtn" disabled><span class="dot"></span><span id="recBtnTxt">Record</span></button>
+            <div class="rec-info"><div id="recInfo" class="mut">–</div><div id="recLock" class="mut sm"></div></div>
+            <div class="spacer"></div>
+            <label class="switch"><input type="checkbox" id="mirror" checked><span></span>Mirror preview</label>
+            <button id="lockBtn" class="btn sm" disabled>Lock exposure</button>
+          </div>
+          <div class="after card" id="afterRec" hidden></div>
+          <div class="card protocol">
+            <h3>Recording protocol</h3>
+            <ol class="checks" id="protocol">
+              <li><label><input type="checkbox">Start with the cube in view; show the cube slowly, about 3–5 seconds per face.</label></li>
+              <li><label><input type="checkbox">Show all six faces, then show pairs and corners (two or three faces at once).</label></li>
+              <li><label><input type="checkbox">Tilt each face up, down, left and right; move closer and farther.</label></li>
+              <li><label><input type="checkbox">Hold the cube naturally: fingers may cover a few stickers.</label></li>
+              <li><label><input type="checkbox">Move around the frame (center, low, off to one side).</label></li>
+              <li><label><input type="checkbox">Don't turn any layers during the recording, so the cube state stays the same.</label></li>
+            </ol>
+            <p class="mut sm">20–60 seconds per video is plenty. Vary the conditions between recordings rather than recording longer.</p>
+          </div>
+        </div>
+        <aside class="rec-side">
+          <form id="recForm" class="side-form" autocomplete="off">
+            <section class="card">
+              <h3>Capture</h3>
+              <label class="field"><span>Camera</span><select id="fCam"></select></label>
+              <label class="field"><span>Quality</span><select id="fPreset"></select></label>
+              <label class="field"><span>Codec</span><select id="fCodec"></select></label>
+              <label class="switch"><input type="checkbox" id="fAudio"><span></span>Record audio (turn clicks, +0.2 MB/min)</label>
+              <p class="mut sm" id="fEstimate"></p>
+            </section>
+            <section class="card">
+              <h3>Cube</h3>
+              <label class="field"><span>Cube</span><input id="fCube" list="cubeList" placeholder="e.g. GAN 356, stickerless"></label>
+              <datalist id="cubeList"></datalist>
+              <div class="seg" role="radiogroup" aria-label="Cube state">
+                <label><input type="radio" name="fState" value="solved" checked><span>Solved</span></label>
+                <label><input type="radio" name="fState" value="scramble"><span>Scrambled</span></label>
+                <label><input type="radio" name="fState" value="unknown"><span>Label later</span></label>
+              </div>
+              <div id="scrambleBox" hidden>
+                <label class="field"><span>Scramble (white top, green front)</span><textarea id="fScramble" rows="2" spellcheck="false" placeholder="R U R' U' F2 …"></textarea></label>
+                <div class="row"><button type="button" class="btn sm" id="genScramble">Generate scramble</button><span class="mut sm" id="scrambleMsg"></span></div>
+              </div>
+              <p class="mut sm" id="stateHint">With a known state, every visible sticker can be labeled from the face corners alone.</p>
+            </section>
+            <section class="card">
+              <h3>Conditions</h3>
+              <label class="field"><span>Lighting</span><select id="fLight"></select></label>
+              <label class="field"><span>Main light direction</span><select id="fDir"></select></label>
+              <label class="field"><span>Location</span><input id="fLoc" list="locList" placeholder="e.g. Desk, bedroom"></label>
+              <datalist id="locList"></datalist>
+              <div class="field"><span>Background</span><div class="chips" id="fBg"></div></div>
+              <label class="field"><span>Name (optional)</span><input id="fName" placeholder="Short description"></label>
+              <label class="field"><span>Notes</span><textarea id="fNotes" rows="2"></textarea></label>
+            </section>
+          </form>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ANNOTATE -->
+    <section id="v-annotate" class="view ann" hidden>
+      <header class="ann-head">
+        <button class="icon-btn" id="annBack" title="Back to library"><svg><use href="#i-back"/></svg></button>
+        <div class="ann-title"><div id="annTitle">–</div><div class="mut sm" id="annSub"></div></div>
+        <div class="spacer"></div>
+        <span class="save-state" id="saveState">Saved</span>
+        <button class="icon-btn" id="annHelp" title="Keyboard shortcuts (?)"><svg><use href="#i-help"/></svg></button>
+      </header>
+      <div class="ann-body">
+        <div class="ann-main">
+          <div class="ann-stage" id="annStage">
+            <video id="annVideo" muted playsinline preload="auto"></video>
+            <canvas id="annCanvas"></canvas>
+            <div class="mode-pill" id="modePill" hidden></div>
+            <div class="zoom-pill" id="zoomPill" hidden></div>
+          </div>
+          <div class="transport">
+            <button class="icon-btn" id="tPlay" title="Play / pause (Space)"><svg><use href="#i-play"/></svg></button>
+            <button class="icon-btn" id="tKPrev" title="Previous keyframe ([)"><svg><use href="#i-kprev"/></svg></button>
+            <button class="icon-btn" id="tPrev" title="Previous frame (←, Shift ← = 10)"><svg><use href="#i-prev"/></svg></button>
+            <label class="frame-box">Frame <input id="tFrame" type="number" min="0" step="1"> <span id="tTotal" class="mut"></span></label>
+            <button class="icon-btn" id="tNext" title="Next frame (→, Shift → = 10)"><svg><use href="#i-next"/></svg></button>
+            <button class="icon-btn" id="tKNext" title="Next keyframe (])"><svg><use href="#i-knext"/></svg></button>
+            <span class="mut tc" id="tTime">0:00.000</span>
+            <select id="tRate" aria-label="Playback speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+            <div class="spacer"></div>
+            <button class="icon-btn" id="tFit" title="Fit video (F)"><svg><use href="#i-fit"/></svg></button>
+            <button class="btn primary sm" id="tNew" title="Label a new face (N)"><svg><use href="#i-plus"/></svg>New face</button>
+          </div>
+          <canvas id="timeline" class="timeline" aria-label="Timeline of labeled face tracks"></canvas>
+        </div>
+        <aside class="ann-side">
+          <div class="tabs" role="tablist">
+            <button role="tab" data-tab="faces" aria-selected="true">Faces</button>
+            <button role="tab" data-tab="cube" aria-selected="false">Cube state</button>
+            <button role="tab" data-tab="details" aria-selected="false">Details</button>
+          </div>
+          <div class="tabpanel" id="tab-faces"></div>
+          <div class="tabpanel" id="tab-cube" hidden></div>
+          <div class="tabpanel" id="tab-details" hidden></div>
+        </aside>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<dialog id="dlg"></dialog>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,313 @@
+import { $, $$, esc, fmtBytes, fmtDur, fmtDate, stamp, slug, toast, confirmDialog, prefs, debounce } from './util.js';
+import { store, META_FORMAT, LABELS_FORMAT } from './store.js';
+import { Recorder, PRESETS, mbPerMin, supported, codecSupport } from './recorder.js';
+import { solved, centersOnly, applyAlg, randomScramble, validate, COLORS, SCHEME, FACES } from './cube.js';
+import { initAnnotator, openAnnotator, closeAnnotator } from './annotate.js';
+
+export const LIGHTING = ['Daylight (window)', 'Overhead room light', 'Desk lamp', 'Mixed', 'Dim / evening', 'Backlit (window behind)'];
+export const DIRECTION = ['Front', 'Side', 'Above', 'Behind', 'Even / diffuse'];
+export const BACKGROUNDS = ['Plain wall', 'Busy room', 'Bookshelf', 'People moving', 'Sticker-colored clothing', 'Outdoors'];
+const params = new URLSearchParams(location.search);
+
+/* ---------------- routing ---------------- */
+let view = null;
+function show(v) {
+  if (v === view) return;
+  if (view === 'record' && recorder.rec) { toast('Stop the recording first.', 'error'); return; }
+  if (view === 'record') recorder.close();
+  if (view === 'annotate') closeAnnotator();
+  view = v;
+  $$('.view').forEach(s => s.hidden = s.id !== 'v-' + v);
+  $$('.navbtn').forEach(b => b.dataset.view === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  if (v === 'library') renderLibrary();
+  if (v === 'record') enterRecord();
+}
+export const go = show;
+document.addEventListener('click', e => { const g = e.target.closest('[data-go]'); if (g) show(g.dataset.go); });
+$$('.navbtn').forEach(b => b.onclick = () => show(b.dataset.view));
+
+/* ---------------- gate ---------------- */
+async function boot() {
+  if (!supported()) {
+    $('#gate').hidden = false;
+    $('#gateBody').innerHTML = `<div class="note">This browser can't record to a local folder. Open CubeCam Studio in <b>Google Chrome</b> or <b>Microsoft Edge</b> (version 114 or newer) on your computer.</div>`;
+    return;
+  }
+  if (params.get('storage') === 'opfs') { await store.useOPFS(); return enter(); }
+  const st = await store.restore();
+  if (st === 'open') return enter();
+  $('#gate').hidden = false;
+  $('#gateBody').innerHTML = `
+    ${st === 'prompt' ? `<button class="btn primary" id="gReconnect"><svg><use href="#i-folder"/></svg>Reopen “${esc(store.pending.name)}”</button> ` : ''}
+    <button class="btn ${st === 'prompt' ? '' : 'primary'}" id="gPick"><svg><use href="#i-folder"/></svg>${st === 'prompt' ? 'Choose another folder' : 'Choose dataset folder'}</button>
+    <div class="note">Pick an empty folder for a new dataset, or a folder you used before. The app creates <code>recordings/</code> inside it, one subfolder per video. Your browser will ask for permission to edit files in that folder.</div>`;
+  $('#gPick').onclick = async () => { try { await store.pick(); enter(); } catch (e) { if (e.name !== 'AbortError') toast(e.message, 'error'); } };
+  if ($('#gReconnect')) $('#gReconnect').onclick = async () => { if (await store.reconnect()) enter(); else toast('Permission was not granted.', 'error'); };
+}
+function enter() {
+  $('#gate').hidden = true; $('#app').hidden = false;
+  $('#dsName').textContent = store.name;
+  initAnnotator({ onClose: () => show('library'), lists: { lighting: LIGHTING, direction: DIRECTION, background: BACKGROUNDS } });
+  show(params.get('view') || 'library');
+}
+$('#switchDs').onclick = async () => {
+  if (recorder.rec) return toast('Stop the recording first.', 'error');
+  try { await store.pick(); $('#dsName').textContent = store.name; view = null; show('library'); toast(`Opened ${store.name}`, 'ok'); } catch (e) { if (e.name !== 'AbortError') toast(e.message, 'error'); }
+};
+
+/* ---------------- library ---------------- */
+let library = [], thumbs = [];
+export function summarize(labels) {
+  const tracks = labels?.tracks || [];
+  const faces = new Set(tracks.filter(t => t.keyframes.length).map(t => t.face));
+  let keys = 0, frames = 0;
+  for (const t of tracks) {
+    keys += t.keyframes.length;
+    t.keyframes.forEach((k, i) => { const n = t.keyframes[i + 1]; frames += n && !n.gap ? n.f - k.f : 1; });
+  }
+  const v = labels?.cube?.state ? validate(labels.cube.state) : null;
+  return { tracks: tracks.length, keys, frames, faces, valid: v };
+}
+async function renderLibrary() {
+  $('#libSummary').textContent = 'Loading…';
+  thumbs.forEach(u => URL.revokeObjectURL(u)); thumbs = [];
+  try { library = await store.list(); } catch (e) { toast('Could not read the dataset folder: ' + e.message, 'error'); library = []; }
+  for (const r of library) {
+    r.sum = summarize(r.labels);
+    const f = await store.file(r.dir, 'thumb.jpg');
+    if (f) { r.thumb = URL.createObjectURL(f); thumbs.push(r.thumb); }
+  }
+  const secs = library.reduce((s, r) => s + (r.meta.video?.duration_s || 0), 0);
+  const bytes = library.reduce((s, r) => s + (r.meta.video?.size_bytes || 0), 0);
+  const keys = library.reduce((s, r) => s + r.sum.keys, 0), lframes = library.reduce((s, r) => s + r.sum.frames, 0);
+  const full = library.filter(r => r.sum.faces.size === 6).length;
+  $('#libSummary').textContent = library.length ? `${library.length} recording${library.length === 1 ? '' : 's'} in ${store.name}` : `Dataset folder: ${store.name}`;
+  $('#libStats').innerHTML = [
+    [library.length, 'Recordings'], [fmtDur(secs), 'Footage'], [fmtBytes(bytes), 'On disk'],
+    [secs ? `${fmtBytes(bytes / (secs / 60))}` : '–', 'Average per minute'], [keys.toLocaleString(), 'Keyframes labeled'], [lframes.toLocaleString(), 'Labeled face-frames'], [`${full}/${library.length}`, 'All 6 faces labeled'],
+  ].map(([b, s]) => `<div class="stat"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
+  const countBy = (key, opts, multi) => {
+    const m = Object.fromEntries(opts.map(o => [o, 0]));
+    for (const r of library) { const v = r.meta.conditions?.[key]; (multi ? v || [] : [v]).forEach(x => { if (x) m[x] = (m[x] || 0) + 1; }); }
+    const max = Math.max(1, ...Object.values(m));
+    return Object.entries(m).map(([k, n]) => `<div class="bar-row"><span>${esc(k)}</span><div class="bar"><i style="width:${n / max * 100}%"></i></div><b>${n}</b></div>`).join('');
+  };
+  const locs = [...new Set(library.map(r => r.meta.conditions?.location).filter(Boolean))];
+  $('#libCoverage').hidden = !library.length;
+  $('#libCoverage').innerHTML = `<div><h3>Lighting coverage</h3>${countBy('lighting', LIGHTING)}</div><div><h3>Background coverage</h3>${countBy('background', BACKGROUNDS, true)}</div>
+    <div><h3>Light direction</h3>${countBy('light_direction', DIRECTION)}<p class="mut sm" style="margin-top:10px">${locs.length} location${locs.length === 1 ? '' : 's'}${locs.length ? ': ' + esc(locs.slice(0, 6).join(', ')) + (locs.length > 6 ? '…' : '') : ''}</p></div>`;
+  const sel = $('#libLight'), cur = sel.value;
+  sel.innerHTML = '<option value="">All lighting</option>' + LIGHTING.map(l => `<option ${l === cur ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  drawCards();
+}
+function drawCards() {
+  const q = $('#libSearch').value.trim().toLowerCase(), light = $('#libLight').value, status = $('#libStatus').value;
+  const list = library.filter(r => {
+    const c = r.meta.conditions || {};
+    if (light && c.lighting !== light) return false;
+    const n = r.sum.faces.size;
+    if (status === 'none' && r.sum.keys) return false;
+    if (status === 'partial' && (!r.sum.keys || n === 6)) return false;
+    if (status === 'full' && n < 6) return false;
+    if (q && ![r.id, r.meta.name, c.location, c.cube, c.notes, c.lighting].join(' ').toLowerCase().includes(q)) return false;
+    return true;
+  });
+  $('#libEmpty').hidden = library.length > 0;
+  $('#libCards').innerHTML = list.map(r => {
+    const m = r.meta, c = m.conditions || {}, v = r.sum.valid;
+    const st = !v ? '<span class="tag">No state</span>' : v.ok ? '<span class="tag ok">State verified</span>' : v.errors.length ? '<span class="tag bad">State invalid</span>' : `<span class="tag warn">State ${54 - v.unknown}/54</span>`;
+    const faces = FACES.split('').map(f => `<i class="${r.sum.faces.has(f) ? 'on' : ''}" style="background:${COLORS[SCHEME[f]].hex}" title="${f}"></i>`).join('');
+    return `<article class="rcard" data-id="${esc(r.id)}">
+      <button class="rthumb" data-open="${esc(r.id)}" aria-label="Annotate ${esc(m.name || r.id)}">${r.thumb ? `<img src="${r.thumb}" alt="">` : ''}<span class="dur">${fmtDur(m.video?.duration_s)}</span></button>
+      <div class="rbody">
+        <div class="rtitle" title="${esc(r.id)}">${esc(m.name || r.id)}</div>
+        <div class="rmeta"><span>${fmtDate(m.created)}</span><span>${fmtBytes(m.video?.size_bytes)}</span><span>${m.video ? `${m.video.width}×${m.video.height}` : ''}</span></div>
+        <div class="rtags">${[c.lighting, c.location, c.cube].filter(Boolean).map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+        <div class="rtags">${st}<span class="tag"><span class="faces6">${faces}</span>${r.sum.keys} keyframes</span>${m.video?.dropped_frames ? `<span class="tag warn">${m.video.dropped_frames} dropped</span>` : ''}</div>
+        <div class="ractions"><button class="btn sm primary" data-open="${esc(r.id)}">Annotate</button><button class="btn sm" data-del="${esc(r.id)}" aria-label="Delete ${esc(r.id)}"><svg><use href="#i-trash"/></svg></button></div>
+      </div></article>`;
+  }).join('') || (library.length ? '<p class="mut">No recordings match the filters.</p>' : '');
+}
+['#libSearch', '#libLight', '#libStatus'].forEach(s => $(s).addEventListener('input', drawCards));
+$('#libCards').onclick = async e => {
+  const o = e.target.closest('[data-open]'), d = e.target.closest('[data-del]');
+  if (o) openRecording(o.dataset.open);
+  if (d) {
+    const r = library.find(x => x.id === d.dataset.del);
+    if (await confirmDialog({ title: 'Delete recording?', body: `“${r.meta.name || r.id}” (${fmtBytes(r.meta.video?.size_bytes)}) and its labels will be permanently deleted from the dataset folder.`, ok: 'Delete', danger: true })) {
+      try { await store.remove(r.id); toast('Recording deleted.', 'ok'); renderLibrary(); } catch (err) { toast('Delete failed: ' + err.message, 'error'); }
+    }
+  }
+};
+async function openRecording(id) {
+  if (view === 'record' && recorder.rec) return toast('Stop the recording first.', 'error');
+  if (view === 'record') recorder.close();
+  try {
+    const dir = await store.dir(id);
+    view = 'annotate';
+    $$('.view').forEach(s => s.hidden = s.id !== 'v-annotate');
+    $$('.navbtn').forEach(b => b.dataset.view === 'annotate' ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+    $('.navbtn[data-view=annotate]').disabled = false;
+    await openAnnotator({ id, dir });
+  } catch (e) { toast('Could not open recording: ' + e.message, 'error'); console.error(e); show('library'); }
+}
+export { openRecording };
+
+/* ---------------- record ---------------- */
+const recorder = new Recorder($('#recVideo'));
+let codecs = null, camReady = false, locked = false;
+const form = {
+  get: () => ({
+    cam: $('#fCam').value, preset: $('#fPreset').value, codec: $('#fCodec').value, audio: $('#fAudio').checked,
+    cube: $('#fCube').value.trim(), state: $('input[name=fState]:checked').value, scramble: $('#fScramble').value.trim(),
+    lighting: $('#fLight').value, dir: $('#fDir').value, location: $('#fLoc').value.trim(), background: $$('#fBg .chip[aria-pressed=true]').map(c => c.dataset.v),
+    name: $('#fName').value.trim(), notes: $('#fNotes').value.trim(), mirror: $('#mirror').checked,
+  }),
+};
+function setupForm() {
+  $('#fPreset').innerHTML = Object.entries(PRESETS).map(([k, p]) => `<option value="${k}">${p.label}: ${p.h}p ${p.fps} fps</option>`).join('');
+  $('#fLight').innerHTML = LIGHTING.map(l => `<option>${esc(l)}</option>`).join('');
+  $('#fDir').innerHTML = DIRECTION.map(l => `<option>${esc(l)}</option>`).join('');
+  $('#fBg').innerHTML = BACKGROUNDS.map(b => `<button type="button" class="chip" aria-pressed="false" data-v="${esc(b)}">${esc(b)}</button>`).join('');
+  $('#fBg').onclick = e => { const c = e.target.closest('.chip'); if (c) { c.setAttribute('aria-pressed', c.getAttribute('aria-pressed') !== 'true'); savePrefs(); } };
+  const p = prefs.get('recForm', {});
+  if (p.preset) $('#fPreset').value = p.preset;
+  $('#fAudio').checked = !!p.audio; $('#fCube').value = p.cube || ''; $('#fLight').value = p.lighting || LIGHTING[0]; $('#fDir').value = p.dir || DIRECTION[0];
+  $('#fLoc').value = p.location || ''; $('#mirror').checked = p.mirror !== false;
+  (p.background || []).forEach(b => { const c = $(`#fBg .chip[data-v="${CSS.escape(b)}"]`); if (c) c.setAttribute('aria-pressed', 'true'); });
+  const st = $(`input[name=fState][value=${p.state || 'solved'}]`); if (st) st.checked = true;
+  $('#cubeList').innerHTML = (prefs.get('cubes', [])).map(c => `<option value="${esc(c)}">`).join('');
+  $('#locList').innerHTML = (prefs.get('locations', [])).map(c => `<option value="${esc(c)}">`).join('');
+  syncState();
+}
+const savePrefs = debounce(() => { const f = form.get(); delete f.name; delete f.notes; delete f.scramble; prefs.set('recForm', f); updateEstimate(); }, 200);
+function syncState() {
+  const s = $('input[name=fState]:checked').value;
+  $('#scrambleBox').hidden = s !== 'scramble';
+  $('#stateHint').textContent = s === 'unknown' ? 'You can enter the sticker colors later while labeling (Cube state tab).' : 'With a known state, every visible sticker can be labeled from the face corners alone.';
+  if (s === 'scramble' && !$('#fScramble').value.trim()) $('#fScramble').value = randomScramble();
+  checkScramble();
+}
+function checkScramble() {
+  const m = $('#scrambleMsg');
+  if ($('input[name=fState]:checked').value !== 'scramble') return true;
+  try { applyAlg(solved(), $('#fScramble').value); m.textContent = 'Apply it with white on top, green in front.'; m.style.color = ''; return true; }
+  catch (e) { m.textContent = e.message; m.style.color = 'var(--bad)'; return false; }
+}
+$('#recForm').addEventListener('input', e => { if (e.target.name === 'fState') syncState(); if (e.target.id === 'fScramble') checkScramble(); savePrefs(); });
+$('#genScramble').onclick = () => { $('#fScramble').value = randomScramble(); checkScramble(); };
+$('#mirror').onchange = () => { $('#recStage').classList.toggle('mirror', $('#mirror').checked); savePrefs(); };
+$('#fPreset').addEventListener('change', () => openCamera());
+$('#fCam').addEventListener('change', () => openCamera());
+$('#fAudio').addEventListener('change', () => openCamera());
+function updateEstimate() {
+  const f = form.get(); if (!f.codec) return;
+  const mb = mbPerMin(f.preset, f.codec, f.audio);
+  $('#fEstimate').textContent = `About ${mb.toFixed(1)} MB per minute, so a 40 s video is about ${(mb * 40 / 60).toFixed(1)} MB. Keyframe every second for exact seeking.`;
+  const s = recorder.settings();
+  $('#recInfo').textContent = s ? `${s.width}×${s.height} · ${Math.round(s.frameRate || 0)} fps · ${f.codec.toUpperCase()} · ≈${mb.toFixed(1)} MB/min` : '–';
+}
+let formReady = false;
+async function enterRecord() {
+  $('#afterRec').hidden = true;
+  if (!formReady) { setupForm(); formReady = true; }
+  if (!codecs) {
+    codecs = await codecSupport();
+    $('#fCodec').innerHTML = [codecs.vp9 && '<option value="vp9">VP9 (recommended)</option>', codecs.av1 && '<option value="av1">AV1 (≈30% smaller, more CPU)</option>'].filter(Boolean).join('');
+    const pc = prefs.get('recForm', {}).codec; if (pc && codecs[pc]) $('#fCodec').value = pc;
+    if (!codecs.vp9 && !codecs.av1) { $('#recMsg').textContent = 'This browser cannot encode VP9 or AV1 video.'; return; }
+  }
+  $('#recStage').classList.toggle('mirror', $('#mirror').checked);
+  await openCamera();
+}
+async function openCamera() {
+  if (view !== 'record' || recorder.rec) return;
+  camReady = false; $('#recBtn').disabled = true; $('#lockBtn').disabled = true; locked = false; $('#lockBtn').textContent = 'Lock exposure';
+  $('#recMsg').hidden = false; $('#recMsg').textContent = 'Starting camera…';
+  const f = form.get();
+  try {
+    await recorder.open({ deviceId: f.cam, preset: f.preset, audio: f.audio });
+    const cams = await recorder.cameras(), curLabel = recorder.settings()?.label;
+    $('#fCam').innerHTML = cams.map(c => `<option value="${esc(c.id)}" ${c.label === curLabel ? 'selected' : ''}>${esc(c.label)}</option>`).join('');
+    $('#recMsg').hidden = true; camReady = true; $('#recBtn').disabled = false; $('#lockBtn').disabled = false;
+    $('#recLock').textContent = 'Exposure and white balance: automatic';
+    updateEstimate();
+  } catch (e) {
+    $('#recMsg').innerHTML = `<div><b>Camera unavailable</b><br>${esc(e.message || e.name)}<br><button class="btn sm" id="retryCam" style="margin-top:10px">Try again</button></div>`;
+    $('#retryCam').onclick = openCamera;
+  }
+}
+$('#lockBtn').onclick = async () => {
+  locked = !locked;
+  const r = await recorder.lockAuto(locked);
+  $('#lockBtn').textContent = locked ? 'Unlock exposure' : 'Lock exposure';
+  $('#recLock').textContent = `White balance: ${r.wb} · Exposure: ${r.exp}`;
+};
+$('#recBtn').onclick = () => recorder.rec ? stopRec() : startRec();
+document.addEventListener('keydown', e => {
+  if (view !== 'record' || e.code !== 'Space' || e.target.closest('input, textarea, select, button')) return;
+  e.preventDefault(); if (camReady) recorder.rec ? stopRec() : startRec();
+});
+window.addEventListener('beforeunload', e => { if (recorder.rec) { e.preventDefault(); e.returnValue = ''; } });
+
+let recCtx = null;
+async function startRec() {
+  if (!checkScramble()) return toast('Fix the scramble first.', 'error');
+  const f = form.get();
+  const id = stamp() + (f.name ? '_' + slug(f.name) : '');
+  try {
+    const dir = await store.createRecording(id);
+    const s = recorder.settings();
+    recCtx = { id, dir, f, created: new Date().toISOString(), camera: { label: s.label, width: s.width, height: s.height, frame_rate: s.frameRate, white_balance: s.whiteBalanceMode || null, exposure: s.exposureMode || null } };
+    await recorder.start({
+      dir, preset: f.preset, codec: f.codec, audio: f.audio,
+      onStats: st => { $('#hudTime').textContent = fmtDur(st.seconds); $('#hudSize').textContent = fmtBytes(st.bytes); $('#hudDrop').textContent = st.dropped ? `${st.dropped} dropped` : ''; },
+      onError: e => { toast('Recording error: ' + e.message + '. Saving what was recorded.', 'error'); stopRec(); },
+    });
+    $('#recBtn').classList.add('on'); $('#recBtnTxt').textContent = 'Stop'; $('#hud').hidden = false; $('#recStage').classList.add('recording');
+    $$('#recForm select, #recForm input#fAudio').forEach(x => x.disabled = true);
+    $('#afterRec').hidden = true;
+  } catch (e) { toast('Could not start recording: ' + e.message, 'error'); console.error(e); }
+}
+let stopping = false;
+async function stopRec() {
+  if (stopping || !recorder.rec) return; stopping = true;
+  $('#recBtn').disabled = true; $('#recBtnTxt').textContent = 'Saving…';
+  try {
+    const v = await recorder.stop(), { id, dir, f, created, camera } = recCtx;
+    const lockInfo = $('#recLock').textContent;
+    const meta = {
+      format: META_FORMAT, version: 1, id, name: f.name || null, created, app: 'CubeCam Studio 1.0',
+      video: v, camera: { ...camera, auto_adjust: lockInfo },
+      conditions: { lighting: f.lighting, light_direction: f.dir, location: f.location || null, background: f.background, cube: f.cube || null, notes: f.notes || null },
+      protocol_checked: $$('#protocol input').map(x => x.checked),
+    };
+    await store.writeJSON(dir, 'meta.json', meta);
+    const state = f.state === 'solved' ? solved() : f.state === 'scramble' ? applyAlg(solved(), f.scramble) : centersOnly();
+    await store.writeJSON(dir, 'labels.json', {
+      format: LABELS_FORMAT, version: 1, recording: id, updated: new Date().toISOString(),
+      cube: { state, source: f.state === 'unknown' ? 'manual' : f.state, scramble: f.state === 'scramble' ? f.scramble : null, orientation_note: 'URFDLB facelet order; centers define faces' },
+      tracks: [],
+    });
+    if (f.cube) prefs.set('cubes', [f.cube, ...prefs.get('cubes', []).filter(x => x !== f.cube)].slice(0, 12));
+    if (f.location) prefs.set('locations', [f.location, ...prefs.get('locations', []).filter(x => x !== f.location)].slice(0, 12));
+    setupLists();
+    const th = await store.file(dir, 'thumb.jpg'), url = th ? URL.createObjectURL(th) : '';
+    $('#afterRec').hidden = false;
+    $('#afterRec').innerHTML = `${url ? `<img src="${url}" alt="">` : ''}<div style="flex:1"><h3 style="margin:0 0 4px">Saved ${esc(id)}</h3><div class="mut">${fmtDur(v.duration_s)} · ${v.frames} frames · ${fmtBytes(v.size_bytes)}${v.dropped_frames ? ` · <span style="color:var(--warn)">${v.dropped_frames} frames dropped (try Compact quality or VP9)</span>` : ''}</div></div>
+      <button class="btn primary" id="annNow">Annotate now</button><button class="btn" id="recAgain">Record another</button>`;
+    $('#annNow').onclick = () => openRecording(id);
+    $('#recAgain').onclick = () => { $('#afterRec').hidden = true; $('#fName').value = ''; $('#fNotes').value = ''; if ($('input[name=fState]:checked').value === 'scramble') $('#fScramble').value = randomScramble(); };
+    toast(`Saved ${fmtDur(v.duration_s)} video (${fmtBytes(v.size_bytes)}).`, 'ok');
+    window.__lastRecording = id;
+  } catch (e) { toast('Saving failed: ' + e.message, 'error'); console.error(e); }
+  $('#recBtn').classList.remove('on'); $('#recBtnTxt').textContent = 'Record'; $('#recBtn').disabled = false; $('#hud').hidden = true; $('#recStage').classList.remove('recording');
+  $$('#recForm select, #recForm input#fAudio').forEach(x => x.disabled = false);
+  stopping = false;
+}
+function setupLists() {
+  $('#cubeList').innerHTML = (prefs.get('cubes', [])).map(c => `<option value="${esc(c)}">`).join('');
+  $('#locList').innerHTML = (prefs.get('locations', [])).map(c => `<option value="${esc(c)}">`).join('');
+}
+
+boot();

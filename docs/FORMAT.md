@@ -1,0 +1,129 @@
+# Dataset format
+
+A dataset is a plain folder. Every recording is self-contained, so recordings can be copied, moved, backed up or deleted one at a time.
+
+```
+my-cube-dataset/
+  dataset.json
+  README.md
+  recordings/
+    20261205_193012_desk-lamp/
+      video.webm
+      frames.json
+      meta.json
+      labels.json
+      thumb.jpg
+```
+
+The folder name of a recording is its id: local start time `YYYYMMDD_HHMMSS`, plus an optional slug of the name.
+
+## Conventions
+
+- **Image coordinates** are normalized: `x` and `y` in 0..1, origin at the top-left of the stored (unmirrored) video frame. Multiply by the video width/height for pixels.
+- **Frames** are identified by index `f` into `frames.json` → `timestamps_us`. Each label keyframe also stores `t_us` (the same timestamp) for safety.
+- **Colors** are single letters: `W` white, `Y` yellow, `R` red, `O` orange, `G` green, `B` blue, `?` unknown.
+- **Cube state** is a 54-character string in Kociemba facelet order `U1..U9 R1..R9 F1..F9 D1..D9 L1..L9 B1..B9`. Each face is read row by row as you look straight at it: U with B at the top, D with F at the top, R/F/L/B with U at the top. Faces are identified by their center color, so the state does not depend on how the cube was held.
+
+## video.webm
+
+- Video: VP9 (`vp09.00.31.08` for ≤720p) or AV1, variable bitrate, recorded with WebCodecs.
+- **A keyframe every second**, so seeking to any frame decodes at most ~30 frames.
+- Optional Opus audio (32 kbps mono) for turn-click detection.
+- Timestamps start at 0 at the first video frame.
+
+| Preset | Resolution | VP9 | AV1 | ≈ size per minute (VP9) |
+|---|---|---|---|---|
+| Compact | 1280×720 @ 30 | 1.0 Mbps | 0.7 Mbps | 7.5 MB |
+| Standard | 1280×720 @ 30 | 2.0 Mbps | 1.4 Mbps | 15 MB |
+| High | 1920×1080 @ 30 | 5.0 Mbps | 3.5 Mbps | 37.5 MB |
+
+The camera may deliver a lower resolution than requested; `meta.json` records what was actually captured.
+
+## frames.json
+
+```json
+{ "format": "cubecam-frames", "version": 1, "count": 1203, "timestamps_us": [0, 33366, 66733, ...] }
+```
+
+The exact presentation time of every encoded frame. Webcams deliver a slightly variable frame rate, so use these timestamps rather than `index / fps`. Frames dropped because the encoder fell behind are not listed. Their count is in `meta.json` → `video.dropped_frames`.
+
+## meta.json
+
+```json
+{
+  "format": "cubecam-recording", "version": 1,
+  "id": "20261205_193012_desk-lamp", "name": "Desk lamp", "created": "2026-12-05T19:30:12.004Z",
+  "video": {
+    "width": 1280, "height": 720, "fps_nominal": 30, "frames": 1203, "dropped_frames": 0,
+    "duration_s": 40.1, "size_bytes": 5012345,
+    "encoder": { "codec": "vp09.00.31.08", "container": "webm", "bitrate": 1000000, "keyframe_interval_s": 1,
+                 "audio": { "codec": "opus", "bitrate": 32000 } },
+    "clock": { "video_offset_us": -1424785300, "audio_offset_us": 301 }
+  },
+  "camera": { "label": "FaceTime HD Camera", "width": 1280, "height": 720, "frame_rate": 30,
+              "auto_adjust": "White balance: locked · Exposure: locked" },
+  "conditions": { "lighting": "Desk lamp", "light_direction": "Side", "location": "Desk",
+                  "background": ["Busy room"], "cube": "GAN 356, stickerless", "notes": null }
+}
+```
+
+`clock` holds the offsets used to put camera and microphone timestamps on one clock (`performance.now()`). They are recorded so audio/video alignment can be corrected later if needed.
+
+## labels.json
+
+```json
+{
+  "format": "cubecam-labels", "version": 1, "recording": "20261205_193012_desk-lamp",
+  "updated": "2026-12-05T20:02:41.511Z", "frame_count": 1203, "frame_times": "frames.json",
+  "cube": {
+    "state": "OOBOWWOYBYRYORGYBRWGRWGBBYRWRGRYYRGBGWGROBWBOOYYWBGWOG",
+    "source": "scramble", "scramble": "R U2 F' L D2 B R' U F2 D' L2 B' U R2 F D L' B2 U' R",
+    "valid": true, "unknown_stickers": 0
+  },
+  "tracks": [
+    {
+      "id": "byxef02r", "face": "U", "rot": 0, "colors": "OOBOWWOYB",
+      "keyframes": [
+        { "f": 60, "t_us": 2000000, "corners": [[0.331, 0.209], [0.597, 0.096], [0.773, 0.342], [0.452, 0.530]], "occluded": [] },
+        { "f": 90, "t_us": 3000000, "corners": [[0.317, 0.210], [0.567, 0.087], [0.768, 0.278], [0.483, 0.479]], "occluded": [6, 7] },
+        { "f": 140, "t_us": 4666667, "gap": true, "corners": [...], "occluded": [] }
+      ]
+    }
+  ]
+}
+```
+
+### Cube state
+
+`cube.source` is `solved`, `scramble` (applied to a solved cube held white-top, green-front) or `manual` (painted or read from the video). `valid` is true only when all 54 stickers are known and the state is reachable: every color appears 9 times, all pieces are real and unique, and the corner twist, edge flip and permutation parity are consistent.
+
+### Face tracks
+
+A **track** follows one physical face of the cube through time.
+
+- `face`: which face (`U R F D L B`), i.e. which center the face has in the state.
+- `rot`: how many clockwise quarter turns the face appears rotated in the image. The image-local sticker at row `r`, column `c` is canonical facelet `localToCanon(r, c, rot)` of that face.
+- `colors`: the 9 sticker colors in image-local order (row-major from the `TL` corner), derived from `state`, `face` and `rot` at save time.
+- `keyframes[].corners`: the face's outer corners as `[TL, TR, BR, BL]`, in the face's image-local order.
+- `keyframes[].occluded`: image-local sticker indices (0..8) that are covered (fingers, glare) from this keyframe until the next one.
+- `keyframes[].gap`: the face is not labeled between the previous keyframe and this one (it left the view or was hidden).
+
+**Interpolation:** a track is labeled on every frame from its first to its last keyframe, except inside gaps. Between two keyframes, the corners are interpolated linearly and `occluded` is taken from the earlier keyframe. Sticker centers are found by mapping cell centers `((c + 0.5) / 3, (r + 0.5) / 3)` of the unit square through the homography defined by the four corners.
+
+Keyframes are exact. Interpolated frames are approximate: they are good when keyframes are close together relative to how fast the cube moves. Use `keyframe: true` rows as the highest-quality labels.
+
+## Reading the data
+
+`tools/cubecam_labels.py` (Python standard library only) expands every recording into one JSON line per labeled frame:
+
+```bash
+python3 tools/cubecam_labels.py /path/to/my-cube-dataset --frames frames.jsonl
+```
+
+```json
+{"recording": "20261205_193012_desk-lamp", "frame": 75, "t_us": 2500000, "cube_state": "OOB…", "state_valid": true,
+ "faces": [{"face": "U", "track": "byxef02r", "keyframe": false, "corners": [[...], ...],
+            "stickers": [{"x": 0.40, "y": 0.22, "color": "O", "occluded": false}, ...]}]}
+```
+
+To get the image for a frame, decode `video.webm` and pick the frame whose timestamp equals `t_us` (e.g. with PyAV or `ffmpeg -ss`). Seeking is cheap because of the 1 s keyframe interval.
