@@ -1,0 +1,126 @@
+// Annotator navigation and track model: zoom, magnifier, frame stepping, one track per face.
+const { chromium } = require('playwright');
+const fs = require('fs');
+const SP = require('path').join(__dirname, 'fixtures');
+const truth = JSON.parse(fs.readFileSync(SP + '/truth.json'));
+const { state: STATE } = JSON.parse(fs.readFileSync(SP + '/state.json'));
+let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m}`); if (!c) fails++; };
+(async () => {
+  const b = await chromium.launch();
+  const p = await (await b.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+  const errs = []; p.on('pageerror', e => errs.push(e.message));
+  await p.route('**/__test/t.webm', r => r.fulfill({ body: fs.readFileSync(SP + '/test.webm'), contentType: 'video/webm' }));
+  await p.goto('http://127.0.0.1:8765/?storage=opfs'); await p.waitForSelector('#v-library:not([hidden])');
+  // a legacy label file with two tracks for the same face must load as one track
+  const face = Object.keys(truth[30]).find(k => truth[30][k].nz > 0.5 && truth[120][k]?.nz > 0.5);
+  await p.evaluate(async ([st, face]) => {
+    const recs = await (await navigator.storage.getDirectory()).getDirectoryHandle('recordings', { create: true });
+    const d = await recs.getDirectoryHandle('ui', { create: true });
+    const w = async (n, data) => { const x = await (await d.getFileHandle(n, { create: true })).createWritable(); await x.write(data); await x.close(); };
+    await w('video.webm', await (await fetch('/__test/t.webm')).blob());
+    await w('frames.json', JSON.stringify({ count: 180, timestamps_us: Array.from({ length: 180 }, (_, i) => Math.round(i * 1e6 / 30)) }));
+    await w('meta.json', JSON.stringify({ id: 'ui', name: 'UI test', created: '2026-12-05T12:00:00Z', video: { width: 640, height: 360, fps_nominal: 30 }, conditions: {} }));
+    const q = [[.1, .1], [.2, .1], [.2, .2], [.1, .2]];
+    await w('labels.json', JSON.stringify({ cube: { state: st, source: 'scramble' }, tracks: [
+      { id: 'a', face, rot: 0, keyframes: [{ f: 0, corners: q, occluded: [] }, { f: 10, corners: q, occluded: [] }] },
+      { id: 'b', face, rot: 1, keyframes: [{ f: 100, corners: q, occluded: [] }] }] }));
+  }, [STATE, face]);
+  await p.reload(); await p.waitForSelector('.rcard');
+  await p.click('[data-open="ui"]');
+  await p.waitForFunction(() => window.__ann?.id === 'ui' && document.querySelector('#annVideo').readyState >= 2);
+  let L = await p.evaluate(() => window.__ann.labels.tracks.map(t => ({ face: t.face, n: t.keyframes.length, gaps: t.keyframes.filter(k => k.gap).map(k => k.f) })));
+  check(L.length === 1 && L[0].n === 3 && L[0].gaps.join() === '100', `legacy duplicate tracks merged with a gap: ${JSON.stringify(L)}`);
+  // start clean
+  await p.evaluate(() => { window.__ann.labels.tracks = []; });
+  const A = (fn, arg) => p.evaluate(fn, arg);
+  const scr = ([x, y]) => A(([x, y]) => { const A = window.__ann, r = document.querySelector('#annCanvas').getBoundingClientRect(); return [r.left + A.view.tx + A.view.z * (A.L.ox + x * A.L.dw), r.top + A.view.ty + A.view.z * (A.L.oy + y * A.L.dh)]; }, [x, y]);
+  const go = async f => { await p.fill('#tFrame', String(f)); await p.press('#tFrame', 'Enter'); await p.waitForTimeout(350); };
+  const label = async T => { await p.keyboard.press('n'); for (const j of [0, 1, 2, 3]) { const s = await scr(T.corners[j]); await p.mouse.click(...s); } await p.waitForTimeout(120); };
+  const stickersOk = (f, T) => A(async ([f, T]) => {
+    const C = await import('/js/cube.js'); const A = window.__ann, t = A.labels.tracks.find(t => t.keyframes.some(k => k.f === f) && t.face === T.face), q = t.keyframes.find(k => k.f === f).corners;
+    const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q; const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3, den = dx1 * dy2 - dx2 * dy1, g = (dx3 * dy2 - dx2 * dy3) / den, h = (dx1 * dy3 - dx3 * dy1) / den;
+    const H = (u, v) => { const w = g * u + h * v + 1; return [((x1 - x0 + g * x1) * u + (x3 - x0 + h * x3) * v + x0) / w, ((y1 - y0 + g * y1) * u + (y3 - y0 + h * y3) * v + y0) / w]; };
+    const exp = []; for (let k = 0; k < 9; k++) { const c = H((k % 3 + .5) / 3, (Math.floor(k / 3) + .5) / 3); let bi = 0, bd = 9; T.centers.forEach((z, i) => { const d = Math.hypot(z[0] - c[0], z[1] - c[1]); if (d < bd) { bd = d; bi = i; } }); exp.push(T.colors[bi]); }
+    return C.faceStickers(A.labels.cube.state, t.face, t.rot).join('') === exp.join('');
+  }, [f, { ...T, face }]);
+
+  // ---- one track per face ----
+  await go(30); await label(truth[30][face]);
+  await go(120); await label(truth[120][face]);
+  L = await A(() => window.__ann.labels.tracks.map(t => ({ face: t.face, keys: t.keyframes.map(k => k.f + (k.gap ? 'g' : '')) })));
+  check(L.length === 1 && L[0].keys.join() === '30,120g', `labeling the same face again joins its track with a gap: ${JSON.stringify(L)}`);
+  check(await stickersOk(30, truth[30][face]) && await stickersOk(120, truth[120][face]), 'stickers correct on both appearances');
+  const k30 = await A(() => JSON.stringify(window.__ann.labels.tracks[0].keyframes[0].corners));
+  await p.keyboard.press('r');
+  const after = await A(() => ({ k30: JSON.stringify(window.__ann.labels.tracks[0].keyframes[0].corners), ok: true }));
+  check(after.k30 === k30 && !(await stickersOk(120, truth[120][face])), 'R rotates only the current appearance');
+  await p.keyboard.press('Shift+R');
+  check(await stickersOk(120, truth[120][face]) && await stickersOk(30, truth[30][face]), 'Shift R rotates it back');
+  // a second face, then renumber it to the first face: merges
+  const other = Object.keys(truth[60]).find(k => k !== face && truth[60][k].nz > 0.5);
+  await go(60); await label(truth[60][other]);
+  const n0 = await A(() => window.__ann.labels.tracks.length);
+  await p.keyboard.press(String('URFDLB'.indexOf(face) + 1));
+  L = await A(() => window.__ann.labels.tracks.map(t => ({ face: t.face, keys: t.keyframes.map(k => k.f + (k.gap ? 'g' : '')) })));
+  check(n0 >= 1 && L.filter(t => t.face === face).length === 1 && L.find(t => t.face === face).keys.join() === '30,60g,120g', `changing a face to one that has a track merges them: ${JSON.stringify(L)}`);
+  await p.keyboard.press('Control+z');
+  check(await A(() => window.__ann.labels.tracks.length) === n0, 'undo splits them again');
+  await p.waitForTimeout(200); await p.screenshot({ path: SP + '/u1_six_lanes.png' });
+
+  // ---- frame stepping ----
+  await go(60);
+  await p.keyboard.press('d'); await p.keyboard.press('d'); await p.keyboard.press('a');
+  check(await A(() => window.__ann.cur) === 61, 'A / D step frames');
+  await p.keyboard.press('Shift+D'); check(await A(() => window.__ann.cur) === 71, 'Shift D steps 10');
+  const tlb = await (await p.$('#timeline')).boundingBox();
+  await p.mouse.move(tlb.x + tlb.width / 2, tlb.y + tlb.height / 2);
+  await p.mouse.wheel(0, 100); await p.waitForTimeout(60); await p.mouse.wheel(0, 100); await p.waitForTimeout(60); await p.mouse.wheel(0, -100);
+  await p.waitForTimeout(150);
+  check(await A(() => window.__ann.cur) === 72, 'mouse wheel over the timeline steps one frame per notch');
+  for (let i = 0; i < 12; i++) await p.mouse.wheel(0, 8); // trackpad-style small deltas
+  await p.waitForTimeout(150);
+  check(await A(() => window.__ann.cur) === 75, 'trackpad scrolling over the timeline steps frames (~30 px each)');
+  await p.keyboard.down('Control'); for (let i = 0; i < 6; i++) await p.mouse.wheel(0, -100); await p.keyboard.up('Control');
+  await p.waitForTimeout(150);
+  const tz = await A(() => ({ ...window.__ann.tlv, cur: window.__ann.cur }));
+  check(tz.z > 4 && tz.cur >= tz.v0 && tz.cur <= tz.v0 + 179 / tz.z, `Ctrl+wheel zooms the timeline and keeps the playhead in view: ${JSON.stringify(tz)}`);
+  await p.screenshot({ path: SP + '/u2_timeline_zoom.png', clip: { x: tlb.x, y: tlb.y, width: tlb.width, height: tlb.height } });
+  await go(170); const tz2 = await A(() => window.__ann.tlv);
+  check(170 >= tz2.v0 && 170 <= tz2.v0 + 179 / tz2.z, 'timeline follows the playhead when seeking far away');
+  await p.mouse.dblclick(tlb.x + 300, tlb.y + 8); check(await A(() => window.__ann.tlv.z) === 1, 'double-click on the ruler resets timeline zoom');
+  const stb = await (await p.$('#annStage')).boundingBox();
+  await p.mouse.move(stb.x + 40, stb.y + stb.height - 40); const cw = await A(() => window.__ann.cur);
+  await p.keyboard.down('Shift'); await p.mouse.wheel(0, 100); await p.keyboard.up('Shift'); await p.waitForTimeout(150);
+  check(await A(() => window.__ann.cur) === cw + 1, 'Shift+wheel over the video steps a frame');
+  await p.mouse.wheel(60, 0); await p.waitForTimeout(150);
+  check(await A(() => window.__ann.cur) === cw + 2, 'sideways scroll over the video steps a frame');
+
+  // ---- zoom, pan, magnifier ----
+  await go(120); await A(() => { const A = window.__ann; A.sel = A.labels.tracks.find(t => t.keyframes.some(k => k.f === 120)).id; });
+  await p.keyboard.press('z'); await p.waitForTimeout(100);
+  const v = await A(() => window.__ann.view);
+  const fill = await A(() => { const A = window.__ann, k = A.labels.tracks.find(t => t.id === A.sel).keyframes.find(k => k.f === 120).corners;
+    const xs = k.map(c => A.view.tx + A.view.z * (A.L.ox + c[0] * A.L.dw)), ys = k.map(c => A.view.ty + A.view.z * (A.L.oy + c[1] * A.L.dh));
+    return { fx: (Math.max(...xs) - Math.min(...xs)) / A.L.W, fy: (Math.max(...ys) - Math.min(...ys)) / A.L.H, cx: (Math.max(...xs) + Math.min(...xs)) / 2 / A.L.W, cy: (Math.max(...ys) + Math.min(...ys)) / 2 / A.L.H }; });
+  check(Math.abs(Math.max(fill.fx, fill.fy) - 0.6) < 0.02 && Math.abs(fill.cx - 0.5) < 0.01 && Math.abs(fill.cy - 0.5) < 0.01, `Z centers the selected face and fills 60% of the view: ${JSON.stringify(fill)}`);
+  await p.mouse.move(stb.x + 20, stb.y + stb.height - 20); await p.mouse.down(); await p.mouse.move(stb.x + 80, stb.y + stb.height - 50, { steps: 4 }); await p.mouse.up();
+  const v2 = await A(() => window.__ann.view); check(Math.abs(v2.tx - v.tx - 60) < 2 && Math.abs(v2.ty - v.ty + 30) < 2 && await A(() => !!window.__ann.sel), 'dragging an empty area pans when zoomed and keeps the selection');
+  await p.keyboard.press('Escape'); await A(() => { const A = window.__ann; A.sel = A.labels.tracks.find(t => t.keyframes.some(k => k.f === 120)).id; });
+  // drag corner 0 with Shift: moves a quarter of the pointer travel
+  const c0 = await A(() => window.__ann.labels.tracks.find(t => t.id === window.__ann.sel).keyframes.find(k => k.f === 120).corners[0]);
+  const s0 = await scr(c0);
+  await p.mouse.move(s0[0] + 3, s0[1] + 2); await p.mouse.down();
+  await p.mouse.move(s0[0] + 23, s0[1] + 2, { steps: 3 });
+  await p.screenshot({ path: SP + '/u3_loupe.png' });
+  await p.keyboard.down('Shift'); await p.mouse.move(s0[0] + 63, s0[1] + 2, { steps: 4 }); await p.keyboard.up('Shift');
+  await p.mouse.up();
+  const c1 = await A(() => window.__ann.labels.tracks.find(t => t.id === window.__ann.sel).keyframes.find(k => k.f === 120).corners[0]);
+  const moved = (await scr(c1))[0] - s0[0];
+  check(Math.abs(moved - 30) < 2.5, `corner drag keeps the grab offset; Shift moves at quarter speed (moved ${moved.toFixed(1)} px, expected 30)`);
+  await p.keyboard.press('f'); check(await A(() => window.__ann.view.z) === 1, 'F fits the video');
+  await p.keyboard.press('n'); const T = truth[120][face]; const sA = await scr(T.corners[0]); await p.mouse.click(...sA); const sB = await scr(T.corners[1]); await p.mouse.move(sB[0] - 15, sB[1] + 10, { steps: 3 });
+  await p.screenshot({ path: SP + '/u4_loupe_new.png' }); await p.keyboard.press('Escape');
+  await p.keyboard.press('l'); check(await p.$eval('#tLoupe', e => e.getAttribute('aria-pressed')) === 'false', 'L turns the magnifier off'); await p.keyboard.press('l');
+  console.log(fails ? `${fails} FAILURES` : 'ALL CHECKS PASSED', 'errors:', errs);
+  await b.close(); process.exit(fails ? 1 : 0);
+})();

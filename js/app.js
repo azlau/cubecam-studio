@@ -196,10 +196,19 @@ function syncState() {
   checkScramble();
 }
 function checkScramble() {
-  const m = $('#scrambleMsg');
+  const m = $('#scrambleMsg'), pv = $('#scrPreview');
   if ($('input[name=fState]:checked').value !== 'scramble') return true;
-  try { const o = orient.get(); applyAlg(solved(o), $('#fScramble').value); m.textContent = `Apply it with ${orientationText(o)}.`; m.style.color = ''; return true; }
-  catch (e) { m.textContent = e.message; m.style.color = 'var(--bad)'; return false; }
+  try {
+    const o = orient.get(), alg = $('#fScramble').value, st = applyAlg(solved(o), alg);
+    m.textContent = `Apply it with ${orientationText(o)}.`; m.style.color = '';
+    pv.hidden = !alg.trim();
+    if (alg.trim()) {
+      const face = (f, name, note) => `<figure><div class="mini3">${[...st.slice(f * 9, f * 9 + 9)].map(c => `<i style="background:${COLORS[c].hex}" title="${COLORS[c].name}"></i>`).join('')}</div><figcaption>${name}<br><span>${note}</span></figcaption></figure>`;
+      pv.innerHTML = `<p>Check your cube after scrambling, still holding it with ${esc(orientationText(o))}:</p>`
+        + face(0, 'Top', 'front edge at the bottom') + face(2, 'Front', 'top edge at the top') + face(1, 'Right', 'top edge at the top');
+    }
+    return true;
+  } catch (e) { m.textContent = e.message; m.style.color = 'var(--bad)'; pv.hidden = true; return false; }
 }
 $('#recForm').addEventListener('input', e => { if (e.target.name === 'fState') syncState(); if (e.target.id === 'fScramble') checkScramble(); savePrefs(); });
 $('#genScramble').onclick = () => { $('#fScramble').value = randomScramble(); checkScramble(); };

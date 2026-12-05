@@ -100,12 +100,12 @@ The exact presentation time of every encoded frame. Webcams deliver a slightly v
 
 ### Face tracks
 
-A **track** follows one physical face of the cube through time.
+A **track** follows one physical face of the cube through time. There is at most one track per face; a face that leaves the view and comes back stays in the same track, with a `gap` on the keyframe where it reappears.
 
 - `face`: which face (`U R F D L B`), i.e. which center the face has in the state.
 - `rot`: how many clockwise quarter turns the face appears rotated in the image. The image-local sticker at row `r`, column `c` is canonical facelet `localToCanon(r, c, rot)` of that face.
 - `colors`: the 9 sticker colors in image-local order (row-major from the `TL` corner), derived from `state`, `face` and `rot` at save time.
-- `keyframes[].corners`: the face's outer corners as `[TL, TR, BR, BL]`, in the face's image-local order.
+- `keyframes[].corners`: the face's outer corners as `[TL, TR, BR, BL]`, in the face's image-local order. When the face reappears turned differently in the image, its keyframes list the corners starting from a different image corner, so `rot` stays valid for the whole track.
 - `keyframes[].occluded`: image-local sticker indices (0..8) that are covered (fingers, glare) from this keyframe until the next one.
 - `keyframes[].gap`: the face is not labeled between the previous keyframe and this one (it left the view or was hidden).
 

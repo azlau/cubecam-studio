@@ -28,6 +28,8 @@
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6M8 12h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24"><path d="M12 3l7 9-7 9-7-9z" fill="currentColor"/></symbol>
   <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.5V14M12 17.2v.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-zoom" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 20 20M10.5 7.5v6M7.5 10.5h6"/></g></symbol>
+  <symbol id="i-loupe" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M12 7v3.2M12 13.8V17M7 12h3.2M13.8 12H17"/></g></symbol>
   <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
 </svg>
 
@@ -132,6 +134,7 @@
               <div id="scrambleBox" hidden>
                 <label class="field"><span>Scramble</span><textarea id="fScramble" rows="2" spellcheck="false" placeholder="R U R' U' F2 …"></textarea></label>
                 <div class="row"><button type="button" class="btn sm" id="genScramble">Generate scramble</button><span class="mut sm" id="scrambleMsg"></span></div>
+                <div class="scr-prev" id="scrPreview" hidden></div>
               </div>
               <p class="mut sm" id="stateHint">With a known state, every visible sticker can be labeled from the face corners alone.</p>
             </section>
@@ -177,6 +180,8 @@
             <span class="mut tc" id="tTime">0:00.000</span>
             <select id="tRate" aria-label="Playback speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
             <div class="spacer"></div>
+            <button class="icon-btn" id="tLoupe" title="Corner magnifier (L)" aria-pressed="true"><svg><use href="#i-loupe"/></svg></button>
+            <button class="icon-btn" id="tZoomFace" title="Zoom to selected face (Z)"><svg><use href="#i-zoom"/></svg></button>
             <button class="icon-btn" id="tFit" title="Fit video (F)"><svg><use href="#i-fit"/></svg></button>
             <button class="btn primary sm" id="tNew" title="Label a new face (N)"><svg><use href="#i-plus"/></svg>New face</button>
           </div>

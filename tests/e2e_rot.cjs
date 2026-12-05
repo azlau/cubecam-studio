@@ -35,7 +35,11 @@ const { state: STATE } = JSON.parse(fs.readFileSync(SP + '/state.json'));
       }
       await p.waitForTimeout(100);
       const r = await p.evaluate(async T => {
-        const C = await import('/js/cube.js'); const A = window.__ann; const t = A.labels.tracks.at(-1), q = t.keyframes[0].corners;
+        const C = await import('/js/cube.js'); const A = window.__ann;
+        // the keyframe just added: on this frame, closest to the clicked face (faces seen twice join their existing track)
+        const mid = q => [q.reduce((s, p) => s + p[0], 0) / 4, q.reduce((s, p) => s + p[1], 0) / 4], tc = mid(T.corners);
+        const cand = A.labels.tracks.map(t => ({ t, k: t.keyframes.find(k => k.f === A.cur) })).filter(x => x.k);
+        const { t, k } = cand.sort((a, b) => Math.hypot(...mid(a.k.corners).map((v, i) => v - tc[i])) - Math.hypot(...mid(b.k.corners).map((v, i) => v - tc[i])))[0], q = k.corners;
         const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q; const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3, den = dx1 * dy2 - dx2 * dy1, g = (dx3 * dy2 - dx2 * dy3) / den, h = (dx1 * dy3 - dx3 * dy1) / den;
         const H = (u, v) => { const w = g * u + h * v + 1; return [((x1 - x0 + g * x1) * u + (x3 - x0 + h * x3) * v + x0) / w, ((y1 - y0 + g * y1) * u + (y3 - y0 + h * y3) * v + y0) / w]; };
         const exp = []; for (let k = 0; k < 9; k++) { const c = H((k % 3 + .5) / 3, (Math.floor(k / 3) + .5) / 3); let bi = 0, bd = 9; T.centers.forEach((z, i) => { const d = Math.hypot(z[0] - c[0], z[1] - c[1]); if (d < bd) { bd = d; bi = i; } }); exp.push(T.colors[bi]); }

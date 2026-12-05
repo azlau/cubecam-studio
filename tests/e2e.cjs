@@ -102,7 +102,7 @@ let fails = 0; const check = (c, m) => { log((c ? 'ok   ' : 'FAIL ') + m); if (!
   const seekTo = async i => { await p.fill('#tFrame', String(i)); await p.press('#tFrame', 'Enter'); await p.waitForTimeout(400); return p.evaluate(() => window.__ann.cur); };
   const box = await p.$eval('#annCanvas', e => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top }; });
   const scr = async ([x, y]) => { const s = await p.evaluate(([x, y]) => { const A = window.__ann; return [A.view.tx + A.view.z * (A.L.ox + x * A.L.dw), A.view.ty + A.view.z * (A.L.oy + y * A.L.dh)]; }, [x, y]); return [box.x + s[0], box.y + s[1]]; };
-  let faceOk = 0, faceTotal = 0;
+  let faceOk = 0, faceTotal = 0; const faceSet = new Set();
   for (const f of [60, 150]) {
     check(await seekTo(f) === f, `seek rendered to ${f}`);
     const vis = Object.entries(truth[f]).filter(([, v]) => v.nz > 0.35);
@@ -112,14 +112,18 @@ let fails = 0; const check = (c, m) => { log((c ? 'ok   ' : 'FAIL ') + m); if (!
       for (const j of order) { const [x, y] = await scr(T.corners[j]); await p.mouse.click(x, y); }
       await p.waitForTimeout(150);
       const res = await p.evaluate(async T => {
-        const C = await import('/js/cube.js'); const A = window.__ann; const t = A.labels.tracks.at(-1);
-        const q = t.keyframes[0].corners; // ordered TL,TR,BR,BL (normalized)
+        const C = await import('/js/cube.js'); const A = window.__ann;
+        // the keyframe just added: on this frame, closest to the clicked face (a face seen again joins its existing track)
+        const mid = q => [q.reduce((s, p) => s + p[0], 0) / 4, q.reduce((s, p) => s + p[1], 0) / 4], tc = mid(T.corners);
+        const near = x => Math.hypot(...mid(x.k.corners).map((v, i) => v - tc[i]));
+        const { t, k } = A.labels.tracks.map(t => ({ t, k: t.keyframes.find(k => k.f === A.cur) })).filter(x => x.k).sort((a, b) => near(a) - near(b))[0];
+        const q = k.corners; // ordered TL,TR,BR,BL (normalized)
         const hom = q => { const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q; const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3; const den = dx1 * dy2 - dx2 * dy1; const g = (dx3 * dy2 - dx2 * dy3) / den, h = (dx1 * dy3 - dx3 * dy1) / den; const a = x1 - x0 + g * x1, b = x3 - x0 + h * x3, d = y1 - y0 + g * y1, e = y3 - y0 + h * y3; return (u, v) => { const w = g * u + h * v + 1; return [(a * u + b * v + x0) / w, (d * u + e * v + y0) / w]; }; };
         const H = hom(q), expect = [];
         for (let k = 0; k < 9; k++) { const c = H((k % 3 + .5) / 3, (Math.floor(k / 3) + .5) / 3); let bi = 0, bd = 1e9; T.centers.forEach((z, i) => { const dd = Math.hypot(z[0] - c[0], z[1] - c[1]); if (dd < bd) { bd = dd; bi = i; } }); expect.push(T.colors[bi]); }
         return { face: t.face, rot: t.rot, got: C.faceStickers(A.labels.cube.state, t.face, t.rot).join(''), expect: expect.join('') };
       }, T);
-      faceTotal++;
+      faceTotal++; faceSet.add(face);
       const ok = res.face === face && res.got === res.expect;
       if (ok) faceOk++;
       log(`  frame ${f} face ${face}: suggested ${res.face} rot ${res.rot} ${ok ? 'correct' : `WRONG got ${res.got} expected ${res.expect}`}`);
@@ -180,7 +184,7 @@ let fails = 0; const check = (c, m) => { log((c ? 'ok   ' : 'FAIL ') + m); if (!
     const d = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('recordings')).getDirectoryHandle('20261205_120000_rendered');
     return JSON.parse(await (await (await d.getFileHandle('labels.json')).getFile()).text());
   });
-  check(saved.tracks.length === faceTotal && saved.cube.valid === true, `labels.json saved: ${saved.tracks.length} tracks, state valid=${saved.cube.valid}`);
+  check(saved.tracks.length === faceSet.size && new Set(saved.tracks.map(t => t.face)).size === saved.tracks.length && saved.cube.valid === true, `labels.json saved: ${faceTotal} faces labeled -> ${saved.tracks.length} tracks (one per face), state valid=${saved.cube.valid}`);
   fs.writeFileSync(SP + '/labels_saved.json', JSON.stringify(saved, null, 1)); log('labels sample:', JSON.stringify(saved.tracks[0]).slice(0, 400));
   await p.click('#annHelp'); await p.waitForTimeout(150); await p.screenshot({ path: SP + '/s9_help.png' }); await p.keyboard.press('Escape');
 

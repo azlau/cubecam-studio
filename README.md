@@ -31,7 +31,7 @@ To use it like a desktop app, click the install icon in Chrome's address bar (or
 
 1. **Record** tab: pick camera and quality. Compact (720p, 1 Mbps) is enough for colour and geometry; Standard leaves headroom.
 2. Fill in the **cube** and **conditions**. They are remembered between recordings, so you only change what varies.
-3. Set the **cube state**: *Solved*, *Scrambled* (the app generates a scramble; pick how you hold the cube, white on top and green in front by default, as in csTimer, and the scramble is rewritten to match), or *Label later*. With a known state, labeling a face takes 4 clicks.
+3. Set the **cube state**: *Solved*, *Scrambled* (the app generates a scramble; pick how you hold the cube, white on top and green in front by default, as in csTimer, and the scramble is rewritten to match; a preview shows how the top, front and right faces should look once you've applied it), or *Label later*. With a known state, labeling a face takes 4 clicks.
 4. Press **Record** (or Space) and follow the protocol on screen: show every face slowly, tilt, let fingers cover a few stickers, move around the frame. **Do not turn layers**, so the state stays constant. 20–60 s is enough.
 5. Click **Lock exposure** before recording if your webcam supports it, so colours don't drift mid-video.
 
@@ -41,10 +41,11 @@ Vary one or two conditions per recording (lighting, room, background, distance, 
 
 1. Open a recording. Press **N** and click the 4 corners of one visible face, in any order.
 2. The overlay shows the expected sticker colours. If they don't match the video, press **R** to rotate or pick the right face (1–6).
-3. Step through frames (←/→, Shift for 10). When the overlay drifts, drag a corner or the whole face: this creates a keyframe, and frames in between are interpolated. Every 10–20 frames is typical for slow motion.
-4. Double-click a sticker (or click it in the panel) to mark it as covered.
-5. Press **G** on a keyframe if the face was hidden since the previous keyframe.
-6. **Cube state** tab: if the state wasn't known, paint the net, or select a face in the video and press **C** to read its colours. The validator lists impossible pieces and parity problems.
+3. Step through frames: ←/→ or A/D (Shift for 10), the mouse wheel over the timeline, or Shift+wheel / a sideways trackpad swipe over the video. Ctrl+wheel (or pinch) over the timeline zooms it down to single frames. When the overlay drifts, drag a corner or the whole face: this creates a keyframe, and frames in between are interpolated. Every 10–20 frames is typical for slow motion.
+4. To place corners precisely, zoom with the wheel or pinch (drag an empty area to pan, **Z** zooms to the selected face, **F** fits), and use the magnifier that appears while you place or drag a corner (**L** toggles it). Hold **Shift** while dragging a corner to move it at quarter speed.
+5. Double-click a sticker (or click it in the panel) to mark it as covered.
+6. Each face has one track, named by its center color. When a face comes back into view, press **N** and click its corners again: the keyframe joins that face's track and starts a gap, so the hidden frames stay unlabeled. Press **G** on a keyframe to add or remove a gap by hand.
+7. **Cube state** tab: if the state wasn't known, paint the net, or select a face in the video and press **C** to read its colours. The validator lists impossible pieces and parity problems.
 
 Labels save automatically (Ctrl+Z / Ctrl+Shift+Z undo and redo). Press **?** for all shortcuts.
 
