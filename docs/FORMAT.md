@@ -96,7 +96,7 @@ The exact presentation time of every encoded frame. Webcams deliver a slightly v
 
 ### Cube state
 
-`cube.source` is `solved`, `scramble` (applied to a solved cube) or `manual` (painted or read from the video). `cube.orientation` gives the center colors on top and in front for `solved` and the scramble; the app's default is yellow top, red front (`{"top": "Y", "front": "R"}`). Label files written before this field existed used white top, green front for scrambles. To compare scrambles across recordings held differently, rewrite the moves so each one turns the face with the same center color. `valid` is true only when all 54 stickers are known and the state is reachable: every color appears 9 times, all pieces are real and unique, and the corner twist, edge flip and permutation parity are consistent.
+`cube.source` is `solved`, `scramble` (applied to a solved cube) or `manual` (painted or read from the video). `cube.orientation` gives the center colors on top and in front for `solved` and the scramble; the app's default is white top, green front (`{"top": "W", "front": "G"}`), the csTimer/WCA convention, which is also what label files written before this field existed used. To compare scrambles across recordings held differently, rewrite the moves so each one turns the face with the same center color. `valid` is true only when all 54 stickers are known and the state is reachable: every color appears 9 times, all pieces are real and unique, and the corner twist, edge flip and permutation parity are consistent.
 
 ### Face tracks
 

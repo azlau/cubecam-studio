@@ -26,7 +26,7 @@ export const FACE_NAMES = { U: 'Up', R: 'Right', F: 'Front', D: 'Down', L: 'Left
 // x = right, y = up, z = front. Opposite pairs: W/Y, R/O, G/B.
 const COLOR_DIR = { W: [0, 1, 0], Y: [0, -1, 0], G: [0, 0, 1], B: [0, 0, -1], R: [1, 0, 0], O: [-1, 0, 0] };
 const colorAt = v => Object.keys(COLOR_DIR).find(c => COLOR_DIR[c].every((x, i) => x === v[i]));
-export const DEFAULT_ORIENTATION = { top: 'Y', front: 'R' };
+export const DEFAULT_ORIENTATION = { top: 'W', front: 'G' }; // csTimer / WCA convention
 export const WCA_ORIENTATION = { top: 'W', front: 'G' };
 export const OPPOSITE = { W: 'Y', Y: 'W', R: 'O', O: 'R', G: 'B', B: 'G' };
 export const adjacent = (a, b) => a !== b && OPPOSITE[a] !== b;

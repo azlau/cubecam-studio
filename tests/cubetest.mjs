@@ -26,8 +26,8 @@ eq(C.validate(C.centersOnly()).ok, false, 'partial not ok'); console.log(C.valid
 
 // ---- orientation ----
 eq(JSON.stringify(C.scheme({ top: 'W', front: 'G' })), JSON.stringify({ U: 'W', F: 'G', R: 'R', D: 'Y', L: 'O', B: 'B' }), 'WCA scheme');
-eq(JSON.stringify(C.scheme(C.DEFAULT_ORIENTATION)), JSON.stringify({ U: 'Y', F: 'R', R: 'G', D: 'W', L: 'B', B: 'O' }), 'yellow top red front scheme');
-eq(C.validate(C.solved(C.DEFAULT_ORIENTATION)).ok, true, 'solved in default orientation valid');
+eq(JSON.stringify(C.scheme({ top: 'Y', front: 'R' })), JSON.stringify({ U: 'Y', F: 'R', R: 'G', D: 'W', L: 'B', B: 'O' }), 'yellow top red front scheme');
+eq(C.validate(C.solved(C.DEFAULT_ORIENTATION)).ok, true, 'solved in default orientation valid'); eq(JSON.stringify(C.DEFAULT_ORIENTATION), JSON.stringify({ top: 'W', front: 'G' }), 'default is white top, green front');
 let threw = false; try { C.scheme({ top: 'W', front: 'Y' }); } catch { threw = true; } eq(threw, true, 'opposite top/front rejected');
 // all 24 orientations of a state
 const all24 = st => { const out = new Set(); let a = st; for (let i = 0; i < 6; i++) { a = i % 2 ? C.rotateCube(a, 'x') : C.rotateCube(a, 'z'); let b = a; for (let j = 0; j < 4; j++) { b = C.rotateCube(b, 'y'); out.add(b); } } return out; };
