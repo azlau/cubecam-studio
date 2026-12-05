@@ -23,6 +23,8 @@ Everything stays on your computer. There is no server, account or upload.
 
 Your browser opens `http://localhost:8765`. Choose a **dataset folder** (an empty folder for a new dataset) and allow editing. The app remembers the folder next time.
 
+**Hosted version:** every push to `main` deploys the app to GitHub Pages (`.github/workflows/pages.yml`), at `https://<user>.github.io/cubecam-studio/`. Only the app code is published; videos and labels stay in the folder you choose on your computer.
+
 To use it like a desktop app, click the install icon in Chrome's address bar (or menu → *Cast, save and share* → *Install page as app*). CubeCam Studio then opens in its own window. It still needs the local server running, unless you host the folder on an HTTPS site such as GitHub Pages.
 
 ## Recording workflow
