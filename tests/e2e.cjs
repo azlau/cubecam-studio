@@ -20,7 +20,16 @@ let fails = 0; const check = (c, m) => { log((c ? 'ok   ' : 'FAIL ') + m); if (!
   await p.click('.navbtn[data-view=record]');
   await p.waitForSelector('#recBtn:not([disabled])', { timeout: 15000 });
   await p.click('input[name=fState][value=scramble] + span');
+  // default orientation is yellow top, red front; switch to white/green for the ground-truth scramble
+  check(await p.$eval('#fOrient [data-top=Y]', e => e.getAttribute('aria-checked')) === 'true' && await p.$eval('#fOrient [data-front=R]', e => e.getAttribute('aria-checked')) === 'true', 'default orientation is yellow top, red front');
+  check(await p.$eval('#fOrient [data-front=W]', e => e.disabled), 'white front disabled while yellow is on top');
+  await p.click('#fOrient [data-top=W]'); await p.click('#fOrient [data-front=G]');
   await p.fill('#fScramble', SCR);
+  await p.click('#fOrient [data-top=Y]'); await p.click('#fOrient [data-front=R]');
+  const remapped = await p.inputValue('#fScramble');
+  log('scramble in Y/R:', remapped, '|', await p.$eval('#scrambleMsg', e => e.textContent));
+  await p.click('#fOrient [data-top=W]'); await p.click('#fOrient [data-front=G]');
+  check(remapped !== SCR && await p.inputValue('#fScramble') === SCR, 'orientation change rewrites the scramble and round-trips');
   await p.fill('#fName', 'Desk lamp test');
   await p.fill('#fCube', 'Rendered cube'); await p.fill('#fLoc', 'Desk');
   await p.click('#fBg .chip[data-v="Plain wall"]');

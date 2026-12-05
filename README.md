@@ -31,7 +31,7 @@ To use it like a desktop app, click the install icon in Chrome's address bar (or
 
 1. **Record** tab: pick camera and quality. Compact (720p, 1 Mbps) is enough for colour and geometry; Standard leaves headroom.
 2. Fill in the **cube** and **conditions**. They are remembered between recordings, so you only change what varies.
-3. Set the **cube state**: *Solved*, *Scrambled* (the app generates a scramble; apply it with white on top, green in front), or *Label later*. With a known state, labeling a face takes 4 clicks.
+3. Set the **cube state**: *Solved*, *Scrambled* (the app generates a scramble; pick how you hold the cube, yellow on top and red in front by default, and the scramble is rewritten to match), or *Label later*. With a known state, labeling a face takes 4 clicks.
 4. Press **Record** (or Space) and follow the protocol on screen: show every face slowly, tilt, let fingers cover a few stickers, move around the frame. **Do not turn layers**, so the state stays constant. 20–60 s is enough.
 5. Click **Lock exposure** before recording if your webcam supports it, so colours don't drift mid-video.
 

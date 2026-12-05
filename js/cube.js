@@ -17,12 +17,35 @@ export const COLORS = {
   '?': { name: 'Unknown', hex: '#3a3f4b', ink: '#cfd5df' },
 };
 export const COLOR_KEYS = ['W', 'Y', 'R', 'O', 'G', 'B'];
-// Standard (Western) scheme in WCA scrambling orientation: white top, green front.
-export const SCHEME = { U: 'W', R: 'R', F: 'G', D: 'Y', L: 'O', B: 'B' };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export const FACE_NAMES = { U: 'Up', R: 'Right', F: 'Front', D: 'Down', L: 'Left', B: 'Back' };
 
-export const solved = () => FACES.split('').map(f => SCHEME[f].repeat(9)).join('');
-export const centersOnly = () => FACES.split('').map(f => '????' + SCHEME[f] + '????').join('');
+// ---- holding orientation ----
+// Standard (Western) color scheme as directions in WCA orientation (white up, green front):
+// x = right, y = up, z = front. Opposite pairs: W/Y, R/O, G/B.
+const COLOR_DIR = { W: [0, 1, 0], Y: [0, -1, 0], G: [0, 0, 1], B: [0, 0, -1], R: [1, 0, 0], O: [-1, 0, 0] };
+const colorAt = v => Object.keys(COLOR_DIR).find(c => COLOR_DIR[c].every((x, i) => x === v[i]));
+export const DEFAULT_ORIENTATION = { top: 'Y', front: 'R' };
+export const WCA_ORIENTATION = { top: 'W', front: 'G' };
+export const OPPOSITE = { W: 'Y', Y: 'W', R: 'O', O: 'R', G: 'B', B: 'G' };
+export const adjacent = (a, b) => a !== b && OPPOSITE[a] !== b;
+// Center color of every face when the cube is held with `top` up and `front` facing you.
+export function scheme({ top, front } = DEFAULT_ORIENTATION) {
+  if (!COLOR_DIR[top] || !COLOR_DIR[front] || !adjacent(top, front)) throw new Error('Top and front must be two neighbouring colors.');
+  const u = COLOR_DIR[top], f = COLOR_DIR[front], r = cross(u, f), neg = v => v.map(x => -x);
+  return { U: top, F: front, R: colorAt(r), D: colorAt(neg(u)), L: colorAt(neg(r)), B: colorAt(neg(f)) };
+}
+export const SCHEME = scheme(WCA_ORIENTATION); // white top, green front
+export const solved = (o = WCA_ORIENTATION) => { const s = scheme(o); return FACES.split('').map(f => s[f].repeat(9)).join(''); };
+export const centersOnly = (o = WCA_ORIENTATION) => { const s = scheme(o); return FACES.split('').map(f => '????' + s[f] + '????').join(''); };
+export const orientationText = o => `${COLORS[o.top].name.toLowerCase()} on top, ${COLORS[o.front].name.toLowerCase()} in front`;
+// Rewrites a scramble written for one holding orientation so it gives the same physical scramble
+// when the cube is held in another: each move turns the layer with the same center color.
+export function remapAlg(alg, from, to) {
+  const a = scheme(from), b = scheme(to), byColor = Object.fromEntries(Object.entries(b).map(([f, c]) => [c, f]));
+  return parseAlg(alg).map(({ f, n }) => byColor[a[f]] + ['', '', '2', "'"][n]).join(' ');
+}
 export const faceOf = i => FACES[Math.floor(i / 9)];
 
 // ---- geometry: cubie position + outward normal of every facelet ----
@@ -39,8 +62,6 @@ const GEO = [];
 for (const f of FACES) for (let i = 0; i < 9; i++) GEO.push({ p: FACE_DEF[f].p(Math.floor(i / 3), i % 3), n: FACE_DEF[f].n });
 const key = (p, n) => p.join(',') + '|' + n.join(',');
 const INDEX = new Map(GEO.map((g, i) => [key(g.p, g.n), i]));
-const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 // clockwise quarter turn seen from outside the face = rotation by -90° about the outward axis
 const rotCW = (v, ax) => { const c = cross(ax, v), d = dot(ax, v); return [ax[0] * d - c[0], ax[1] * d - c[1], ax[2] * d - c[2]]; };
 
@@ -54,6 +75,9 @@ for (const f of FACES) {
   PERM[f] = perm;
 }
 function turn(s, f) { const out = new Array(54); for (let i = 0; i < 54; i++) out[PERM[f][i]] = s[i]; return out.join(''); }
+const ROT = {}; // whole-cube rotations x (like R), y (like U), z (like F)
+for (const [r, f] of [['x', 'R'], ['y', 'U'], ['z', 'F']]) { const ax = FACE_DEF[f].n; ROT[r] = GEO.map(g => INDEX.get(key(rotCW(g.p, ax), rotCW(g.n, ax)))); }
+export function rotateCube(s, r) { const out = new Array(54); for (let i = 0; i < 54; i++) out[ROT[r][i]] = s[i]; return out.join(''); }
 
 export function parseAlg(alg) {
   const toks = alg.trim().split(/\s+/).filter(Boolean), out = [];

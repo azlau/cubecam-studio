@@ -22,7 +22,7 @@ The folder name of a recording is its id: local start time `YYYYMMDD_HHMMSS`, pl
 - **Image coordinates** are normalized: `x` and `y` in 0..1, origin at the top-left of the stored (unmirrored) video frame. Multiply by the video width/height for pixels.
 - **Frames** are identified by index `f` into `frames.json` → `timestamps_us`. Each label keyframe also stores `t_us` (the same timestamp) for safety.
 - **Colors** are single letters: `W` white, `Y` yellow, `R` red, `O` orange, `G` green, `B` blue, `?` unknown.
-- **Cube state** is a 54-character string in Kociemba facelet order `U1..U9 R1..R9 F1..F9 D1..D9 L1..L9 B1..B9`. Each face is read row by row as you look straight at it: U with B at the top, D with F at the top, R/F/L/B with U at the top. Faces are identified by their center color, so the state does not depend on how the cube was held.
+- **Cube state** is a 54-character string in Kociemba facelet order `U1..U9 R1..R9 F1..F9 D1..D9 L1..L9 B1..B9`. Each face is read row by row as you look straight at it: U with B at the top, D with F at the top, R/F/L/B with U at the top. Face letters refer to the cube held as `cube.orientation` says: U is the face whose center was on top, F the one in front. Track `face` letters use the same frame, so a track's face is found by its center color.
 
 ## video.webm
 
@@ -78,6 +78,7 @@ The exact presentation time of every encoded frame. Webcams deliver a slightly v
   "cube": {
     "state": "OOBOWWOYBYRYORGYBRWGRWGBBYRWRGRYYRGBGWGROBWBOOYYWBGWOG",
     "source": "scramble", "scramble": "R U2 F' L D2 B R' U F2 D' L2 B' U R2 F D L' B2 U' R",
+    "orientation": { "top": "W", "front": "G" },
     "valid": true, "unknown_stickers": 0
   },
   "tracks": [
@@ -95,7 +96,7 @@ The exact presentation time of every encoded frame. Webcams deliver a slightly v
 
 ### Cube state
 
-`cube.source` is `solved`, `scramble` (applied to a solved cube held white-top, green-front) or `manual` (painted or read from the video). `valid` is true only when all 54 stickers are known and the state is reachable: every color appears 9 times, all pieces are real and unique, and the corner twist, edge flip and permutation parity are consistent.
+`cube.source` is `solved`, `scramble` (applied to a solved cube) or `manual` (painted or read from the video). `cube.orientation` gives the center colors on top and in front for `solved` and the scramble; the app's default is yellow top, red front (`{"top": "Y", "front": "R"}`). Label files written before this field existed used white top, green front for scrambles. To compare scrambles across recordings held differently, rewrite the moves so each one turns the face with the same center color. `valid` is true only when all 54 stickers are known and the state is reachable: every color appears 9 times, all pieces are real and unique, and the corner twist, edge flip and permutation parity are consistent.
 
 ### Face tracks
 

@@ -23,3 +23,21 @@ let b4 = p.split(''); const t=b4[8]; b4[8]=b4[9]; b4[9]=b4[20]; b4[20]=t; consol
 // face stickers rotation round trip
 const fs = C.faceStickers(st, 'F', 1); eq(C.setFaceFromLocal(C.centersOnly(), 'F', 1, fs).slice(18,27), st.slice(18,27), 'rot roundtrip');
 eq(C.validate(C.centersOnly()).ok, false, 'partial not ok'); console.log(C.validate(C.centersOnly()).errors);
+
+// ---- orientation ----
+eq(JSON.stringify(C.scheme({ top: 'W', front: 'G' })), JSON.stringify({ U: 'W', F: 'G', R: 'R', D: 'Y', L: 'O', B: 'B' }), 'WCA scheme');
+eq(JSON.stringify(C.scheme(C.DEFAULT_ORIENTATION)), JSON.stringify({ U: 'Y', F: 'R', R: 'G', D: 'W', L: 'B', B: 'O' }), 'yellow top red front scheme');
+eq(C.validate(C.solved(C.DEFAULT_ORIENTATION)).ok, true, 'solved in default orientation valid');
+let threw = false; try { C.scheme({ top: 'W', front: 'Y' }); } catch { threw = true; } eq(threw, true, 'opposite top/front rejected');
+// all 24 orientations of a state
+const all24 = st => { const out = new Set(); let a = st; for (let i = 0; i < 6; i++) { a = i % 2 ? C.rotateCube(a, 'x') : C.rotateCube(a, 'z'); let b = a; for (let j = 0; j < 4; j++) { b = C.rotateCube(b, 'y'); out.add(b); } } return out; };
+eq(all24(C.solved()).size, 24, '24 distinct orientations of solved');
+const ors = []; for (const t of 'WYROGB') for (const f of 'WYROGB') if (C.adjacent(t, f)) ors.push({ top: t, front: f });
+eq(ors.length, 24, '24 valid holding orientations');
+let remapOk = 0;
+for (let k = 0; k < 40; k++) {
+  const o1 = ors[Math.floor(Math.random() * 24)], o2 = ors[Math.floor(Math.random() * 24)], sc = C.randomScramble(20);
+  const s1 = C.applyAlg(C.solved(o1), sc), sc2 = C.remapAlg(sc, o1, o2), s2 = C.applyAlg(C.solved(o2), sc2);
+  if (all24(s1).has(s2) && C.remapAlg(sc2, o2, o1) === C.parseAlg(sc).map(m => m.f + ['', '', '2', "'"][m.n]).join(' ')) remapOk++;
+}
+eq(remapOk, 40, 'remapped scramble gives the same physical cube (40 random cases) and round-trips');

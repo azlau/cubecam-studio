@@ -1,7 +1,8 @@
 // Annotation workspace: frame-accurate player, face tracks with keyframes, cube state editor.
 import { $, $$, esc, fmtBytes, fmtDur, fmtDate, toast, confirmDialog, debounce, uid } from './util.js';
 import { store, LABELS_FORMAT } from './store.js';
-import { FACES, COLORS, COLOR_KEYS, FACE_NAMES, faceStickers, setFaceFromLocal, validate, solved, centersOnly, applyAlg, rgb2lab, dE, REF_LAB } from './cube.js';
+import { FACES, COLORS, COLOR_KEYS, FACE_NAMES, faceStickers, setFaceFromLocal, validate, solved, centersOnly, applyAlg, remapAlg, orientationText, DEFAULT_ORIENTATION, rgb2lab, dE, REF_LAB } from './cube.js';
+import { orientPicker } from './orient-ui.js';
 
 let opts = {}, A = null, bound = false, raf = 0;
 const video = $('#annVideo'), cv = $('#annCanvas'), ctx = cv.getContext('2d'), stage = $('#annStage');
@@ -60,8 +61,11 @@ export async function closeAnnotator() {
 function normalize(l, id) {
   l = l || {};
   const out = { format: LABELS_FORMAT, version: 1, recording: id, ...l };
-  out.cube = { state: centersOnly(), source: 'manual', scramble: null, ...(l.cube || {}) };
-  if (!out.cube.state || out.cube.state.length !== 54) out.cube.state = centersOnly();
+  out.cube = { state: centersOnly(DEFAULT_ORIENTATION), source: 'manual', scramble: null, ...(l.cube || {}) };
+  // labels written before orientations existed used white top, green front for scrambles
+  const legacy = l.cube?.source === 'scramble' ? { top: 'W', front: 'G' } : DEFAULT_ORIENTATION;
+  try { if (!out.cube.orientation) throw 0; solved(out.cube.orientation); } catch { out.cube.orientation = legacy; }
+  if (!out.cube.state || out.cube.state.length !== 54) out.cube.state = centersOnly(out.cube.orientation);
   out.tracks = (l.tracks || []).map(t => ({ id: t.id || uid(), face: t.face || 'F', rot: t.rot | 0, keyframes: (t.keyframes || []).map(k => ({ f: k.f, corners: k.corners, occluded: k.occluded || [], ...(k.gap ? { gap: true } : {}) })).sort((a, b) => a.f - b.f) }));
   return out;
 }
@@ -505,7 +509,7 @@ function setTab(tab) {
 }
 function renderSide() {
   if (!A) return;
-  if (A.tab === 'faces') renderFaces(); else if (A.tab === 'cube') renderCube(); else renderDetails();
+  if (A.tab === 'faces') renderFaces(); else if (A.tab === 'cube') { renderCube(); mountOrient(); } else renderDetails();
 }
 const centerOf = f => A.labels.cube.state[FACES.indexOf(f) * 9 + 4];
 function renderFaces() {
@@ -558,9 +562,20 @@ function renderCube() {
     <div class="net" id="net">${cells}</div>
     <div class="palette" role="group" aria-label="Paint color">${[...COLOR_KEYS, '?'].map(k => `<button data-paint="${k}" aria-pressed="${A.paint === k}" style="background:${COLORS[k].hex};color:${COLORS[k].ink}" title="${COLORS[k].name}">${k}</button>`).join('')}</div>
     <div class="row" style="justify-content:center;margin-bottom:16px"><button class="btn sm" data-act="solved">Set solved</button><button class="btn sm" data-act="clear">Centers only</button></div>
-    <label class="field"><span>Apply a scramble to a solved cube (white top, green front)</span><textarea id="scr" rows="2" spellcheck="false">${esc(A.labels.cube.scramble || '')}</textarea></label>
+    <div class="field"><span>Apply a scramble to a solved cube held with</span><div id="annOrient"></div></div>
+    <label class="field"><span>Scramble</span><textarea id="scr" rows="2" spellcheck="false">${esc(A.scrDraft ?? A.labels.cube.scramble ?? '')}</textarea></label>
     <button class="btn sm" data-act="scramble">Apply scramble</button>
-    <p class="mut sm" style="margin-top:14px">Source: <b>${esc(A.labels.cube.source)}</b>. The net shows Up on top, then Left, Front, Right, Back, then Down. Only the relative layout matters; each face is identified by its center color.</p>`;
+    <p class="mut sm" style="margin-top:14px">Source: <b>${esc(A.labels.cube.source)}</b>${A.labels.cube.source === 'scramble' ? `, held with ${esc(orientationText(A.labels.cube.orientation))}` : ''}. The net shows Up on top, then Left, Front, Right, Back, then Down. Only the relative layout matters; each face is identified by its center color.</p>`;
+}
+function mountOrient() {
+  const el = $('#annOrient'); if (!el) return;
+  A.orientDraft = A.orientDraft || { ...A.labels.cube.orientation };
+  orientPicker(el, A.orientDraft, (o, old) => {
+    A.orientDraft = o;
+    const t = $('#scr').value.trim();
+    if (t) try { $('#scr').value = A.scrDraft = remapAlg(t, old, o); } catch { /* leave invalid text alone */ }
+  });
+  $('#scr').oninput = e => { A.scrDraft = e.target.value; };
 }
 function renderDetails() {
   const m = A.meta, v = m.video || {}, c = m.conditions || {}, L = opts.lists || {};
@@ -591,18 +606,19 @@ $('.ann-side').addEventListener('click', e => {
   if (b.dataset.sel) { A.sel = b.dataset.sel; const t = selTrack(); if (!trackAt(t, A.cur)) seek(nearestKey(t, A.cur).f); renderSide(); drawTimeline(); requestRender(); }
   else if (b.dataset.face) setFace(b.dataset.face);
   else if (b.dataset.occ) toggleOcc(+b.dataset.occ);
-  else if (b.dataset.paint) { A.paint = b.dataset.paint; renderCube(); }
+  else if (b.dataset.paint) { A.paint = b.dataset.paint; renderCube(); mountOrient(); }
   else if (b.dataset.bg) { const c = A.meta.conditions = A.meta.conditions || {}; const s = new Set(c.background || []); s.has(b.dataset.bg) ? s.delete(b.dataset.bg) : s.add(b.dataset.bg); c.background = [...s]; b.setAttribute('aria-pressed', s.has(b.dataset.bg)); saveMeta(); }
   else {
     const a = b.dataset.act;
     if (a === 'help') { e.preventDefault(); showHelp(); }
     if (a === 'rotL') rotate(-1); if (a === 'rotR') rotate(1); if (a === 'fill') fillFromImage();
     if (a === 'addKey') addKey(); if (a === 'delKey') delKey(); if (a === 'delTrack') delTrack();
-    if (a === 'solved') { snap(); A.labels.cube = { ...A.labels.cube, state: solved(), source: 'solved', scramble: null }; changed(); }
-    if (a === 'clear') { snap(); A.labels.cube = { ...A.labels.cube, state: centersOnly(), source: 'manual', scramble: null }; changed(); }
+    const o = A.orientDraft || A.labels.cube.orientation;
+    if (a === 'solved') { snap(); A.labels.cube = { ...A.labels.cube, state: solved(o), source: 'solved', scramble: null, orientation: o }; changed(); }
+    if (a === 'clear') { snap(); A.labels.cube = { ...A.labels.cube, state: centersOnly(o), source: 'manual', scramble: null, orientation: o }; changed(); }
     if (a === 'scramble') {
       const s = $('#scr').value.trim();
-      try { const st = applyAlg(solved(), s); snap(); A.labels.cube = { ...A.labels.cube, state: st, source: 'scramble', scramble: s }; changed(); toast('Scramble applied.', 'ok'); }
+      try { const st = applyAlg(solved(o), s); snap(); A.labels.cube = { ...A.labels.cube, state: st, source: 'scramble', scramble: s, orientation: o }; A.scrDraft = null; changed(); toast(`Scramble applied with ${orientationText(o)}.`, 'ok'); }
       catch (err) { toast(err.message, 'error'); }
     }
   }
@@ -623,4 +639,4 @@ function paintCell(b) {
 }
 $('.ann-side').addEventListener('pointerdown', e => { const b = e.target.closest('[data-cell]'); if (!b || !A) return; e.preventDefault(); snap(); painting = true; paintCell(b); });
 $('.ann-side').addEventListener('pointerover', e => { const b = e.target.closest('[data-cell]'); if (b && painting && A) paintCell(b); });
-document.addEventListener('pointerup', () => { if (!painting) return; painting = false; if (A?.tab === 'cube') renderCube(); });
+document.addEventListener('pointerup', () => { if (!painting) return; painting = false; if (A?.tab === 'cube') { renderCube(); mountOrient(); } });

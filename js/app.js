@@ -1,7 +1,8 @@
 import { $, $$, esc, fmtBytes, fmtDur, fmtDate, stamp, slug, toast, confirmDialog, prefs, debounce } from './util.js';
 import { store, META_FORMAT, LABELS_FORMAT } from './store.js';
 import { Recorder, PRESETS, mbPerMin, supported, codecSupport } from './recorder.js';
-import { solved, centersOnly, applyAlg, randomScramble, validate, COLORS, SCHEME, FACES } from './cube.js';
+import { solved, centersOnly, applyAlg, randomScramble, validate, remapAlg, orientationText, DEFAULT_ORIENTATION, COLORS, FACES } from './cube.js';
+import { orientPicker } from './orient-ui.js';
 import { initAnnotator, openAnnotator, closeAnnotator } from './annotate.js';
 
 export const LIGHTING = ['Daylight (window)', 'Overhead room light', 'Desk lamp', 'Mixed', 'Dim / evening', 'Backlit (window behind)'];
@@ -116,7 +117,7 @@ function drawCards() {
   $('#libCards').innerHTML = list.map(r => {
     const m = r.meta, c = m.conditions || {}, v = r.sum.valid;
     const st = !v ? '<span class="tag">No state</span>' : v.ok ? '<span class="tag ok">State verified</span>' : v.errors.length ? '<span class="tag bad">State invalid</span>' : `<span class="tag warn">State ${54 - v.unknown}/54</span>`;
-    const faces = FACES.split('').map(f => `<i class="${r.sum.faces.has(f) ? 'on' : ''}" style="background:${COLORS[SCHEME[f]].hex}" title="${f}"></i>`).join('');
+    const faces = FACES.split('').map(f => `<i class="${r.sum.faces.has(f) ? 'on' : ''}" style="background:${COLORS[(r.labels?.cube?.state || '')[FACES.indexOf(f) * 9 + 4]]?.hex || COLORS['?'].hex}" title="${f}"></i>`).join('');
     return `<article class="rcard" data-id="${esc(r.id)}">
       <button class="rthumb" data-open="${esc(r.id)}" aria-label="Annotate ${esc(m.name || r.id)}">${r.thumb ? `<img src="${r.thumb}" alt="">` : ''}<span class="dur">${fmtDur(m.video?.duration_s)}</span></button>
       <div class="rbody">
@@ -155,13 +156,13 @@ export { openRecording };
 
 /* ---------------- record ---------------- */
 const recorder = new Recorder($('#recVideo'));
-let codecs = null, camReady = false, locked = false;
+let codecs = null, camReady = false, locked = false, orient = null;
 const form = {
   get: () => ({
     cam: $('#fCam').value, preset: $('#fPreset').value, codec: $('#fCodec').value, audio: $('#fAudio').checked,
     cube: $('#fCube').value.trim(), state: $('input[name=fState]:checked').value, scramble: $('#fScramble').value.trim(),
     lighting: $('#fLight').value, dir: $('#fDir').value, location: $('#fLoc').value.trim(), background: $$('#fBg .chip[aria-pressed=true]').map(c => c.dataset.v),
-    name: $('#fName').value.trim(), notes: $('#fNotes').value.trim(), mirror: $('#mirror').checked,
+    name: $('#fName').value.trim(), notes: $('#fNotes').value.trim(), mirror: $('#mirror').checked, orient: orient ? orient.get() : DEFAULT_ORIENTATION,
   }),
 };
 function setupForm() {
@@ -176,6 +177,12 @@ function setupForm() {
   $('#fLoc').value = p.location || ''; $('#mirror').checked = p.mirror !== false;
   (p.background || []).forEach(b => { const c = $(`#fBg .chip[data-v="${CSS.escape(b)}"]`); if (c) c.setAttribute('aria-pressed', 'true'); });
   const st = $(`input[name=fState][value=${p.state || 'solved'}]`); if (st) st.checked = true;
+  let o0 = DEFAULT_ORIENTATION; try { if (p.orient) { solved(p.orient); o0 = p.orient; } } catch { /* invalid saved value */ }
+  orient = orientPicker($('#fOrient'), o0, (o, old) => {
+    const t = $('#fScramble').value.trim();
+    if (t) try { $('#fScramble').value = remapAlg(t, old, o); } catch { /* leave invalid text alone */ }
+    checkScramble(); savePrefs();
+  });
   $('#cubeList').innerHTML = (prefs.get('cubes', [])).map(c => `<option value="${esc(c)}">`).join('');
   $('#locList').innerHTML = (prefs.get('locations', [])).map(c => `<option value="${esc(c)}">`).join('');
   syncState();
@@ -191,7 +198,7 @@ function syncState() {
 function checkScramble() {
   const m = $('#scrambleMsg');
   if ($('input[name=fState]:checked').value !== 'scramble') return true;
-  try { applyAlg(solved(), $('#fScramble').value); m.textContent = 'Apply it with white on top, green in front.'; m.style.color = ''; return true; }
+  try { const o = orient.get(); applyAlg(solved(o), $('#fScramble').value); m.textContent = `Apply it with ${orientationText(o)}.`; m.style.color = ''; return true; }
   catch (e) { m.textContent = e.message; m.style.color = 'var(--bad)'; return false; }
 }
 $('#recForm').addEventListener('input', e => { if (e.target.name === 'fState') syncState(); if (e.target.id === 'fScramble') checkScramble(); savePrefs(); });
@@ -283,10 +290,10 @@ async function stopRec() {
       protocol_checked: $$('#protocol input').map(x => x.checked),
     };
     await store.writeJSON(dir, 'meta.json', meta);
-    const state = f.state === 'solved' ? solved() : f.state === 'scramble' ? applyAlg(solved(), f.scramble) : centersOnly();
+    const state = f.state === 'solved' ? solved(f.orient) : f.state === 'scramble' ? applyAlg(solved(f.orient), f.scramble) : centersOnly(f.orient);
     await store.writeJSON(dir, 'labels.json', {
       format: LABELS_FORMAT, version: 1, recording: id, updated: new Date().toISOString(),
-      cube: { state, source: f.state === 'unknown' ? 'manual' : f.state, scramble: f.state === 'scramble' ? f.scramble : null, orientation_note: 'URFDLB facelet order; centers define faces' },
+      cube: { state, source: f.state === 'unknown' ? 'manual' : f.state, scramble: f.state === 'scramble' ? f.scramble : null, orientation: f.orient },
       tracks: [],
     });
     if (f.cube) prefs.set('cubes', [f.cube, ...prefs.get('cubes', []).filter(x => x !== f.cube)].slice(0, 12));

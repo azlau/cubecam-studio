@@ -129,7 +129,8 @@
                 <label><input type="radio" name="fState" value="unknown"><span>Label later</span></label>
               </div>
               <div id="scrambleBox" hidden>
-                <label class="field"><span>Scramble (white top, green front)</span><textarea id="fScramble" rows="2" spellcheck="false" placeholder="R U R' U' F2 …"></textarea></label>
+                <div class="field"><span>Hold the cube with</span><div id="fOrient"></div></div>
+                <label class="field"><span>Scramble</span><textarea id="fScramble" rows="2" spellcheck="false" placeholder="R U R' U' F2 …"></textarea></label>
                 <div class="row"><button type="button" class="btn sm" id="genScramble">Generate scramble</button><span class="mut sm" id="scrambleMsg"></span></div>
               </div>
               <p class="mut sm" id="stateHint">With a known state, every visible sticker can be labeled from the face corners alone.</p>
