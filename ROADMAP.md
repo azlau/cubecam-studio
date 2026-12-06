@@ -38,6 +38,8 @@ One rigid cube pose per frame instead of separate face outlines. Planned order:
      Done: **steadier labels** — each face's refinement is kept as an offset from the smoothed pose and smoothed over
      ~0.2 s (stray fits dropped), and between keyframes the offsets are interpolated with the pose; wobble (frame-to-frame
      second difference of the corners) on a real recording 0.067 → 0.018 sticker, 90% 0.33 → 0.08, accuracy unchanged.
+     Done: **preview tracking** (W): the result over the whole video shown on its own, compared with hand labels per
+     frame, applied or discarded without touching the labels.
    - Next for cube tracking: a selected range instead of keyframe to keyframe; less drift where one face carries the pose (fix the face tracker's covered-column failure; a constant-velocity motion prior for the pose); re-detect faces that were lost (detector + pose) instead of only predicting them.
 7. **Layer turns and the cube state during a solve:** see *Solves: turning layers and the cube state* below.
 

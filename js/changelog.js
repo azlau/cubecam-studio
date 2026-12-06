@@ -3,6 +3,10 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 48, date: '2026-12-06', title: 'Preview tracking', items: [
+    '<b>W</b> (or <b>Faces → Preview tracking</b>) tracks the cube by its colors over the whole video and shows the result on its own, in green, without changing your labels: step or play through it, with your own labels hidden or shown under it. The timeline marks where the cube was followed, and on a frame with faces you labeled the bar at the top gives the error against them in stickers.',
+    '<b>Apply</b> adds the preview as unreviewed keyframes, as B does (your keyframes stay; Ctrl+Z removes them); <b>Discard</b> drops it. W hides and shows it. The preview is not saved: it is gone when the recording is closed.',
+  ] },
   { id: 47, date: '2026-12-06', title: 'Steadier outlines from B', items: [
     'Track cube by colors (B) no longer copies each frame\'s own fit of a face\'s outline: it smooths how the outlines differ from the cube\'s pose over about a fifth of a second (ignoring stray fits) and smooths the pose a little more, so the outlines between and on keyframes hold still. Frame-to-frame jitter of the corners on a real recording: 0.07 → 0.02 sticker (90%: 0.33 → 0.08), with the same accuracy.',
     'The cube tracking test scores exactly what B shows on each frame and reports this jitter as <b>wobble</b>.',

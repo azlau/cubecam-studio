@@ -914,8 +914,10 @@ function render() {
     ctx.globalAlpha = 1;
   };
   if (A.trk?.bmp) { const [x0, y0] = toScreen([0, 0]), [x1, y1] = toScreen([1, 1]); ctx.drawImage(A.trk.bmp, x0, y0, x1 - x0, y1 - y0); }
+  const pvOn = !A.trk && A.preview?.show;
   for (const { t, at } of visibleTracks()) {
     if (A.trk && (t === A.trk.t || A.trk.kind === 'cube')) continue;
+    if (pvOn && !A.preview.mine) continue;
     const sel = t.id === A.sel, S = at.corners.map(toScreen), Hm = homog(S);
     ctx.beginPath(); S.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath();
     ctx.fillStyle = sel ? 'rgba(91,140,255,.12)' : 'rgba(255,255,255,.04)'; ctx.fill();
@@ -944,6 +946,21 @@ function render() {
       ctx.beginPath(); ctx.rect(p[0] - 5.5, p[1] - 5.5, 11, 11);
       ctx.fillStyle = at.key ? '#fff' : 'rgba(15,17,21,.9)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#5b8cff'; ctx.stroke();
     });
+  }
+  if (pvOn) for (const q of previewFaces()) { // preview tracking: what B's labels would show here
+    const S = q.corners.map(toScreen), Hm = homog(S), cell = Math.min(dist(S[0], S[1]), dist(S[0], S[3])) / 3, r = clamp(cell * 0.14, 2.5, 8);
+    ctx.beginPath(); S.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath();
+    ctx.lineWidth = 2; ctx.strokeStyle = '#3ecf8e'; ctx.stroke();
+    ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(62,207,142,.6)'; ctx.beginPath();
+    for (let i = 1; i < 3; i++) { ctx.moveTo(...Hm(i / 3, 0)); ctx.lineTo(...Hm(i / 3, 1)); ctx.moveTo(...Hm(0, i / 3)); ctx.lineTo(...Hm(1, i / 3)); }
+    ctx.stroke();
+    for (let k = 0; k < 9; k++) { const [x, y] = Hm((k % 3 + 0.5) / 3, (Math.floor(k / 3) + 0.5) / 3), c = st[FACES.indexOf(q.face) * 9 + k];
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = COLORS[c]?.hex || '#888'; ctx.fill(); ctx.lineWidth = 1.2; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.stroke(); }
+    if (q.key) S.forEach(p => { ctx.beginPath(); ctx.arc(p[0], p[1], 3.5, 0, 7); ctx.fillStyle = '#3ecf8e'; ctx.fill(); });
+    const label = `${q.face} · preview`;
+    ctx.font = '600 11px system-ui'; const tw = ctx.measureText(label).width, bot = S.reduce((m, p) => p[1] > m[1] ? p : m, S[0]);
+    const lx = clamp(bot[0] - tw / 2 - 7, 4, W - tw - 18), ly = clamp(bot[1] + 8, 4, H - 22);
+    ctx.fillStyle = 'rgba(15,17,21,.85)'; roundRect(lx, ly, tw + 14, 20, 10); ctx.fill(); ctx.fillStyle = '#3ecf8e'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(label, lx + 7, ly + 10.5);
   }
   const gp = goodPose();
   if (gp) { // whole cube outline: visible edges solid, hidden ones faint
@@ -1038,14 +1055,20 @@ function render() {
   mp.classList.toggle('bottom', !!A.quad);
   if (A.quad) { const t = selTrack(), at = t && trackAt(t, A.cur); mp.textContent = `Corner view${at ? ` · ${FACE_NAMES[t.face]} face · ${at.key ? 'keyframe' : 'interpolated'}` : ''} · click or drag in a corner tile to place it · I ${quadInner ? 'hides' : 'shows'} grid crossings · O ${quadOthers ? 'hides' : 'shows'} other faces · Q returns`; }
   if (A.cube && !A.trk) { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `Fit cube · drag a corner square onto the real corner, or inside the cube to move it · frame ${A.cur} · M or Esc ends`; }
-  if (A.trk?.kind === 'cube') { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `Tracking the cube ${A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur} · ${Math.max(0, A.trk.path.length - 1)} frames · ${A.trk.path.at(-1)?.faces?.join(', ') || ''} · Esc stops (keeps what was tracked)`; }
+  if (A.trk?.kind === 'cube') { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `${A.trk.preview ? 'Preview: tracking' : 'Tracking'} the cube ${A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur} · ${Math.max(0, A.trk.path.length - 1)} frames · ${A.trk.path.at(-1)?.faces?.join(', ') || ''} · Esc stops (keeps what was tracked)`; }
   else if (A.trk) { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `Tracking ${FACE_NAMES[A.trk.t.face]} face ${A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur} · ${Math.max(0, A.trk.path.length - 1)} frames · Esc stops`; }
+  else if (pvOn && mp.hidden && !A.cube) { // preview tracking: where we are, and the error against your labels here
+    const pf = previewFaces(), vs = previewVsMine(), stk = v => v == null ? 'not shown' : `${v.toFixed(2)} st`;
+    mp.hidden = false; mp.classList.remove('bottom');
+    const html = `Preview · frame ${A.cur} · ${pf.length ? `${pf.map(q => q.face).join(' ')}${pf[0].key ? ' (keyframe)' : ''}` : 'cube not followed here'}${vs.length ? ` · vs your labels: ${vs.map(v => `${v.face} ${stk(v.st)}`).join(', ')}` : ''}<span class="pill-hint"> · W hides</span> <button class="btn sm" data-vact="mine">${A.preview.mine ? 'Hide' : 'Show'} my labels</button> <button class="btn sm primary" data-vact="apply">Apply</button> <button class="btn sm" data-vact="discard">Discard</button>`;
+    if (mp.dataset.html !== html) { mp.innerHTML = html; mp.dataset.html = html; }
+  }
   else if (A.mode === 'new') mp.textContent = `Click the 4 corners of one face (${A.pending.length}/4) · Esc cancels`;
   else if (np) { // buttons too, for touch screens without Enter and Esc
     const html = `${np} face${np > 1 ? 's' : ''} found<span class="pill-hint"> · tap one to accept</span> <button class="btn sm primary" data-pact="all">${np > 1 ? 'Accept all' : 'Accept'}</button> <button class="btn sm" data-pact="none">Dismiss</button>`;
     if (mp.dataset.html !== html) { mp.innerHTML = html; mp.dataset.html = html; }
   }
-  if (!np || A.mode === 'new' || A.trk || A.cube || A.quad) delete mp.dataset.html;
+  if ((!np && !(pvOn && !mp.hidden && !A.quad)) || A.mode === 'new' || A.trk || A.cube || A.quad) delete mp.dataset.html;
   draw3D();
 }
 // Magnifier: shows the video around the corner being placed or dragged, drawn from the full-resolution frame.
@@ -1565,12 +1588,12 @@ async function colorTrack(a, { f0, end, dir = 1, force = null, stop = () => fals
   const { W, H } = vidSize(a);
   return { path, labels: trackedLabels(path, { fps, W, H }), reason };
 }
-async function runColorCube(dir) {
-  const N = poseNodes(A).list, next = dir > 0 ? N.find(n => n.f > A.cur) : N.filter(n => n.f < A.cur).at(-1);
-  const f0 = A.cur, end = next ? next.f : dir > 0 ? A.frames.length - 1 : 0;
+async function runColorCube(dir, { preview = false } = {}) {
+  const N = poseNodes(A).list, next = preview ? null : dir > 0 ? N.find(n => n.f > A.cur) : N.filter(n => n.f < A.cur).at(-1);
+  const f0 = preview ? 0 : A.cur, end = next ? next.f : dir > 0 ? A.frames.length - 1 : 0;
   if (end === f0) return toast('Already at the end of the video.');
   video.pause(); if (A.mode === 'new') cancelNew(); if (A.cube) A.cube = null; A.props = null;
-  const { W, H } = vidSize(A), trk = A.trk = { kind: 'cube', colors: true, t: null, dir, f0, f1: end, stop: false, path: [], q: null, bmp: null, pose: null, reason: '' };
+  const { W, H } = vidSize(A), trk = A.trk = { kind: 'cube', colors: true, preview, t: null, dir, f0, f1: end, stop: false, path: [], q: null, bmp: null, pose: null, reason: '' };
   let resolve; trk.done = new Promise(r => { resolve = r; });
   renderSide(); requestRender();
   const a = A; let last = performance.now();
@@ -1583,9 +1606,62 @@ async function runColorCube(dir) {
   } catch (e) { trk.reason = 'error'; toast(/WebM|frame times/i.test(e.message) ? e.message : 'Tracking failed: ' + e.message, 'error'); }
   finally {
     trk.bmp?.close(); trk.bmp = null;
-    if (A === a) { a.trk = null; applyCube(trk, next); }
+    if (A === a) { a.trk = null; if (preview) finishPreview(trk); else applyCube(trk, next); }
     resolve();
   }
+}
+// Preview tracking (W): the color cube tracker over the whole video, kept next to the labels instead of written into
+// them. The overlay draws what B's labels would show on each frame (green), the timeline marks where the cube was
+// followed, and on frames with faces labeled by hand the pill gives the error against them. Apply adds the result as
+// unreviewed keyframes, exactly as B (existing keyframes stay; Ctrl+Z removes them); Discard drops it. It lives in
+// memory only (until the recording is closed).
+function runPreview() {
+  if (!A || A.trk) return;
+  if (/\?/.test(stateAt(A.cur))) return toast('Preview tracking finds the cube by its colors: enter the cube state (and its moves) first (Cube tab).');
+  A.preview = null; return runColorCube(1, { preview: true });
+}
+function finishPreview(trk) {
+  const lab = trk.labels;
+  if (!lab?.segments.length) { renderSide(); requestRender(); return toast(`Could not find the cube by its colors${trk.reason === 'stopped' ? ' (stopped)' : ''}. Check the cube state and its moves.`); }
+  const followed = lab.stretches.reduce((n, [a, b]) => n + b - a + 1, 0);
+  A.preview = { labels: lab, path: trk.path, reason: trk.reason, show: true, mine: false, followed, created: Date.now() };
+  seek(lab.stretches[0][0]); renderSide(); drawTimeline(); requestRender();
+  toast(`Preview ready${trk.reason === 'stopped' ? ' (stopped early)' : ''}: the cube was followed on ${followed} of ${A.frames.length} frames in ${lab.stretches.length} stretch${lab.stretches.length === 1 ? '' : 'es'}. Your labels are hidden and unchanged; W hides the preview.`, 'ok');
+}
+// what the preview shows on frame f: [{ face, corners (normalized, cells 0 2 8 6), key }] for faces facing the camera
+function previewFaces(f = A.cur) {
+  const pv = A?.preview; if (!pv) return [];
+  const lab = pv.labels, p = lab.poseAt(f); if (!p) return [];
+  const fc = lab.facesAt(f) || {}, key = !!lab.keyAt(f), { W, H } = vidSize(A);
+  return predictFaces({ ...p, W, H }, { minFacing: 0.15 }).map(q => ({ face: q.face, corners: fc[q.face] || q.corners, key }));
+}
+function togglePreview() {
+  if (!A) return;
+  if (!A.preview) return runPreview();
+  A.preview.show = !A.preview.show; renderSide(); drawTimeline(); requestRender();
+}
+function previewMine() { if (!A?.preview) return; A.preview.mine = !A.preview.mine; renderSide(); requestRender(); }
+function applyPreview() {
+  const pv = A?.preview; if (!pv || A.trk) return;
+  applyCube({ kind: 'cube', colors: true, dir: 1, f0: 0, labels: pv.labels, path: pv.path, reason: pv.reason }, null);
+  pv.show = false; pv.mine = true; renderSide(); drawTimeline(); requestRender();
+}
+function discardPreview() { if (!A?.preview) return; A.preview = null; renderSide(); drawTimeline(); requestRender(); toast('Preview discarded. Your labels were not changed.'); }
+// the preview against the faces labeled by hand on frame f: [{ face, st }] (error in stickers)
+function previewVsMine(f = A.cur) {
+  const { W, H } = vidSize(A), px = c => c.map(([x, y]) => [x * W, y * H]), pf = previewFaces(f);
+  return truthAt(f).map(({ t, k }) => { const q = pf.find(x => x.face === t.face); return { face: t.face, st: q ? outlineError(px(q.corners), px(k.corners)).st : null }; });
+}
+function previewSection() {
+  const pv = A.preview, st = !/\?/.test(stateAt(A.cur));
+  if (!pv) return `<div class="sec" id="previewSec"><h3>Preview tracking</h3>
+    <p class="mut sm" style="margin:0 0 8px">Runs Track cube by colors over the whole video and shows the result on its own, without changing your labels: step or play through it, compare it with your faces, then apply it or discard it.${st ? '' : ' Needs the cube state (and its moves).'}</p>
+    <div class="det-row"><button class="btn sm" data-act="preview" ${st ? '' : 'disabled'} title="Track the cube by its colors over the whole video, as a preview (W)">Preview tracking <kbd>W</kbd></button></div></div>`;
+  const lab = pv.labels, n = lab.keyframes ?? lab.segments.reduce((m, sg) => m + sg.keys.length, 0);
+  return `<div class="sec" id="previewSec"><h3>Preview tracking <label class="switch" style="float:right" title="Show the preview (W)"><input type="checkbox" data-act="previewShow" ${pv.show ? 'checked' : ''}><span></span>Show</label></h3>
+    <p class="sm" style="margin:0 0 6px">Followed on <b>${pv.followed}</b> of ${A.frames.length} frames in ${lab.stretches.length} stretch${lab.stretches.length === 1 ? '' : 'es'} (green on the timeline), ${n} keyframes if applied.${pv.reason === 'stopped' ? ' Stopped early.' : ''} Not saved: it is gone when the recording is closed.</p>
+    <div class="det-row"><label class="switch" title="Show your own labels under the preview"><input type="checkbox" data-act="previewMine" ${pv.mine ? 'checked' : ''}><span></span>My labels</label></div>
+    <div class="det-row" style="margin-top:6px"><button class="btn sm primary" data-act="previewApply" title="Add the preview as unreviewed keyframes, as B does (existing keyframes stay; Ctrl+Z removes them)">Apply to labels</button><button class="btn sm" data-act="preview" title="Run the preview again (W runs it when there is none)">Run again</button><button class="btn sm" data-act="previewDiscard">Discard</button></div></div>`;
 }
 // The frames that get keyframes in one tracked stretch (sorted by frame): where the 3D interpolation needs them to stay
 // within CUBE_TOL px of the tracked poses, and where a face comes into or leaves view
@@ -1904,7 +1980,8 @@ function accept(list, auto = false) {
 }
 function download(blob, name) { const url = URL.createObjectURL(blob), l = document.createElement('a'); l.href = url; l.download = name; document.body.append(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000); }
 function dismissProps() { A.props = null; requestRender(); }
-$('#modePill').addEventListener('click', e => { const b = e.target.closest('[data-pact]'); if (!b || !A) return; if (b.dataset.pact === 'all') accept(props()); else dismissProps(); });
+$('#modePill').addEventListener('click', e => { const v = e.target.closest('[data-vact]'); if (v && A) { ({ mine: previewMine, apply: applyPreview, discard: discardPreview })[v.dataset.vact]?.(); return; }
+  const b = e.target.closest('[data-pact]'); if (!b || !A) return; if (b.dataset.pact === 'all') accept(props()); else dismissProps(); });
 function toggleAuto(on = !autoAccept) {
   autoAccept = on; prefs.set('autoAccept', on);
   toast(on ? 'Confident detections will be added without a click (marked not reviewed).' : 'Detected faces wait for your click.'); renderSide();
@@ -2126,6 +2203,7 @@ function drawTimeline() {
     const x = X(f); c.fillStyle = truthAt(f).length ? '#3ecf8e' : '#f5b84a';
     c.beginPath(); c.moveTo(x - 4, 22); c.lineTo(x + 4, 22); c.lineTo(x, 16); c.closePath(); c.fill();
   }
+  if (A.preview?.show) { c.fillStyle = '#3ecf8e'; for (const [a0, a1] of A.preview.labels.stretches) if (a1 >= f0 && a0 <= f1) c.fillRect(X(a0), 23, Math.max(2, X(a1) - X(a0)), 3); }
   if (ppf >= 4) { // zoomed in: one tick per frame, labeled with frame numbers
     const fs = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find(s => s * ppf >= 44) || 1200;
     c.beginPath(); for (let f = f0; f <= f1; f++) { const x = X(f); c.moveTo(x, 17); c.lineTo(x, 22); } c.stroke();
@@ -2264,7 +2342,7 @@ function bindKeys() {
   document.addEventListener('keydown', e => {
     if (!A || $('#v-annotate').hidden || typing(e) || $('#dlg').open) return;
     const k = e.key, mod = e.ctrlKey || e.metaKey;
-    if (A.trk) { e.preventDefault(); if (k === 'Escape' || k === 't' || k === 'T' || k === 'b' || k === 'B' || k === ' ') stopTrack(); return; } // nothing else while tracking
+    if (A.trk) { e.preventDefault(); if (k === 'Escape' || k === 't' || k === 'T' || k === 'b' || k === 'B' || k === 'w' || k === 'W' || k === ' ') stopTrack(); return; } // nothing else while tracking
     const act = {
       ' ': () => video.paused ? video.play() : video.pause(),
       ArrowLeft: () => seek(A.cur - (e.shiftKey ? 10 : 1)), ArrowRight: () => seek(A.cur + (e.shiftKey ? 10 : 1)),
@@ -2277,7 +2355,7 @@ function bindKeys() {
       Escape: () => A.cube ? toggleCube() : A.ghost ? (A.ghost = null, requestRender()) : A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.msel ? (A.msel = null, drawTimeline(), renderSide()) : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
       r: () => rotate(1), R: () => rotate(-1), t: () => runTrack(1), T: () => runTrack(-1), h: gotoHint, H: gotoHint, k: addKey, K: addKey, g: toggleGap, G: toggleGap, j: () => A.labels.test_frames?.length && nextTestFrame(), J: () => A.labels.test_frames?.length && nextTestFrame(),
       Delete: () => e.shiftKey ? delTrack() : delMove() || delKey(), Backspace: () => e.shiftKey ? delTrack() : delMove() || delKey(),
-      '[': () => jumpKey(-1), ']': () => jumpKey(1), x: movePicker, X: movePicker, ',': () => jumpMove(-1), '.': () => jumpMove(1), Tab: cycleTrack, f: fit, F: fit, p: togglePose, P: togglePose, m: toggleCube, M: toggleCube, b: () => runCube(1), B: () => runCube(-1), c: fillFromImage, '?': showHelp,
+      '[': () => jumpKey(-1), ']': () => jumpKey(1), x: movePicker, X: movePicker, ',': () => jumpMove(-1), '.': () => jumpMove(1), Tab: cycleTrack, f: fit, F: fit, p: togglePose, P: togglePose, m: toggleCube, M: toggleCube, b: () => runCube(1), B: () => runCube(-1), w: togglePreview, W: togglePreview, c: fillFromImage, '?': showHelp,
     };
     if (mod && (k === 'z' || k === 'Z')) { e.preventDefault(); return undo(e.shiftKey); }
     if (mod && k === 'y') { e.preventDefault(); return undo(true); }
@@ -2290,7 +2368,7 @@ function bindKeys() {
 function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
   const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
-    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['B / Shift B', 'Track the whole cube forward / back from the last cube pose on a keyframe to the next one (or the end) and add unreviewed keyframes for every face where needed (Esc stops, keeping what was tracked). With no cube pose labeled yet but the cube state (and moves) known, the cube is found by its colors instead'], ['M', 'Fit cube: place the whole cube by dragging its corners (or inside it to move it); writes keyframes for every face facing the camera'], ['P', '3D pose: show / hide the cube outline and the faces it predicts (with 2 or more faces labeled); click a predicted face to add it'], ['X', 'Add a move (layer turn) starting on this frame, or change the selected move'], [', / .', 'Previous / next move'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['J', 'Go to the next test frame not labeled yet (Details → Cube tracking test)'], ['Delete', 'Delete the selected move, or the keyframe here (Shift: whole track)'],
+    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['B / Shift B', 'Track the whole cube forward / back from the last cube pose on a keyframe to the next one (or the end) and add unreviewed keyframes for every face where needed (Esc stops, keeping what was tracked). With no cube pose labeled yet but the cube state (and moves) known, the cube is found by its colors instead'], ['W', 'Preview tracking: track the cube by its colors over the whole video and show the result (green) without changing your labels; then W hides / shows it. Apply or discard it in the pill or the Faces tab'], ['M', 'Fit cube: place the whole cube by dragging its corners (or inside it to move it); writes keyframes for every face facing the camera'], ['P', '3D pose: show / hide the cube outline and the faces it predicts (with 2 or more faces labeled); click a predicted face to add it'], ['X', 'Add a move (layer turn) starting on this frame, or change the selected move'], [', / .', 'Previous / next move'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['J', 'Go to the next test frame not labeled yet (Details → Cube tracking test)'], ['Delete', 'Delete the selected move, or the keyframe here (Shift: whole track)'],
     ['G', 'Hide / show the selected face between the two keyframes around this frame (on a keyframe: the stretch before it)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],
@@ -2352,6 +2430,7 @@ function renderFaces() {
       <label class="switch" title="Faces found with a clear 3x3 grid and a matching center are added without a click, marked not reviewed"><input type="checkbox" data-act="autoAccept" ${autoAccept ? 'checked' : ''}><span></span>Accept automatically</label></div></div>
     ${colorSection()}
     ${poseSection()}
+    ${previewSection()}
     ${ed}
     <div class="sec"><h3>Face tracks <span class="mut sm">${tracks.length}</span></h3>
       <div class="tlist" role="listbox" aria-label="Face tracks">${tracks.map(x => `<button class="titem" role="option" data-sel="${x.id}" aria-selected="${x.id === A.sel}">
@@ -2481,6 +2560,7 @@ $('.ann-side').addEventListener('click', e => {
     if (a === 'cubeMode') toggleCube();
     if (a === 'cubeFwd') runCube(1);
     if (a === 'cubeBack') runCube(-1);
+    if (a === 'preview') runPreview(); if (a === 'previewApply') applyPreview(); if (a === 'previewDiscard') discardPreview();
     if (a === 'loadRef') loadRefMoves();
     if (a === 'bench') runBench(); if (a === 'benchShow') showBench();
     if (a === 'testFrames') suggestTestFrames(); if (a === 'testNext') nextTestFrame(); if (a === 'cubeTest') runCubeTest(); if (a === 'cubeTestShow') showCubeTest();
@@ -2503,6 +2583,8 @@ $('.ann-side').addEventListener('change', e => {
   if (e.target.dataset.act === 'autoAccept') toggleAuto(e.target.checked);
   if (e.target.dataset.act === 'evidence' && e.target.checked !== evOn) toggleEvidence();
   if (e.target.dataset.act === 'poseOn' && e.target.checked !== poseOn) togglePose();
+  if (e.target.dataset.act === 'previewShow' && A?.preview && e.target.checked !== A.preview.show) togglePreview();
+  if (e.target.dataset.act === 'previewMine' && A?.preview && e.target.checked !== A.preview.mine) previewMine();
   if (e.target.dataset.act === 'poseInterp') { poseInterp = e.target.checked; prefs.set('poseInterp', poseInterp); toast(poseInterp ? 'Faces between keyframes follow the 3D pose.' : 'Faces between keyframes move in straight lines.'); changed(); }
   if (e.target.id === 'annotatorName') { prefs.set('annotator', e.target.value.trim().slice(0, 60)); toast(e.target.value.trim() ? `Labels you add or change will name “${e.target.value.trim()}”.` : 'No annotator name will be recorded.'); }
   const k = e.target.dataset.cond, m = e.target.dataset.meta;
