@@ -107,6 +107,7 @@ $('#libImport').onclick = async () => {
 $('#libAddVideo').onclick = () => addVideoDialog({ onAdded: () => renderLibrary() });
 // Open a video file (try mode): the file is used as it is (any format the browser plays), frame times estimated
 // A demo (js/demo.js) opens the same way, with its name, frame rate, cube state, source and true moves.
+const DEMO_LABELS = 'cubecam.demoLabels.';
 async function openVideoFile(file, demo = null) {
   if (!file) return;
   if (!/^video\//.test(file.type) && !/\.(mp4|m4v|mov|webm|mkv|ogv)$/i.test(file.name)) return toast('That is not a video file.', 'error');
@@ -119,12 +120,15 @@ async function openVideoFile(file, demo = null) {
     if (info.thumb) await store.writeBlob(dir, 'thumb.jpg', info.thumb);
     if (demo?.frames) await store.writeJSON(dir, 'frames.json', demo.frames);
     if (demo?.reference) await store.writeJSON(await dir.getDirectoryHandle('reference', { create: true }), 'moves.json', demo.reference);
-    await store.writeJSON(dir, 'labels.json', { format: LABELS_FORMAT, version: 1, recording: id, updated: new Date().toISOString(), cube: demo?.cube || { state: centersOnly(DEFAULT_ORIENTATION), source: 'manual', scramble: null, orientation: DEFAULT_ORIENTATION }, tracks: [] });
-    await store.writeJSON(dir, 'meta.json', { format: META_FORMAT, version: 1, id, name, created: new Date(demo ? Date.now() : file.lastModified || Date.now()).toISOString(), app: demo ? 'CubeCam Studio (demo)' : 'CubeCam Studio (opened file)',
+    // labels made on a demo are kept in this browser (try mode keeps nothing else) and come back when it is opened again
+    let kept = null; try { kept = demo?.id ? JSON.parse(localStorage.getItem(DEMO_LABELS + demo.id) || 'null') : null; } catch { kept = null; }
+    await store.writeJSON(dir, 'labels.json', kept ? { ...kept, recording: id } : { format: LABELS_FORMAT, version: 1, recording: id, updated: new Date().toISOString(), cube: demo?.cube || { state: centersOnly(DEFAULT_ORIENTATION), source: 'manual', scramble: null, orientation: DEFAULT_ORIENTATION }, tracks: [] });
+    await store.writeJSON(dir, 'meta.json', { ...(demo?.id ? { demo: demo.id } : {}), format: META_FORMAT, version: 1, id, name, created: new Date(demo ? Date.now() : file.lastModified || Date.now()).toISOString(), app: demo ? 'CubeCam Studio (demo)' : 'CubeCam Studio (opened file)',
       video: { width: info.width, height: info.height, fps_nominal: info.fps, duration_s: +info.duration.toFixed(3), size_bytes: file.size, frames: demo?.frames?.count || Math.round(info.duration * info.fps), encoder: demo?.frames ? { codec: 'vp09', container: 'webm' } : { codec: file.type || null, container: file.type || null } },
       camera: { label: demo ? 'Phone (cubed-data-v1)' : 'Video file' }, conditions: demo?.conditions || {}, source: demo?.source || { kind: 'file', title: file.name } });
     await openRecording(id);
-    if (view === 'annotate') toast(demo?.reference ? `The cube state is the scrambled start. Cube state tab → Load the true moves (${demo.reference.moves.length}) shows the cube's moves; Detect (S) finds the faces.` : 'Press Detect (S, or the scan button) to find the cube’s faces on this frame.', 'ok');
+    if (view === 'annotate' && kept) toast(`Your earlier labels on this demo are back (${kept.tracks?.reduce((n, t) => n + t.keyframes.length, 0) || 0} keyframes). Details → Forget them starts over.`, 'ok');
+    else if (view === 'annotate') toast(demo?.reference ? `The cube state is the scrambled start. Cube state tab → Load the true moves (${demo.reference.moves.length}) shows the cube's moves; Detect (S) finds the faces.` : 'Press Detect (S, or the scan button) to find the cube’s faces on this frame.', 'ok');
   } catch (e) { toast('Could not open the video: ' + e.message, 'error'); console.error(e); }
 }
 // size, duration, frame rate (from the frames the player shows for a moment; 30 if that does not work) and a thumbnail

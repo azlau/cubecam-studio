@@ -50,7 +50,7 @@ export async function fetchDemo(demo, { signal, onProgress } = {}) {
     .map(m => ({ move: m.move, frame: m.frame, frame_source: `${demo.truth} (reconstruction onset estimate)` }));
   const tag = truth?.tag || demo.id;
   return {
-    file: new File([blob], `${DATASET.split('/')[1]} ${tag}.mp4`, { type: 'video/mp4' }), name: `Demo: cubed-data-v1 ${tag}`, fps: demo.fps,
+    id: demo.id, file: new File([blob], `${DATASET.split('/')[1]} ${tag}.mp4`, { type: 'video/mp4' }), name: `Demo: cubed-data-v1 ${tag}`, fps: demo.fps,
     cube: { state, source: 'scramble', scramble, orientation: { top: 'W', front: 'G' } },
     reference: moves.length ? { format: 'cubecam-reference-moves', version: 1, source: `${DATASET} capture ${demo.capture} (${tag})`, license: LICENSE, attribution: ATTRIBUTION,
       note: 'True moves from the smart cube’s Bluetooth log. frame: video frame of the move, as the dataset estimates it.',
@@ -75,7 +75,7 @@ async function fetchLocal(demo, { signal, onProgress }) {
   const [d, frames] = await Promise.all([get('demo.json'), get('frames.json')]);
   const blob = await get('video.webm', { blob: true, type: 'video/webm' }), s = d.source || {};
   return {
-    file: new File([blob], 'video.webm', { type: 'video/webm' }), name: d.name, fps: d.fps, frames,
+    id: demo.id, file: new File([blob], 'video.webm', { type: 'video/webm' }), name: d.name, fps: d.fps, frames,
     cube: { state: d.start_state, source: 'scramble', scramble: d.scramble || null, orientation: { top: 'W', front: 'G' } },
     reference: d.moves?.length ? { format: 'cubecam-reference-moves', version: 1, source: `${s.dataset} capture ${s.capture_id} (${s.tag}), ${s.adapted}`, license: d.license, attribution: d.attribution,
       note: d.moves_note, start_state: d.start_state, scramble: d.scramble || null, fps: d.fps, frame_step: 1, offset_ms: null, moves: d.moves } : null,

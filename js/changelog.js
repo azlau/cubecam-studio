@@ -3,6 +3,10 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 39, date: '2026-12-06', title: 'Cube tracking test', items: [
+    '<b>Details → Cube tracking test</b>: label faces on about 24 suggested frames, then <b>Test cube tracking</b> measures how far the labels Track cube by colors (B) would put there are from yours, face by face. Show draws its outline over yours; Download report saves the numbers to send.',
+    'Labels on a demo video are now kept in your browser, so they survive a reload: open the demo again and they are back.',
+  ] },
   { id: 38, date: '2026-12-06', title: 'Reload works in every window', items: [
     '<b>Reload</b> (“A new version is ready”) did nothing in a window when the update had already been applied in another one, for example the installed app with a browser tab open. It now reloads in every window, and if the open recording’s labels cannot be saved first, it says so and asks.',
   ] },

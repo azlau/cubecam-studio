@@ -9,7 +9,7 @@ import { FrameSource } from './framesrc.js';
 import { calibrate, faceEvidence, defaultModel, loadModel, saveModel, toLin, best as bestColor } from './colors.js';
 import { followFace, smoothPath } from './trackrun.js';
 import { followCube, smoothPoses, choosePoseKeys } from './cuberun.js';
-import { benchmark, stretches, summaryText } from './bench.js';
+import { benchmark, stretches, summaryText, isTruth } from './bench.js';
 import { fitPose, fitPoints, predictFaces, estimateFocal, rotvec, rodrigues, fovDeg, cubeEdges, interpPose, cornerPoints, faceFacing, CUBE_CORNERS } from './pose.js';
 import { drawCube3D, turn, mm, layerTurn, turnProgress, turnedStickers, turnedLayerEdges, poseStickers } from './cube3d.js';
 
@@ -188,6 +188,7 @@ function serialize(a) {
     ...(a.time.active_s ? { annotation_time: { active_s: Math.round(a.time.active_s), ...(Object.keys(a.time.by).length ? { by: Object.fromEntries(Object.entries(a.time.by).map(([k, s]) => [k, Math.round(s)])) } : {}) } } : {}),
     ...(() => { const p = poseExport(a); return p ? { pose: p } : {}; })(),
     ...(a.labels.color_model ? { color_model: a.labels.color_model } : {}),
+    ...(a.labels.test_frames?.length ? { test_frames: a.labels.test_frames } : {}),
     ...(a.labels.moves.length ? { moves: a.labels.moves.map(m => ({ move: m.move, f0: m.f0, f1: m.f1, t0_us: a.frames[m.f0], t1_us: a.frames[Math.min(m.f1, a.frames.length - 1)], src: m.src, ...(m.src !== 'human' ? { reviewed: m.reviewed !== false } : {}), ...(m.updated ? { updated: m.updated } : {}), ...(m.by ? { by: m.by } : {}) })) } : {}),
     tracks,
   };
@@ -497,10 +498,14 @@ function poseExport(a) {
   return { model: 'rigid cube, edge 1, centered; x right, y up, z front (cube.js)', camera: { model: 'pinhole, principal point at the image center, x right, y down, z forward', width: W, height: H, focal_px: rf ? Math.round(rf.focal * 10) / 10 : null, focal_frames: rf?.n || 0 },
     interpolation: poseInterp ? 'pose' : 'linear', frames };
 }
+const DEMO_LABELS = 'cubecam.demoLabels.'; // labels on a demo, kept in this browser (see js/app.js)
 const saveNow = debounce(async () => {
   if (!A?.dirty) return;
   const a = A; a.dirty = false; setSave('busy', 'Saving…');
-  try { const t = a.time.active_s; await store.writeJSON(a.dir, 'labels.json', serialize(a)); a.timeSaved = t; if (A === a && !a.dirty) setSave('', 'Saved'); }
+  try {
+    const t = a.time.active_s, out = serialize(a); await store.writeJSON(a.dir, 'labels.json', out); a.timeSaved = t; if (A === a && !a.dirty) setSave('', 'Saved');
+    if (a.meta.demo && store.memory) try { localStorage.setItem(DEMO_LABELS + a.meta.demo, JSON.stringify(out)); } catch { /* storage full or off: try mode keeps nothing then */ }
+  }
   catch (e) { a.dirty = true; setSave('err', 'Not saved'); toast('Could not save labels: ' + e.message, 'error'); }
 }, 600);
 // Undo history: each entry holds the labels before an edit, what the edit was, and the frame it was made on.
@@ -1485,6 +1490,26 @@ async function runCube(dir) {
 // cubeTracker: a whole-cube fit locked to the cube state, then followed frame to frame, found again where it is lost)
 // from this frame to the next cube keyframe or the end, at about 30 frames per second, skipping frames during moves.
 // Stretches where the cube was followed get keyframes as after B; between them the faces get a gap (not interpolated).
+// The tracking itself, shared with the cube tracking test: frames f0 → end, plus the frames in `force`. Resolves with
+// { path: [{ f, pose }] (in tracking order, video-pixel poses where the cube was followed), segments, reason }.
+async function colorTrack(a, { f0, end, dir = 1, force = null, stop = () => false, onFrame = async () => {} }) {
+  const fps = a.meta.video?.fps_nominal || 30, step = Math.max(1, Math.round(fps / 30)), rf = recFocalFixed(a), path = [];
+  let tracker = null, reason = '';
+  a.src ||= await FrameSource.open(a.file, a.frames);
+  for await (const fr of a.src.frames(f0, dir, { end, maxWidth: 640, rgba: true })) {
+    if (stop()) { fr.bmp.close(); reason = 'stopped'; break; }
+    if ((fr.i - f0) % step && !force?.has(fr.i)) { fr.bmp.close(); continue; }
+    tracker ||= cubeTracker(rf ? { focal: rf * fr.scale } : {});
+    const r = tracker.step(fr.rgba, fr.w, fr.h, { state: stateAt(fr.i, a), moving: !!a.labels.moves.find(m => m.f0 <= fr.i && fr.i < m.f1) });
+    let pose = null;
+    if ((r.status === 'tracked' || r.status === 'acquired') && r.faces.length) { const p = tracker.pose; pose = { R: p.R, t: p.t, focal: p.focal / fr.scale }; path.push({ f: fr.i, pose }); }
+    await onFrame(fr, pose); // closes fr.bmp (or keeps it)
+  }
+  // split where the cube was not followed for more than 0.4 s (a move alone is shorter)
+  const P = path.slice().sort((x, y) => x.f - y.f), gap = Math.max(3 * step, Math.round(0.4 * fps)), segs = [];
+  for (const p of P) { if (!segs.length || p.f - segs.at(-1).at(-1).f > gap) segs.push([]); segs.at(-1).push(p); }
+  return { path, segments: dir > 0 ? segs : segs.map(s2 => s2.reverse()).reverse(), reason };
+}
 async function runColorCube(dir) {
   const N = poseNodes(A).list, next = dir > 0 ? N.find(n => n.f > A.cur) : N.filter(n => n.f < A.cur).at(-1);
   const f0 = A.cur, end = next ? next.f : dir > 0 ? A.frames.length - 1 : 0;
@@ -1493,48 +1518,37 @@ async function runColorCube(dir) {
   const { W, H } = vidSize(A), trk = A.trk = { kind: 'cube', colors: true, t: null, dir, f0, f1: end, stop: false, path: [], q: null, bmp: null, pose: null, reason: '' };
   let resolve; trk.done = new Promise(r => { resolve = r; });
   renderSide(); requestRender();
-  const a = A, fps = A.meta.video?.fps_nominal || 30, step = Math.max(1, Math.round(fps / 30)), rf = recFocalFixed(A);
-  let tracker = null, last = performance.now();
+  const a = A; let last = performance.now();
   try {
-    a.src ||= await FrameSource.open(a.file, a.frames);
-    for await (const fr of a.src.frames(f0, dir, { end, maxWidth: 640, rgba: true })) {
-      if (trk.stop || A !== a) { fr.bmp.close(); trk.reason = 'stopped'; break; }
-      if ((fr.i - f0) % step) { fr.bmp.close(); continue; }
-      tracker ||= cubeTracker(rf ? { focal: rf * fr.scale } : {});
-      const r = tracker.step(fr.rgba, fr.w, fr.h, { state: stateAt(fr.i, a), moving: !!moveAt(fr.i) });
-      const ok = (r.status === 'tracked' || r.status === 'acquired') && r.faces.length;
-      if (ok) { const p = tracker.pose; trk.path.push({ f: fr.i, pose: { R: p.R, t: p.t, focal: p.focal / fr.scale } }); }
-      trk.bmp?.close(); trk.bmp = fr.bmp; trk.pose = ok ? { ...trk.path.at(-1).pose, W, H } : null; A.cur = fr.i;
+    const res = await colorTrack(a, { f0, end, dir, stop: () => trk.stop || A !== a, onFrame: async (fr, pose) => {
+      trk.bmp?.close(); trk.bmp = fr.bmp; trk.pose = pose ? { ...pose, W, H } : null; A.cur = fr.i;
       if (performance.now() - last > 30) { updateTransport(); drawTimeline(); requestRender(); await new Promise(r2 => setTimeout(r2)); last = performance.now(); }
-    }
+    } });
+    trk.path = res.path; trk.segments = res.segments; trk.reason = res.reason;
   } catch (e) { trk.reason = 'error'; toast(/WebM|frame times/i.test(e.message) ? e.message : 'Tracking failed: ' + e.message, 'error'); }
   finally {
     trk.bmp?.close(); trk.bmp = null;
-    if (A === a) {
-      a.trk = null;
-      // split where the cube was not followed for more than 0.4 s (a move alone is shorter)
-      const P = trk.path.slice().sort((x, y) => x.f - y.f), gap = Math.max(3 * step, Math.round(0.4 * fps)), segs = [];
-      for (const p of P) { if (!segs.length || p.f - segs.at(-1).at(-1).f > gap) segs.push([]); segs.at(-1).push(p); }
-      trk.segments = dir > 0 ? segs : segs.map(s2 => s2.reverse()).reverse();
-      applyCube(trk, next);
-    }
+    if (A === a) { a.trk = null; applyCube(trk, next); }
     resolve();
   }
+}
+// The frames that get keyframes in one tracked stretch (sorted by frame): where the 3D interpolation needs them to stay
+// within CUBE_TOL px of the tracked poses, and where a face comes into or leaves view
+function cubeKeys(sorted, { colors = false, f0 = null, next = null } = {}) {
+  const { W, H } = vidSize(A), facingAt = p => new Set(predictFaces({ ...p.pose, W, H }, { minFacing: 0.15 }).map(q => q.face));
+  const force = [];
+  for (let i = 1; i < sorted.length; i++) { const A0 = facingAt(sorted[i - 1]), B0 = facingAt(sorted[i]); for (const f of B0) if (!A0.has(f)) force.push(sorted[i]); for (const f of A0) if (!B0.has(f)) force.push(sorted[i - 1]); }
+  const inRange = n => n.f >= sorted[0].f && n.f <= sorted.at(-1).f, context = colors ? [] : poseNodes(A).list.filter(n => !inRange(n));
+  const chosen = new Set([...choosePoseKeys(sorted, interpPose, { tol: CUBE_TOL, context }), ...force]);
+  if (colors) { chosen.add(sorted[0]); chosen.add(sorted.at(-1)); } // no keyframe of the user's at either end
+  return [...chosen].filter(p => (colors || p.f !== f0) && !(next && p.f === next.f)).sort((x, y) => x.f - y.f);
 }
 function applyCube(trk, next) {
   // in tracking order: the starting pose (a keyframe's) stays as it is; color tracking gives one or more stretches
   const segs = (trk.segments || [trk.path]).map(sg => smoothPoses(sg).slice().sort((x, y) => x.f - y.f)).filter(sg => sg.length >= 2);
   if (!segs.length) { renderSide(); requestRender(); return toast(trk.colors ? `Could not find the cube by its colors from frame ${trk.f0}${trk.reason === 'stopped' ? ' (stopped)' : ''}. Try another frame, check the cube state and moves, or label 2 faces and press B.` : `Could not track the cube from frame ${trk.f0}${trk.reason ? ` (${trk.reason})` : ''}.`); }
   const { W, H } = vidSize(A), facingAt = p => new Set(predictFaces({ ...p.pose, W, H }, { minFacing: 0.15 }).map(q => q.face));
-  const keysOf = sorted => {
-    // frames where a face comes into or leaves view get keyframes too, so each face's stretch starts and ends right
-    const force = [];
-    for (let i = 1; i < sorted.length; i++) { const A0 = facingAt(sorted[i - 1]), B0 = facingAt(sorted[i]); for (const f of B0) if (!A0.has(f)) force.push(sorted[i]); for (const f of A0) if (!B0.has(f)) force.push(sorted[i - 1]); }
-    const inRange = n => n.f >= sorted[0].f && n.f <= sorted.at(-1).f, context = poseNodes(A).list.filter(n => !inRange(n));
-    const chosen = new Set([...choosePoseKeys(sorted, interpPose, { tol: CUBE_TOL, context }), ...force]);
-    if (trk.colors) { chosen.add(sorted[0]); chosen.add(sorted.at(-1)); } // no keyframe of the user's at either end
-    return [...chosen].filter(p => (trk.colors || p.f !== trk.f0) && !(next && p.f === next.f)).sort((x, y) => x.f - y.f);
-  };
+  const keysOf = sorted => cubeKeys(sorted, { colors: trk.colors, f0: trk.f0, next });
   const keyss = segs.map(keysOf), nKeys = keyss.reduce((n, k) => n + k.length, 0);
   if (!nKeys) { renderSide(); requestRender(); return toast(`The cube moved too little to need keyframes${trk.reason ? ` (stopped: ${trk.reason})` : ''}.`); }
   snap(`${trk.colors ? 'Find and track' : 'Track'} the cube ${trk.dir > 0 ? 'forward' : 'back'} from frame ${trk.f0}`);
@@ -1618,6 +1632,125 @@ function showBench() {
     e.preventDefault(); const r = worst[+btn.dataset.worst]; d.close();
     const t = A.labels.tracks.find(x => x.face === r.face); if (t) A.sel = t.id;
     A.ghost = { f: r.f, corners: r.pred, label: `tracker from frame ${r.start}: ${r.err} px off` }; seek(r.f); renderSide();
+  });
+  d.onclose = () => { d.className = ''; };
+  if (!d.open) d.showModal();
+}
+
+/* ================= cube tracking test ================= */
+// Measures B's color tracking against faces labeled by hand. Suggested test frames (labels.test_frames) are spread over
+// the video, off the moves; any face labeled by hand (or a tool's proposal a person corrected) counts as truth. The test
+// runs the color tracking over the whole video on its own (labels are not changed and not used), turns the tracked
+// poses into keyframes the way B does, and compares the outline B's labels would show on each truth frame (3D
+// interpolation between those keyframes) with the hand-labeled one; also the tracker's own pose on that frame.
+// The report holds numbers only (corner positions and errors), no images, so it can be sent without the video.
+const CUBE_TEST_FORMAT = 'cubecam-cube-tracking-test', TEST_FRAMES = 24;
+const truthAt = f => A.labels.tracks.flatMap(t => t.keyframes.filter(k => k.f === f && isTruth(k)).map(k => ({ t, k })));
+const truthKeys = () => A.labels.tracks.flatMap(t => t.keyframes.filter(isTruth).map(k => ({ t, k }))).sort((x, y) => x.k.f - y.k.f);
+function cubeTestSection() {
+  const tf = A.labels.test_frames || [], done = tf.filter(f => truthAt(f).length).length, nTruth = truthKeys().length;
+  return `<div class="sec" id="cubeTestSec"><h3>Cube tracking test</h3>
+    <p class="mut sm" style="margin:0 0 8px">Measures Track cube by colors (B) against faces you label by hand. Label every face you can see at least half of on the frames below (N, then its 4 corners), then press Test. Your labels are not changed. Needs the cube state and its moves.</p>
+    ${tf.length ? `<p class="sm" style="margin:0 0 6px">${done} of ${tf.length} test frames labeled${nTruth ? ` · ${nTruth} hand-labeled face${nTruth === 1 ? '' : 's'} in all` : ''}</p>
+      <div class="chips tf-chips">${tf.map(f => `<button class="chip" data-tf="${f}" aria-pressed="${truthAt(f).length > 0}" title="Frame ${f}${truthAt(f).length ? ': ' + truthAt(f).map(x => FACE_NAMES[x.t.face]).join(', ') : ': not labeled yet'}">${f}</button>`).join('')}</div>` : ''}
+    <div class="row"><button class="btn sm" data-act="testFrames">${tf.length ? 'Suggest again' : 'Suggest frames to label'}</button>${tf.length ? '<button class="btn sm" data-act="testNext">Next to label</button>' : ''}<button class="btn sm primary" data-act="cubeTest" ${nTruth ? '' : 'disabled'}>Test cube tracking</button>${A.cubeTestRep ? '<button class="btn sm" data-act="cubeTestShow">Last result</button>' : ''}</div></div>`;
+}
+function suggestTestFrames() {
+  const n = A.frames.length, inMove = f => A.labels.moves.some(m => f >= m.f0 - 2 && f <= m.f1 + 2), out = new Set();
+  for (let i = 0; i < TEST_FRAMES; i++) {
+    const c = Math.round((i + 0.5) * n / TEST_FRAMES);
+    for (let d = 0; d < n / TEST_FRAMES / 2; d++) { const f = [c + d, c - d].find(x => x >= 0 && x < n && !inMove(x)); if (f != null) { out.add(f); break; } }
+  }
+  snap('Suggest test frames'); A.labels.test_frames = [...out].sort((x, y) => x - y); changed();
+  toast(`${out.size} frames to label, spread over the video and off the moves. Next to label (in Details) goes to the first one.`, 'ok');
+}
+function nextTestFrame() {
+  const tf = A.labels.test_frames || [], f = tf.find(x => x > A.cur && !truthAt(x).length) ?? tf.find(x => !truthAt(x).length);
+  if (f == null) return toast('All test frames are labeled. Press Test cube tracking.', 'ok');
+  video.pause(); seek(f);
+}
+// corner error between two outlines (normalized corners), in video px: the mean over the 4 corners, in the best of the
+// 4 corner orders (which corner is which does not matter for where the outline is)
+function outlineErr(pred, truth, W, H) {
+  let best = Infinity;
+  for (let s = 0; s < 4; s++) { let e = 0; for (let n = 0; n < 4; n++) { const p = pred[(n + s) % 4], q = truth[n]; e += Math.hypot((p[0] - q[0]) * W, (p[1] - q[1]) * H); } best = Math.min(best, e / 4); }
+  return best;
+}
+const quadSize = (q, W, H) => { let a = 0; for (let i = 0; i < 4; i++) { const p = q[i], r = q[(i + 1) % 4]; a += p[0] * W * r[1] * H - r[0] * W * p[1] * H; } return Math.sqrt(Math.abs(a) / 2); };
+const median = xs => { if (!xs.length) return null; const v = xs.slice().sort((x, y) => x - y), m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
+const quantile = (xs, q) => { if (!xs.length) return null; const v = xs.slice().sort((x, y) => x - y); return v[Math.min(v.length - 1, Math.floor(q * v.length))]; };
+async function runCubeTest() {
+  if (!A || A.trk || A.bench) return;
+  const truth = truthKeys();
+  if (!truth.length) return toast('Label some faces by hand first (the suggested test frames are a good start).');
+  if (/\?/.test(A.labels.cube.state)) return toast('The test needs the cube state: enter the start state (and its moves) in the Cube state tab.');
+  video.pause(); if (A.mode === 'new') cancelNew();
+  const d = $('#dlg'), a = A, b = A.bench = { stop: false }, n = A.frames.length, { W, H } = vidSize(A), t0 = performance.now();
+  d.className = ''; d.innerHTML = `<form method="dialog"><h3>Testing cube tracking…</h3><p class="mut sm" id="ctProg">Starting…</p><progress id="ctBar" max="1" value="0" style="width:100%"></progress>
+    <p class="mut sm">Runs the color tracking over the whole video, like B from the first frame, without changing your labels.</p>
+    <div class="dlg-actions"><button class="btn" value="cancel">Stop</button></div></form>`;
+  d.onclose = () => { b.stop = true; }; d.showModal();
+  try {
+    const frames = new Set(truth.map(x => x.k.f)); let processed = 0, last = 0;
+    const res = await colorTrack(a, { f0: 0, end: n - 1, force: frames, stop: () => b.stop || A !== a, onFrame: async fr => {
+      fr.bmp.close(); processed++;
+      if (performance.now() - last > 200 && $('#ctProg')) { $('#ctProg').textContent = `Frame ${fr.i} of ${n - 1}`; $('#ctBar').value = fr.i / (n - 1); await new Promise(r => setTimeout(r)); last = performance.now(); }
+    } });
+    if (A !== a) return;
+    if (res.reason === 'stopped') { d.onclose = null; d.close(); return toast('Stopped: no result.'); }
+    // B's poses on every frame of its stretches: 3D interpolation between the keyframes it would add
+    const segs = res.segments.map(sg => smoothPoses(sg).slice().sort((x, y) => x.f - y.f)).filter(sg => sg.length >= 2);
+    const nodes = segs.map(sg => cubeKeys(sg, { colors: true }).map(p => ({ f: p.f, ...p.pose, W, H })));
+    const raw = new Map(res.path.map(p => [p.f, p.pose]));
+    const bPose = f => { const i = segs.findIndex(sg => f >= sg[0].f && f <= sg.at(-1).f); return i < 0 ? null : interpPose(nodes[i], f); };
+    const moving = f => a.labels.moves.some(m => m.f0 <= f && f < m.f1);
+    const rows = truth.map(({ t, k }) => {
+      const size = quadSize(k.corners, W, H), p = bPose(k.f), faces = p ? predictFaces({ ...p, W, H }, { minFacing: 0.15 }) : [], q = faces.find(x => x.face === t.face);
+      const rp = raw.get(k.f), rq = rp ? predictFaces({ ...rp, W, H }, { minFacing: 0.15 }).find(x => x.face === t.face) : null;
+      const c = centroid(k.corners), other = !q && faces.find(x => inPoly(c, x.corners));
+      const status = q ? 'found' : other ? 'wrong face' : !p ? (moving(k.f) ? 'during a move' : 'cube not followed') : 'face not shown';
+      const r1 = v => v == null ? null : Math.round(v * 10) / 10;
+      return { f: k.f, face: t.face, status, err_px: q ? r1(outlineErr(q.corners, k.corners, W, H)) : null, raw_err_px: rq ? r1(outlineErr(rq.corners, k.corners, W, H)) : null,
+        face_px: r1(size), ...(other ? { shown_as: other.face } : {}), truth: k.corners.map(([x, y]) => [r1(x * W), r1(y * H)]), pred: q ? q.corners.map(([x, y]) => [r1(x * W), r1(y * H)]) : null, pred_n: q ? q.corners : null };
+    });
+    const found = rows.filter(r => r.status === 'found'), errs = found.map(r => r.err_px), rel = found.map(r => r.err_px / r.face_px), rawE = rows.filter(r => r.raw_err_px != null).map(r => r.raw_err_px);
+    const by = {}; for (const r of rows) by[r.status] = (by[r.status] || 0) + 1;
+    const frac = x => Math.round(1000 * x) / 1000;
+    a.cubeTestRep = {
+      format: CUBE_TEST_FORMAT, version: 1, created: new Date().toISOString(), app_version: APP_VERSION,
+      recording: { frames: n, width: W, height: H, fps: a.meta.video?.fps_nominal || null, source: a.meta.source ? { kind: a.meta.source.kind, dataset: a.meta.source.dataset || null, capture_id: a.meta.source.capture_id || null } : null, demo: a.meta.demo || null, moves: a.labels.moves.length },
+      timing: { s: Math.round((performance.now() - t0) / 100) / 10, frames_processed: processed },
+      tracking: { stretches: segs.map(sg => [sg[0].f, sg.at(-1).f]), frames_followed: res.path.length, keyframes: nodes.reduce((x, k) => x + k.length, 0) },
+      summary: { truth_faces: rows.length, truth_frames: new Set(rows.map(r => r.f)).size, found: found.length, ...Object.fromEntries(Object.entries(by).map(([k, v]) => [k.replace(/ /g, '_'), v])),
+        median_px: errs.length ? Math.round(median(errs) * 10) / 10 : null, p90_px: errs.length ? Math.round(quantile(errs, 0.9) * 10) / 10 : null,
+        within_rel: Object.fromEntries([0.05, 0.1, 0.2].map(x => [x, frac(rel.filter(v => v <= x).length / rows.length)])),
+        tracker_median_px: rawE.length ? Math.round(median(rawE) * 10) / 10 : null, tracker_frames: rawE.length },
+      rows: rows.map(({ pred_n, ...r }) => r), _pred: rows.map(r => r.pred_n),
+    };
+    d.onclose = null; showCubeTest(); renderSide();
+  } catch (e) { d.onclose = null; d.close(); toast('Cube tracking test failed: ' + e.message, 'error'); }
+  finally { if (A === a) a.bench = null; }
+}
+function showCubeTest() {
+  const rep = A?.cubeTestRep; if (!rep) return;
+  const s = rep.summary, d = $('#dlg'), pct = x => Math.round(x * 100) + '%', st = r => r.status === 'found' ? `${r.err_px} px` : r.status + (r.shown_as ? ` (${FACE_NAMES[r.shown_as]})` : '');
+  d.className = 'wide';
+  d.innerHTML = `<form method="dialog" class="bench"><h3>Cube tracking test</h3>
+    <p class="sm">${s.truth_faces} faces labeled by hand on ${s.truth_frames} frames. B's labels show <b>${s.found}</b> of them${s.found ? `, with a median corner error of <b>${s.median_px} px</b> (90%: ${s.p90_px} px)` : ''}. Within 5 / 10 / 20% of the face's size: <b>${[0.05, 0.1, 0.2].map(x => pct(s.within_rel[x])).join(' / ')}</b> of all hand-labeled faces.</p>
+    <p class="sm">Not shown: ${['wrong_face', 'cube_not_followed', 'during_a_move', 'face_not_shown'].filter(k => s[k]).map(k => `${k.replace(/_/g, ' ')} ${s[k]}`).join(', ') || 'none'}. The tracker's own pose on the frames it fitted: median ${s.tracker_median_px ?? '–'} px (${s.tracker_frames} faces); the difference to B's labels comes from the keyframes and interpolation. Followed on ${rep.tracking.frames_followed} frames in ${rep.tracking.stretches.length} stretches, ${rep.timing.s} s.</p>
+    <table class="bench-t"><thead><tr><th>Frame</th><th>Face</th><th>B's label</th><th>Tracker</th><th></th></tr></thead><tbody>
+      ${rep.rows.map((r, i) => `<tr><td>${r.f}</td><td>${FACE_NAMES[r.face]}</td><td>${esc(st(r))}</td><td>${r.raw_err_px != null ? r.raw_err_px + ' px' : '–'}</td><td><button class="btn sm" data-ct="${i}">Show</button></td></tr>`).join('')}</tbody></table>
+    <div class="dlg-actions"><button class="btn" id="ctDl" value="">Download report</button><button class="btn primary" value="ok">Close</button></div></form>`;
+  $('#ctDl').onclick = e => {
+    e.preventDefault(); const { _pred, ...out } = rep;
+    download(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }), `cube-tracking-test-${rep.created.slice(0, 19).replace(/[-:]/g, '').replace('T', '_')}.json`);
+  };
+  d.querySelectorAll('[data-ct]').forEach(btn => btn.onclick = e => {
+    e.preventDefault(); const i = +btn.dataset.ct, r = rep.rows[i]; d.close();
+    const t = A.labels.tracks.find(x => x.face === r.face); if (t) A.sel = t.id;
+    A.ghost = rep._pred[i] ? { f: r.f, corners: rep._pred[i], label: `B's label: ${r.err_px} px off` } : null;
+    if (!rep._pred[i]) toast(`Frame ${r.f}, ${FACE_NAMES[r.face]} face: ${st(r)}.`);
+    seek(r.f); renderSide();
   });
   d.onclose = () => { d.className = ''; };
   if (!d.open) d.showModal();
@@ -2198,8 +2331,8 @@ function renderDetails() {
   const sel = (id, list, val) => `<select data-cond="${id}">${list.map(x => `<option ${x === val ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
   $('#tab-details').innerHTML = `${store.memory ? `
     <div class="sec keep"><h3>Keep your work</h3>
-      <p class="mut sm" style="margin:0 0 8px">Try mode saves nothing: the labels are gone when you close or reload the page. Download them to keep them; Import recordings in a dataset folder takes the video and labels together.</p>
-      <div class="row"><button class="btn sm primary" data-act="dlLabels">Download labels</button><button class="btn sm" data-act="dlVideo">Download video</button></div></div>` : ''}
+      <p class="mut sm" style="margin:0 0 8px">${A.meta.demo ? 'Labels on this demo are kept in this browser: they come back when you open the demo again (not if you clear the browser’s data). Download them to keep a copy or to send them.' : 'Try mode saves nothing: the labels are gone when you close or reload the page. Download them to keep them; Import recordings in a dataset folder takes the video and labels together.'}</p>
+      <div class="row"><button class="btn sm primary" data-act="dlLabels">Download labels</button><button class="btn sm" data-act="dlVideo">Download video</button>${A.meta.demo ? '<button class="btn sm" data-act="forgetDemo">Forget them</button>' : ''}</div></div>` : ''}
     <div class="sec"><h3>Recording</h3><dl class="kv">
       <dt>${m.source ? 'Added' : 'Recorded'}</dt><dd>${m.created ? fmtDate(m.created) : '–'}</dd><dt>Duration</dt><dd>${fmtDur(v.duration_s)}</dd><dt>Frames</dt><dd>${A.frames.length}${A.approx ? ' (estimated)' : ''}</dd>
       <dt>Resolution</dt><dd>${v.width || '–'}×${v.height || '–'} @ ${v.fps_nominal || '–'} fps</dd><dt>Codec</dt><dd>${esc(v.encoder?.codec || '–')}</dd><dt>Bitrate</dt><dd>${v.encoder ? Math.round(v.encoder.bitrate / 1000) + ' kbps' : '–'}</dd>
@@ -2211,6 +2344,7 @@ function renderDetails() {
     <div class="sec"><h3>Tracker test</h3>
       <p class="mut sm" style="margin:0 0 8px">Measures the tracker (T) on this recording: from each keyframe you placed by hand, it follows the face to your next keyframes and compares. The report holds numbers only, no images, so you can send it without the video.${benchCount() ? ` ${benchCount()} runs.` : ' Needs a face with at least two hand-placed keyframes in one visible stretch.'}</p>
       <div class="row"><button class="btn sm" data-act="bench" ${benchCount() ? '' : 'disabled'}>Test the tracker</button>${A.benchRep ? '<button class="btn sm" data-act="benchShow">Last result</button>' : ''}</div></div>
+    ${cubeTestSection()}
     <div class="sec"><h3>Annotator</h3>
       <label class="field"><span>Your name or initials (optional)</span><input id="annotatorName" value="${esc(annotator())}" placeholder="e.g. AL" maxlength="60"></label>
       <p class="mut sm" style="margin:-4px 0 0">Saved on this computer and written into the labels of keyframes you add or change, so labels from several people can be told apart. Leave empty to record no name.</p></div>
@@ -2230,7 +2364,7 @@ const saveMeta = debounce(async () => { if (!A) return; try { await store.writeJ
 let painting = false;
 $('.ann-side').addEventListener('click', e => {
   if (!A) return;
-  const b = e.target.closest('[data-sel],[data-face],[data-occ],[data-act],[data-paint],[data-bg],[data-mv]'); if (!b) return;
+  const b = e.target.closest('[data-sel],[data-face],[data-occ],[data-act],[data-paint],[data-bg],[data-mv],[data-tf]'); if (!b) return;
   if (b.dataset.mv) { const m = A.labels.moves.find(x => x.id === b.dataset.mv); if (m) { A.msel = m.id; video.pause(); seek(m.f0); renderSide(); } }
   else if (b.dataset.sel) { A.sel = b.dataset.sel; const t = selTrack(); if (!trackAt(t, A.cur)) seek(nearestKey(t, A.cur).f); renderSide(); drawTimeline(); requestRender(); }
   else if (b.dataset.face) setFace(b.dataset.face);
@@ -2249,6 +2383,9 @@ $('.ann-side').addEventListener('click', e => {
     if (a === 'cubeBack') runCube(-1);
     if (a === 'loadRef') loadRefMoves();
     if (a === 'bench') runBench(); if (a === 'benchShow') showBench();
+    if (a === 'testFrames') suggestTestFrames(); if (a === 'testNext') nextTestFrame(); if (a === 'cubeTest') runCubeTest(); if (a === 'cubeTestShow') showCubeTest();
+    if (b.dataset.tf) seek(+b.dataset.tf);
+    if (a === 'forgetDemo') confirmDialog({ title: 'Forget the labels on this demo?', body: 'They are removed from this browser now; the labels open here stay until you reload or open the demo again. Download them first to keep a copy.', ok: 'Forget them', danger: true }).then(ok => { if (!ok || !A) return; try { localStorage.removeItem(DEMO_LABELS + A.meta.demo); } catch { /* */ } A.meta = { ...A.meta, demo: null }; renderSide(); toast('Forgotten: the next time you open this demo it starts empty.', 'ok'); });
     if (a === 'addKey') addKey(); if (a === 'delKey') delKey(); if (a === 'delTrack') delTrack(); if (a === 'detect') detect(); if (a === 'lineup') lineUp(); if (a === 'calibrate') calibrateColors();
     const o = A.orientDraft || A.labels.cube.orientation;
     if (a === 'solved') { snap('Set cube to solved'); A.labels.cube = { ...A.labels.cube, state: solved(o), source: 'solved', scramble: null, orientation: o }; changed(); }
