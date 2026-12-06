@@ -3,6 +3,10 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 45, date: '2026-12-06', title: 'Cube tracking off the page', items: [
+    'Track cube by colors (B) and the cube tracking test run the tracker in the background (a worker), so the app stays responsive while they work, also offline.',
+    'The last cube tracking test result is kept in this browser: <b>Last result</b> and <b>Download report</b> are still there after a reload.',
+  ] },
   { id: 44, date: '2026-12-06', title: 'A more accurate cube tracker', items: [
     'Track cube by colors (B) now aligns the cube to the colors each sticker should have (learned on the video), tries the cube one sticker over in every direction, and fits each face\'s outline on its own. Measured against your hand labels on the demo: faces found 75% → 88%, outlines close enough to read the colors 44% → about 80%, typical error from half a sticker to a fifth.',
     'B also adds keyframes wherever the cube moves, not only at the ends of a stretch (a bug left the outlines off between sparse keyframes), and is about twice as fast.',

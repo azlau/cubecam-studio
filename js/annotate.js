@@ -55,6 +55,7 @@ export async function openAnnotator({ id, dir }) {
     cur: 0, sel: null, mode: 'select', pending: [], mouse: null, undo: [], redo: [], view: { z: 1, tx: 0, ty: 0 }, ksel: null, tlv: { z: 1, v0: 0 }, hoverHandle: false, paint: 'W', tab: A?.tab || 'faces', dirty: false,
   };
   try { A.ref = await store.readJSON(await dir.getDirectoryHandle('reference'), 'moves.json'); } catch { A.ref = null; }
+  try { A.cubeTestRep = JSON.parse(localStorage.getItem(cubeTestKey(A)) || 'null'); } catch { A.cubeTestRep = null; } // the last cube tracking test here
   A.time = { active_s: +labels?.annotation_time?.active_s || 0, by: { ...(labels?.annotation_time?.by || {}) } }; A.timeSaved = A.time.active_s;
   video.src = A.url;
   await new Promise((res, rej) => { video.onloadedmetadata = res; video.onerror = () => rej(new Error('This browser cannot play the video file.')); });
@@ -500,6 +501,8 @@ function poseExport(a) {
   return { model: 'rigid cube, edge 1, centered; x right, y up, z front (cube.js)', camera: { model: 'pinhole, principal point at the image center, x right, y down, z forward', width: W, height: H, focal_px: rf ? Math.round(rf.focal * 10) / 10 : null, focal_frames: rf?.n || 0 },
     interpolation: poseInterp ? 'pose' : 'linear', frames };
 }
+// the last cube tracking test of a recording (or demo), kept in this browser so Last result and Download report survive a reload
+const cubeTestKey = a => 'cubecam.cubeTest.' + (a.meta.demo ? 'demo.' + a.meta.demo : a.id);
 const DEMO_LABELS = 'cubecam.demoLabels.'; // labels on a demo, kept in this browser (see js/app.js)
 const saveNow = debounce(async () => {
   if (!A?.dirty) return;
@@ -1495,23 +1498,49 @@ async function runCube(dir) {
 // Stretches where the cube was followed get keyframes as after B; between them the faces get a gap (not interpolated).
 // The tracking itself, shared with the cube tracking test: frames f0 → end, plus the frames in `force`. Resolves with
 // { path: [{ f, pose, faces }] (in tracking order, video-pixel poses where the cube was followed; faces: refined outlines), labels (trackedLabels), reason }.
+// The color cube tracker in a worker (js/cubeworker.js), or on the page where workers cannot load modules; step()
+// resolves with { r: { status, faces }, pose }. The frame's pixels are handed over to the worker (not copied).
+function trackerClient(opts) {
+  let w = null, local = null, id = 0, ok = false; const waiting = new Map();
+  try {
+    w = new Worker(new URL(`./cubeworker.js?v=${APP_VERSION}`, import.meta.url), { type: 'module' });
+    w.onmessage = e => { ok = true; const p = waiting.get(e.data.id); waiting.delete(e.data.id); if (e.data.error) p?.rej(new Error(e.data.error)); else p?.res(e.data); };
+    w.onerror = e => { e.preventDefault?.(); w.terminate(); w = null; for (const p of waiting.values()) p.retry(); waiting.clear(); };
+    w.postMessage({ type: 'init', opts });
+  } catch { w = null; }
+  const inline = (rgba, wd, ht, args) => { local ||= cubeTracker(opts); const r = local.step(rgba, wd, ht, args); return { r, pose: local.pose }; };
+  return {
+    step(rgba, wd, ht, args) {
+      if (!w) return Promise.resolve(inline(rgba, wd, ht, args));
+      // the worker could still fail to load (offline without the module, an old browser): then on the page, from here on
+      const copy = ok ? null : rgba.slice();
+      return new Promise((res, rej) => {
+        const k = ++id; waiting.set(k, { res, rej, retry: () => { try { res(inline(copy, wd, ht, args)); } catch (err) { rej(err); } } });
+        w.postMessage({ type: 'step', id: k, buf: rgba.buffer, w: wd, h: ht, args }, [rgba.buffer]);
+      });
+    },
+    close() { w?.terminate(); w = null; },
+  };
+}
 async function colorTrack(a, { f0, end, dir = 1, force = null, stop = () => false, onFrame = async () => {} }) {
   const fps = a.meta.video?.fps_nominal || 30, step = Math.max(1, Math.round(fps / 30)), rf = recFocalFixed(a), path = [];
   let tracker = null, reason = '';
   a.src ||= await FrameSource.open(a.file, a.frames);
+  try {
   for await (const fr of a.src.frames(f0, dir, { end, maxWidth: 640, rgba: true })) {
     if (stop()) { fr.bmp.close(); reason = 'stopped'; break; }
     if ((fr.i - f0) % step && !force?.has(fr.i)) { fr.bmp.close(); continue; }
-    tracker ||= cubeTracker(rf ? { focal: rf * fr.scale } : {});
-    const r = tracker.step(fr.rgba, fr.w, fr.h, { state: stateAt(fr.i, a), moving: !!a.labels.moves.find(m => m.f0 <= fr.i && fr.i < m.f1) });
+    tracker ||= trackerClient(rf ? { focal: rf * fr.scale } : {});
+    const { r, pose: p } = await tracker.step(fr.rgba, fr.w, fr.h, { state: stateAt(fr.i, a), moving: !!a.labels.moves.find(m => m.f0 <= fr.i && fr.i < m.f1) });
     let pose = null;
     if ((r.status === 'tracked' || r.status === 'acquired') && r.faces.length) {
-      const p = tracker.pose; pose = { R: p.R, t: p.t, focal: p.focal / fr.scale };
+      pose = { R: p.R, t: p.t, focal: p.focal / fr.scale };
       // each face's outline refined in the image (normalized, the face's own corner order)
       path.push({ f: fr.i, pose, faces: Object.fromEntries(r.faces.map(q => [q.face, q.fixed.map(([x, y]) => [x / fr.w, y / fr.h])])) });
     }
     await onFrame(fr, pose); // closes fr.bmp (or keeps it)
   }
+  } finally { tracker?.close(); }
   // stretches (split where the cube was not followed for more than 0.4 s; a move alone is shorter) and their keyframes
   const { W, H } = vidSize(a);
   return { path, labels: trackedLabels(path, { fps, W, H }), reason };
@@ -1764,6 +1793,7 @@ async function runCubeTest() {
         median_px: accF.length ? r1(median(accF.map(r => r.err_px))) : null, tracker_median_st: r3(median(rawSt)), tracker_faces: rawSt.length },
       rows: rows.map(({ pred_n, ...r }) => r), _pred: rows.map(r => r.pred_n),
     };
+    try { localStorage.setItem(cubeTestKey(a), JSON.stringify(a.cubeTestRep)); } catch { /* storage full or off */ }
     d.onclose = null; showCubeTest(); renderSide();
   } catch (e) { d.onclose = null; d.close(); toast('Cube tracking test failed: ' + e.message, 'error'); }
   finally { if (A === a) a.bench = null; }

@@ -52,6 +52,14 @@ const srv = http.createServer((q, r) => {
   await p.goto('http://127.0.0.1:8766/?storage=opfs&view=record').catch(() => {});
   await p.waitForSelector('#app:not([hidden])', { timeout: 10000 });
   check(!errs.length, 'other app URLs open offline too');
+  // the cube tracker's worker loads offline: its own imports (no import map in a worker) come from this version's cache
+  const wk = await p.evaluate(() => new Promise(res => {
+    const w = new Worker(new URL('./js/cubeworker.js?v=aaa1111', location.href), { type: 'module' }), img = new Uint8ClampedArray(64 * 48 * 4).fill(128);
+    w.onmessage = e => res(e.data.r?.status || e.data.error); w.onerror = e => res('error: ' + (e.message || 'load'));
+    w.postMessage({ type: 'init', opts: {} }); w.postMessage({ type: 'step', id: 1, buf: img.buffer, w: 64, h: 48, args: { state: 'WWWWWWWWWRRRRRRRRRGGGGGGGGGYYYYYYYYYOOOOOOOOOBBBBBBBBB' } }, [img.buffer]);
+    setTimeout(() => res('timeout'), 8000);
+  }));
+  check(wk === 'lost', `the cube tracker's worker runs offline (answered: ${wk})`);
   await ctx.setOffline(false);
 
   // ---- update ----

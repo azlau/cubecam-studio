@@ -34,7 +34,8 @@ One rigid cube pose per frame instead of separate face outlines. Planned order:
      (`tests/label_test.mjs`, labels in the data repository) on the demo clip: found 75% → 88% of the labeled faces,
      readable (≤ 0.5 sticker) 44% → 78–82%, median error 0.46 → ~0.2 sticker (target 0.15); real_track.mjs 81% → 84%.
      Next: track lost stretches backwards too (forward–backward), a constant-velocity filter on the pose with gating
-     (rejects wrong locks), a smoother for the labels; run it in a worker; fit during moves with the turning layer.
+     (rejects wrong locks), a smoother for the labels; fit during moves with the turning layer. Done: it runs in a worker
+     (js/cubeworker.js).
    - Next for cube tracking: a selected range instead of keyframe to keyframe; less drift where one face carries the pose (fix the face tracker's covered-column failure; a constant-velocity motion prior for the pose); re-detect faces that were lost (detector + pose) instead of only predicting them; run it in a worker.
 7. **Layer turns and the cube state during a solve:** see *Solves: turning layers and the cube state* below.
 

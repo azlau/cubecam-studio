@@ -28,12 +28,15 @@ const LABELS = opt('--labels', path.join(ROOT, '..', 'cubecam-data', 'demo', 'gt
 const VIDEO = opt('--video', path.join(ROOT, 'demo', 'gtd1s', 'video.webm'));
 const VERBOSE = process.argv.includes('--verbose'), REFINED = !process.argv.includes('--no-refined');
 const L = JSON.parse(fs.readFileSync(LABELS, 'utf8'));
-const W = L.pose?.camera?.width || +opt('--width'), H = L.pose?.camera?.height || +opt('--height');
+const W0 = L.pose?.camera?.width || +opt('--width'), H0 = L.pose?.camera?.height || +opt('--height');
+// the tracker runs on frames at most 640 px wide or high, as in the app (colorTrack: maxWidth 640)
+const SC = Math.min(1, +opt('--max-width', 640) / Math.max(W0, H0)), W = Math.round(W0 * SC), H = Math.round(H0 * SC);
+L.moves ||= [];
 const N = L.frame_count, FT = path.join(path.dirname(VIDEO), 'frames.json'), ts = Array.isArray(L.frame_times) ? L.frame_times : fs.existsSync(FT) ? JSON.parse(fs.readFileSync(FT, 'utf8')).timestamps_us : null;
 const fps = +opt('--fps', ts ? (ts.length - 1) / ((ts.at(-1) - ts[0]) / 1e6) : 30);
 const STEP = +opt('--step', Math.max(1, Math.round(fps / 30)));
 const [FA, FB] = (opt('--frames', `0-${N - 1}`)).split('-').map(Number);
-const focal = L.pose?.camera?.focal_px || null, NEAR = +opt('--near', 0);
+const focal = L.pose?.camera?.focal_px ? L.pose.camera.focal_px * SC : null, NEAR = +opt('--near', 0);
 
 // cube state on each frame: the start state with the moves done by then
 const moves = [...L.moves].sort((a, b) => a.f1 - b.f1), steps = []; { let s = L.cube.state; for (const m of moves) { s = applyAlg(s, m.move); steps.push({ f: m.f1, s }); } }
@@ -49,7 +52,7 @@ const size = q => { let a = 0; for (let i = 0; i < 4; i++) { const p = q[i], r =
 
 // ---- frames: decoded by ffmpeg at the video's size, streamed ----
 async function* frames() {
-  const ff = spawn('ffmpeg', ['-loglevel', 'fatal', '-i', VIDEO, '-fps_mode', 'passthrough', '-pix_fmt', 'rgba', '-f', 'rawvideo', '-'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const ff = spawn('ffmpeg', ['-loglevel', 'fatal', '-i', VIDEO, '-fps_mode', 'passthrough', ...(SC < 1 ? ['-vf', `scale=${W}:${H}:flags=area`] : []), '-pix_fmt', 'rgba', '-f', 'rawvideo', '-'], { stdio: ['ignore', 'pipe', 'inherit'] });
   const FS = W * H * 4; let buf = Buffer.alloc(0), i = 0;
   for await (const chunk of ff.stdout) {
     buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;

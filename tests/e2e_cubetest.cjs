@@ -75,6 +75,8 @@ const URL0 = 'http://127.0.0.1:8765/';
   const back = await p.evaluate(() => ({ n: window.__ann.labels.tracks.reduce((n, t) => n + t.keyframes.length, 0), tf: window.__ann.labels.test_frames?.length, moves: window.__ann.labels.moves.length }));
   check(back.n === n0 && back.tf === tf.tf.length && back.moves === 13, `after a reload, the demo opens with its labels, test frames and moves (${back.n} keyframes)`);
   await p.click('.ann-side .tabs button[data-tab="details"]'); await p.waitForTimeout(200);
+  check(await p.isVisible('[data-act=cubeTestShow]'), 'after a reload, the last test result is still there (Last result)');
+  await p.click('[data-act=cubeTestShow]'); await p.waitForSelector('#ctDl'); await p.click('#dlg [value=ok]'); await p.waitForTimeout(200);
   await p.click('[data-act=forgetDemo]'); await p.click('#dlg [value=ok]'); await p.waitForTimeout(300);
   await openClip();
   check(await keys() === 0, 'Forget them: the demo opens empty again');
