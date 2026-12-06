@@ -64,6 +64,7 @@ export async function openAnnotator({ id, dir }) {
     A.frames = Array.from({ length: n }, (_, i) => Math.round(i * 1e6 / fps)); A.approx = true;
   }
   A.L = layout();
+  loadPreview(A); // a tracking preview made earlier on this recording (hidden until W)
   $('#annTitle').textContent = A.meta.name || id;
   const v = A.meta.video || {};
   $('#annSub').textContent = [v.width && `${v.width}×${v.height}`, `${A.frames.length} frames`, fmtDur(video.duration), fmtBytes(file.size), A.meta.conditions?.lighting].filter(Boolean).join(' · ');
@@ -947,10 +948,10 @@ function render() {
       ctx.fillStyle = at.key ? '#fff' : 'rgba(15,17,21,.9)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#5b8cff'; ctx.stroke();
     });
   }
-  if (pvOn) for (const q of previewFaces()) { // preview tracking: what B's labels would show here
-    const S = q.corners.map(toScreen), Hm = homog(S), cell = Math.min(dist(S[0], S[1]), dist(S[0], S[3])) / 3, r = clamp(cell * 0.14, 2.5, 8);
+  if (pvOn) for (const q of previewFaces()) { // preview tracking: what B's labels would show here (lighter over your labels)
+    const lite = A.preview.mine, S = q.corners.map(toScreen), Hm = homog(S), cell = Math.min(dist(S[0], S[1]), dist(S[0], S[3])) / 3, r = clamp(cell * (lite ? 0.08 : 0.14), 2, 8);
     ctx.beginPath(); S.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath();
-    ctx.lineWidth = 2; ctx.strokeStyle = '#3ecf8e'; ctx.stroke();
+    ctx.setLineDash(lite ? [6, 4] : []); ctx.lineWidth = 2; ctx.strokeStyle = '#3ecf8e'; ctx.stroke(); ctx.setLineDash([]);
     ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(62,207,142,.6)'; ctx.beginPath();
     for (let i = 1; i < 3; i++) { ctx.moveTo(...Hm(i / 3, 0)); ctx.lineTo(...Hm(i / 3, 1)); ctx.moveTo(...Hm(0, i / 3)); ctx.lineTo(...Hm(1, i / 3)); }
     ctx.stroke();
@@ -1051,24 +1052,18 @@ function render() {
   else if (A.quad) drawQuad(W, H); else drawLoupe(W, H);
   const mp = $('#modePill');
   const np = props()?.length || 0;
-  mp.hidden = A.mode !== 'new' && !np && !A.quad;
-  mp.classList.toggle('bottom', !!A.quad);
-  if (A.quad) { const t = selTrack(), at = t && trackAt(t, A.cur); mp.textContent = `Corner view${at ? ` · ${FACE_NAMES[t.face]} face · ${at.key ? 'keyframe' : 'interpolated'}` : ''} · click or drag in a corner tile to place it · I ${quadInner ? 'hides' : 'shows'} grid crossings · O ${quadOthers ? 'hides' : 'shows'} other faces · Q returns`; }
+  mp.hidden = A.mode !== 'new' && !np;
+  mp.classList.remove('bottom');
+  renderInfoBar(pvOn);
   if (A.cube && !A.trk) { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `Fit cube · drag a corner square onto the real corner, or inside the cube to move it · frame ${A.cur} · M or Esc ends`; }
   if (A.trk?.kind === 'cube') { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `${A.trk.preview ? 'Preview: tracking' : 'Tracking'} the cube ${A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur} · ${Math.max(0, A.trk.path.length - 1)} frames · ${A.trk.path.at(-1)?.faces?.join(', ') || ''} · Esc stops (keeps what was tracked)`; }
   else if (A.trk) { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `Tracking ${FACE_NAMES[A.trk.t.face]} face ${A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur} · ${Math.max(0, A.trk.path.length - 1)} frames · Esc stops`; }
-  else if (pvOn && mp.hidden && !A.cube) { // preview tracking: where we are, and the error against your labels here
-    const pf = previewFaces(), vs = previewVsMine(), stk = v => v == null ? 'not shown' : `${v.toFixed(2)} st`;
-    mp.hidden = false; mp.classList.remove('bottom');
-    const html = `Preview · frame ${A.cur} · ${pf.length ? `${pf.map(q => q.face).join(' ')}${pf[0].key ? ' (keyframe)' : ''}` : 'cube not followed here'}${vs.length ? ` · vs your labels: ${vs.map(v => `${v.face} ${stk(v.st)}`).join(', ')}` : ''}<span class="pill-hint"> · W hides</span> <button class="btn sm" data-vact="mine">${A.preview.mine ? 'Hide' : 'Show'} my labels</button> <button class="btn sm primary" data-vact="apply">Apply</button> <button class="btn sm" data-vact="discard">Discard</button>`;
-    if (mp.dataset.html !== html) { mp.innerHTML = html; mp.dataset.html = html; }
-  }
   else if (A.mode === 'new') mp.textContent = `Click the 4 corners of one face (${A.pending.length}/4) · Esc cancels`;
   else if (np) { // buttons too, for touch screens without Enter and Esc
     const html = `${np} face${np > 1 ? 's' : ''} found<span class="pill-hint"> · tap one to accept</span> <button class="btn sm primary" data-pact="all">${np > 1 ? 'Accept all' : 'Accept'}</button> <button class="btn sm" data-pact="none">Dismiss</button>`;
     if (mp.dataset.html !== html) { mp.innerHTML = html; mp.dataset.html = html; }
   }
-  if ((!np && !(pvOn && !mp.hidden && !A.quad)) || A.mode === 'new' || A.trk || A.cube || A.quad) delete mp.dataset.html;
+  if (!np || A.mode === 'new' || A.trk || A.cube) delete mp.dataset.html;
   draw3D();
 }
 // Magnifier: shows the video around the corner being placed or dragged, drawn from the full-resolution frame.
@@ -1624,9 +1619,38 @@ function finishPreview(trk) {
   const lab = trk.labels;
   if (!lab?.segments.length) { renderSide(); requestRender(); return toast(`Could not find the cube by its colors${trk.reason === 'stopped' ? ' (stopped)' : ''}. Check the cube state and its moves.`); }
   const followed = lab.stretches.reduce((n, [a, b]) => n + b - a + 1, 0);
-  A.preview = { labels: lab, path: trk.path, reason: trk.reason, show: true, mine: false, followed, created: Date.now() };
-  seek(lab.stretches[0][0]); renderSide(); drawTimeline(); requestRender();
-  toast(`Preview ready${trk.reason === 'stopped' ? ' (stopped early)' : ''}: the cube was followed on ${followed} of ${A.frames.length} frames in ${lab.stretches.length} stretch${lab.stretches.length === 1 ? '' : 'es'}. Your labels are hidden and unchanged; W hides the preview.`, 'ok');
+  A.preview = { labels: lab, path: trk.path, reason: trk.reason, show: true, mine: true, followed, created: Date.now() };
+  savePreview(A); renderSide(); drawTimeline(); requestRender();
+  toast(`Preview ready${trk.reason === 'stopped' ? ' (stopped early)' : ''}: the cube was followed on ${followed} of ${A.frames.length} frames in ${lab.stretches.length} stretch${lab.stretches.length === 1 ? '' : 'es'} (green). Label as usual; the bar under the video compares it with your faces and steps to frames worth labeling. Your labels are unchanged.`, 'ok');
+}
+// the preview is kept in this browser (per recording) so it is still there after a reload; poses and outlines rounded
+const previewKey = a => 'cubecam.preview.' + (a.meta.demo ? 'demo.' + a.meta.demo : a.id);
+function savePreview(a) {
+  const pv = a.preview, r = (v, d) => Array.isArray(v) ? v.map(x => r(x, d)) : Math.round(v * d) / d;
+  try {
+    if (!pv) return localStorage.removeItem(previewKey(a));
+    const path = pv.path.map(p => [p.f, r(p.pose.R, 1e5), r(p.pose.t, 1e4), r(p.pose.focal, 10), Object.fromEntries(Object.entries(p.faces || {}).map(([k, c]) => [k, c.map(([x, y]) => [r(x, 1e4), r(y, 1e4)])]))]);
+    localStorage.setItem(previewKey(a), JSON.stringify({ v: 1, created: pv.created, reason: pv.reason, path }));
+  } catch { /* storage full or off: the preview stays in memory */ }
+}
+function loadPreview(a) {
+  try {
+    const o = JSON.parse(localStorage.getItem(previewKey(a)) || 'null'); if (o?.v !== 1 || !o.path.length) return;
+    const path = o.path.map(([f, R, t, focal, faces]) => ({ f, pose: { R, t, focal }, faces })), { W, H } = vidSize(a);
+    const lab = trackedLabels(path, { fps: a.meta.video?.fps_nominal || 30, W, H }); if (!lab.segments.length) return;
+    a.preview = { labels: lab, path, reason: o.reason, show: false, mine: true, followed: lab.stretches.reduce((n, [x, y]) => n + y - x + 1, 0), created: o.created };
+  } catch { a.preview = null; }
+}
+// the next frame (dir 1) or previous (-1) after this one where the preview does not follow the cube ('lost'), or where it
+// misses a face labeled by hand by more than 0.3 sticker or does not show it ('err')
+function previewNext(kind, dir) {
+  const lab = A.preview.labels, N = A.frames.length;
+  if (kind === 'lost') { // the start of the next stretch not followed (past the one this frame is in)
+    let f = A.cur; while (f >= 0 && f < N && !lab.poseAt(f)) f += dir;
+    for (; f >= 0 && f < N; f += dir) if (!lab.poseAt(f)) return f;
+    return null; }
+  const fs = [...new Set(truthKeys().map(x => x.k.f))].filter(f => dir > 0 ? f > A.cur : f < A.cur).sort((x, y) => dir * (x - y));
+  return fs.find(f => previewVsMine(f).some(v => v.st == null || v.st > 0.3)) ?? null;
 }
 // what the preview shows on frame f: [{ face, corners (normalized, cells 0 2 8 6), key }] for faces facing the camera
 function previewFaces(f = A.cur) {
@@ -1639,14 +1663,16 @@ function togglePreview() {
   if (!A) return;
   if (!A.preview) return runPreview();
   A.preview.show = !A.preview.show; renderSide(); drawTimeline(); requestRender();
+  toast(A.preview.show ? 'Preview shown (green).' : 'Preview hidden. W shows it again.');
 }
 function previewMine() { if (!A?.preview) return; A.preview.mine = !A.preview.mine; renderSide(); requestRender(); }
-function applyPreview() {
+async function applyPreview() {
   const pv = A?.preview; if (!pv || A.trk) return;
+  if (!await confirmDialog({ title: 'Apply the preview to your labels?', body: `Adds keyframes (not reviewed) for every face it shows, as B does, on ${pv.labels.keyframes} frames. Your keyframes stay; Ctrl+Z removes what was added.`, ok: 'Apply' }) || A?.preview !== pv) return;
   applyCube({ kind: 'cube', colors: true, dir: 1, f0: 0, labels: pv.labels, path: pv.path, reason: pv.reason }, null);
   pv.show = false; pv.mine = true; renderSide(); drawTimeline(); requestRender();
 }
-function discardPreview() { if (!A?.preview) return; A.preview = null; renderSide(); drawTimeline(); requestRender(); toast('Preview discarded. Your labels were not changed.'); }
+function discardPreview() { if (!A?.preview) return; A.preview = null; savePreview(A); renderSide(); drawTimeline(); requestRender(); toast('Preview discarded. Your labels were not changed.'); }
 // the preview against the faces labeled by hand on frame f: [{ face, st }] (error in stickers)
 function previewVsMine(f = A.cur) {
   const { W, H } = vidSize(A), px = c => c.map(([x, y]) => [x * W, y * H]), pf = previewFaces(f);
@@ -1659,9 +1685,8 @@ function previewSection() {
     <div class="det-row"><button class="btn sm" data-act="preview" ${st ? '' : 'disabled'} title="Track the cube by its colors over the whole video, as a preview (W)">Preview tracking <kbd>W</kbd></button></div></div>`;
   const lab = pv.labels, n = lab.keyframes ?? lab.segments.reduce((m, sg) => m + sg.keys.length, 0);
   return `<div class="sec" id="previewSec"><h3>Preview tracking <label class="switch" style="float:right" title="Show the preview (W)"><input type="checkbox" data-act="previewShow" ${pv.show ? 'checked' : ''}><span></span>Show</label></h3>
-    <p class="sm" style="margin:0 0 6px">Followed on <b>${pv.followed}</b> of ${A.frames.length} frames in ${lab.stretches.length} stretch${lab.stretches.length === 1 ? '' : 'es'} (green on the timeline), ${n} keyframes if applied.${pv.reason === 'stopped' ? ' Stopped early.' : ''} Not saved: it is gone when the recording is closed.</p>
-    <div class="det-row"><label class="switch" title="Show your own labels under the preview"><input type="checkbox" data-act="previewMine" ${pv.mine ? 'checked' : ''}><span></span>My labels</label></div>
-    <div class="det-row" style="margin-top:6px"><button class="btn sm primary" data-act="previewApply" title="Add the preview as unreviewed keyframes, as B does (existing keyframes stay; Ctrl+Z removes them)">Apply to labels</button><button class="btn sm" data-act="preview" title="Run the preview again (W runs it when there is none)">Run again</button><button class="btn sm" data-act="previewDiscard">Discard</button></div></div>`;
+    <p class="sm" style="margin:0 0 6px">Followed on <b>${pv.followed}</b> of ${A.frames.length} frames in ${lab.stretches.length} stretch${lab.stretches.length === 1 ? '' : 'es'} (green on the timeline).${pv.reason === 'stopped' ? ' Stopped early.' : ''} Made ${fmtDate(pv.created)}, kept in this browser. Keep labeling as usual: the bar under the video compares it with your faces and steps to the frames where it is lost or off. Applying it adds ${n} keyframes.</p>
+    <div class="det-row" style="margin-top:6px"><button class="btn sm" data-act="previewApply" title="Add the preview as unreviewed keyframes, as B does (existing keyframes stay; Ctrl+Z removes them)">Apply to labels</button><button class="btn sm" data-act="preview" title="Run the preview again (W runs it when there is none)">Run again</button><button class="btn sm" data-act="previewDiscard" title="Drop the preview (your labels are not changed)">Discard</button></div></div>`;
 }
 // The frames that get keyframes in one tracked stretch (sorted by frame): where the 3D interpolation needs them to stay
 // within CUBE_TOL px of the tracked poses, and where a face comes into or leaves view
@@ -1810,7 +1835,8 @@ function renderTestBar() {
     <button class="icon-btn" data-tb="prev" title="Previous test frame"><svg><use href="#i-prev"/></svg></button>
     <button class="icon-btn" data-tb="next" title="Next test frame"><svg><use href="#i-next"/></svg></button>
     ${i >= 0 && !here.length ? '<button class="btn sm" data-tb="skip" title="Leave this frame out of the test (a layer is turning, or the cube is hidden or blurred)">Skip this frame</button>' : ''}
-    <button class="btn sm" data-tb="todo" title="Next test frame not labeled yet (J)">Next to label <kbd>J</kbd></button>
+    ${A.suggested?.f === A.cur && !here?.length && i < 0 ? '<button class="btn sm" data-tb="skipSg" title="Do not suggest this frame again">Skip</button>' : ''}
+    <button class="btn sm" data-tb="todo" title="${done < tf.length ? 'Next test frame not labeled yet' : 'The frame where a label helps the tracker most'} (J)">Next to label <kbd>J</kbd></button>
     <button class="btn sm ${done === tf.length ? 'primary' : ''}" data-tb="test" ${truthKeys().length ? '' : 'disabled'}>Test cube tracking</button>`;
   if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
   el.hidden = false;
@@ -1819,14 +1845,62 @@ $('#testBar').addEventListener('click', e => {
   const b = e.target.closest('[data-tb]'); if (!b || !A) return;
   const tf = A.labels.test_frames || [], a = b.dataset.tb;
   if (a === 'prev' || a === 'next') { const f = a === 'next' ? tf.find(x => x > A.cur) : tf.filter(x => x < A.cur).at(-1); if (f != null) { video.pause(); seek(f); } }
-  if (a === 'todo') nextTestFrame();
+  if (a === 'todo') nextToLabel();
+  if (a === 'skipSg') skipSuggested();
   if (a === 'skip') { const f = A.cur; snap(`Skip test frame ${f}`); A.labels.test_frames = tf.filter(x => x !== f); changed(); toast(`Frame ${f} left out of the test (Ctrl+Z brings it back).`); nextTestFrame(); }
   if (a === 'test') runCubeTest();
 });
 function nextTestFrame() {
   const tf = A.labels.test_frames || [], f = tf.find(x => x > A.cur && !truthAt(x).length) ?? tf.find(x => !truthAt(x).length);
-  if (f == null) return toast('All test frames are labeled. Press Test cube tracking (under the video).', 'ok');
+  if (f == null) return nextToLabel();
   video.pause(); seek(f);
+}
+// J / Next frame to label: the test frames not labeled yet first (an even spread, chosen without looking at the
+// tracker, so the test's numbers stay fair), then the frame where a label teaches the tracker most (suggestFrame).
+function nextToLabel() {
+  const tf = A.labels.test_frames || [];
+  if (tf.some(x => !truthAt(x).length)) return nextTestFrame();
+  const sg = suggestFrame();
+  if (!sg) return toast('No frame to suggest: every frame off the moves is labeled or skipped.');
+  A.suggested = sg; video.pause(); seek(sg.f); renderSide();
+  toast(`Frame ${sg.f}: ${sg.why}. Label every face you can see at least half of (N), or Skip it in the bar under the video.${A.preview ? '' : ' (Preview tracking, W, makes these suggestions aim at where the tracker fails.)'}`);
+}
+// The frame worth labeling next, off the moves (±2 frames) and away from frames already labeled by hand. With a tracking
+// preview: where it lost the cube, at the ends of what it followed, or where the tracker's own fit and the smoothed labels
+// disagree most; each weighed down near labeled frames, so labels spread out. Without one: the middle of the longest
+// stretch without labels. Returns { f, why } or null.
+function skipSuggested() { if (!A?.suggested) return; (A.skipSuggest ||= new Set()).add(A.suggested.f); A.suggested = null; nextToLabel(); }
+function suggestFrame() {
+  const N = A.frames.length, fps = A.meta.video?.fps_nominal || 30, moves = A.labels.moves, skip = A.skipSuggest ||= new Set();
+  const inMove = f => moves.some(m => f >= m.f0 - 2 && f <= m.f1 + 2);
+  const labeled = [...new Set(truthKeys().map(x => x.k.f))].sort((x, y) => x - y);
+  const gapTo = f => { let d = Infinity; for (const g of labeled) d = Math.min(d, Math.abs(g - f)); for (const g of skip) d = Math.min(d, Math.abs(g - f)); return d; }; // skipped frames push suggestions away too
+  const spread = f => Math.min(1, gapTo(f) / (0.7 * fps));
+  const ok = f => !inMove(f) && !skip.has(f) && !labeled.includes(f);
+  const pv = A.preview, { W, H } = vidSize(A);
+  let best = null;
+  const offer = (f, v, why) => { if (ok(f) && (!best || v > best.v)) best = { f, v, why }; };
+  if (pv) {
+    const lab = pv.labels, raw = new Map(pv.path.map(p => [p.f, p])), side = q => (Math.hypot((q[1][0] - q[0][0]) * W, (q[1][1] - q[0][1]) * H) + Math.hypot((q[2][0] - q[1][0]) * W, (q[2][1] - q[1][1]) * H)) / 2;
+    const E = Math.round(0.2 * fps), run = new Array(N).fill(0); // run: length of the stretch not followed f is in
+    for (let f = 0; f < N;) { if (lab.poseAt(f)) { f++; continue; } let g = f; while (g < N && !lab.poseAt(g)) g++; for (let k = f; k < g; k++) run[k] = g - f; f = g; }
+    for (let f = 0; f < N; f++) {
+      if (run[f]) { offer(f, Math.min(1, run[f] / (0.3 * fps)) * spread(f), `the tracker loses the cube here (${run[f]} frames)`); continue; }
+      // near where it finds or loses the cube (not at the ends of the video)
+      const S = lab.stretches.find(([x, y]) => f >= x && f <= y);
+      if (S && ((S[0] > 0 && f - S[0] <= E) || (S[1] < N - 1 && S[1] - f <= E))) offer(f, 0.8 * spread(f), 'the tracker has just found the cube here or is about to lose it');
+      const rp = raw.get(f); if (!rp?.faces) continue;
+      const fc = lab.facesAt(f) || {}; let d = 0, n = 0;
+      for (const k in rp.faces) { const q = fc[k]; if (!q) continue; const st = side(q) / 3 || 1; for (let i = 0; i < 4; i++) d += Math.hypot((rp.faces[k][i][0] - q[i][0]) * W, (rp.faces[k][i][1] - q[i][1]) * H) / st; n += 4; }
+      if (n) offer(f, Math.min(0.75, d / n / 0.4) * spread(f), `the tracker's fit and its smoothed outline disagree here (${(d / n).toFixed(2)} sticker)`);
+    }
+  }
+  if (!best || best.v < 0.15) { // nothing stands out (or no preview): the middle of the longest stretch without labels
+    let bf = null, bd = -1;
+    for (let f = 0; f < N; f++) if (ok(f)) { const d = gapTo(f); if (d > bd) { bd = d; bf = f; } }
+    if (bf != null && (!best || bd > 0.5 * fps)) best = { f: bf, why: labeled.length ? `the furthest frame from any you labeled (${Number.isFinite(bd) ? bd + ' frames' : 'none yet'})` : 'nothing labeled yet' };
+  }
+  return best && { f: best.f, why: best.why };
 }
 // corner error between two outlines (normalized corners), in video px: the mean over the 4 corners, in the best of the
 // 4 corner orders (which corner is which does not matter for where the outline is)
@@ -1980,7 +2054,37 @@ function accept(list, auto = false) {
 }
 function download(blob, name) { const url = URL.createObjectURL(blob), l = document.createElement('a'); l.href = url; l.download = name; document.body.append(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000); }
 function dismissProps() { A.props = null; requestRender(); }
-$('#modePill').addEventListener('click', e => { const v = e.target.closest('[data-vact]'); if (v && A) { ({ mine: previewMine, apply: applyPreview, discard: discardPreview })[v.dataset.vact]?.(); return; }
+// The bar between the video and the transport: the corner view's instructions, or where the preview stands on this
+// frame (faces it shows, its error against the faces labeled here) with steps to the frames worth labeling
+function renderInfoBar(pvOn) {
+  const el = $('#infoBar'); let html = '';
+  if (A.quad && !A.trk) { const t = selTrack(), at = t && trackAt(t, A.cur);
+    html = `<b>Corner view</b>${at ? ` · ${FACE_NAMES[t.face]} face · ${at.key ? 'keyframe' : 'interpolated'}` : ''} · click or drag in a corner tile to place it · <kbd>I</kbd> ${quadInner ? 'hides' : 'shows'} grid crossings · <kbd>O</kbd> ${quadOthers ? 'hides' : 'shows'} other faces · <kbd>Q</kbd> returns`; }
+  else if (pvOn) {
+    const pf = previewFaces(), vs = previewVsMine(), cls = v => v == null || v > 0.5 ? 'ib-bad' : v > 0.3 ? 'ib-warn' : 'ib-ok';
+    html = `<span class="ib-pv">Preview</span> ${pf.length ? `${pf.map(q => q.face).join(' ')}${pf[0].key ? ' ◆' : ''}` : '<span class="ib-bad">cube not followed here</span>'}
+      ${vs.length ? ` · vs your labels: ${vs.map(v => `<b class="${cls(v.st)}">${v.face} ${v.st == null ? 'not shown' : v.st.toFixed(2) + ' st'}</b>`).join(', ')}` : ''}
+      <div class="spacer"></div>
+      ${A.suggested?.f === A.cur && !truthAt(A.cur).length ? '<button class="btn sm" data-ib="skipSg" title="Do not suggest this frame again">Skip</button>' : ''}
+      <button class="btn sm" data-ib="next" title="The frame where a label helps the tracker most (J)">Next to label <kbd>J</kbd></button>
+      <button class="btn sm" data-ib="lost" title="Next frame where the preview does not follow the cube (Shift: previous)">Next not followed</button>
+      <button class="btn sm" data-ib="err" title="Next frame with a face you labeled that the preview misses by more than 0.3 sticker (Shift: previous)">Next large error</button>
+      <label class="switch sm" title="Show your own labels with the preview"><input type="checkbox" data-ib="mine" ${A.preview.mine ? 'checked' : ''}><span></span>My labels</label>
+      <span class="mut">W hides</span>`;
+  }
+  if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
+  if (el.hidden !== !html) el.hidden = !html;
+}
+$('#infoBar').addEventListener('click', e => {
+  const b = e.target.closest('button[data-ib]'); if (!b || !A?.preview) return;
+  if (b.dataset.ib === 'next') return nextToLabel();
+  if (b.dataset.ib === 'skipSg') return skipSuggested();
+  const dir = e.shiftKey ? -1 : 1, f = previewNext(b.dataset.ib, dir);
+  if (f == null) return toast(b.dataset.ib === 'lost' ? 'The preview follows the cube on every frame that way.' : 'No labeled face that way with an error over 0.3 sticker (or not shown).');
+  video.pause(); seek(f);
+});
+$('#infoBar').addEventListener('change', e => { if (e.target.dataset.ib === 'mine') previewMine(); });
+$('#modePill').addEventListener('click', e => {
   const b = e.target.closest('[data-pact]'); if (!b || !A) return; if (b.dataset.pact === 'all') accept(props()); else dismissProps(); });
 function toggleAuto(on = !autoAccept) {
   autoAccept = on; prefs.set('autoAccept', on);
@@ -2353,7 +2457,7 @@ function bindKeys() {
       n: startNew, N: startNew, s: detect, S: detect, Enter: () => props()?.length && accept(props().slice()),
       q: toggleQuad, Q: toggleQuad, i: toggleInner, I: toggleInner, o: toggleOthers, O: toggleOthers,
       Escape: () => A.cube ? toggleCube() : A.ghost ? (A.ghost = null, requestRender()) : A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.msel ? (A.msel = null, drawTimeline(), renderSide()) : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
-      r: () => rotate(1), R: () => rotate(-1), t: () => runTrack(1), T: () => runTrack(-1), h: gotoHint, H: gotoHint, k: addKey, K: addKey, g: toggleGap, G: toggleGap, j: () => A.labels.test_frames?.length && nextTestFrame(), J: () => A.labels.test_frames?.length && nextTestFrame(),
+      r: () => rotate(1), R: () => rotate(-1), t: () => runTrack(1), T: () => runTrack(-1), h: gotoHint, H: gotoHint, k: addKey, K: addKey, g: toggleGap, G: toggleGap, j: nextToLabel, J: nextToLabel,
       Delete: () => e.shiftKey ? delTrack() : delMove() || delKey(), Backspace: () => e.shiftKey ? delTrack() : delMove() || delKey(),
       '[': () => jumpKey(-1), ']': () => jumpKey(1), x: movePicker, X: movePicker, ',': () => jumpMove(-1), '.': () => jumpMove(1), Tab: cycleTrack, f: fit, F: fit, p: togglePose, P: togglePose, m: toggleCube, M: toggleCube, b: () => runCube(1), B: () => runCube(-1), w: togglePreview, W: togglePreview, c: fillFromImage, '?': showHelp,
     };
@@ -2368,7 +2472,7 @@ function bindKeys() {
 function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
   const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
-    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['B / Shift B', 'Track the whole cube forward / back from the last cube pose on a keyframe to the next one (or the end) and add unreviewed keyframes for every face where needed (Esc stops, keeping what was tracked). With no cube pose labeled yet but the cube state (and moves) known, the cube is found by its colors instead'], ['W', 'Preview tracking: track the cube by its colors over the whole video and show the result (green) without changing your labels; then W hides / shows it. Apply or discard it in the pill or the Faces tab'], ['M', 'Fit cube: place the whole cube by dragging its corners (or inside it to move it); writes keyframes for every face facing the camera'], ['P', '3D pose: show / hide the cube outline and the faces it predicts (with 2 or more faces labeled); click a predicted face to add it'], ['X', 'Add a move (layer turn) starting on this frame, or change the selected move'], [', / .', 'Previous / next move'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['J', 'Go to the next test frame not labeled yet (Details → Cube tracking test)'], ['Delete', 'Delete the selected move, or the keyframe here (Shift: whole track)'],
+    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['B / Shift B', 'Track the whole cube forward / back from the last cube pose on a keyframe to the next one (or the end) and add unreviewed keyframes for every face where needed (Esc stops, keeping what was tracked). With no cube pose labeled yet but the cube state (and moves) known, the cube is found by its colors instead'], ['W', 'Preview tracking: track the cube by its colors over the whole video and show the result (green dashed) next to your labels, without changing them; then W hides / shows it. The bar under the video compares it with your faces; apply or discard it in the Faces tab'], ['M', 'Fit cube: place the whole cube by dragging its corners (or inside it to move it); writes keyframes for every face facing the camera'], ['P', '3D pose: show / hide the cube outline and the faces it predicts (with 2 or more faces labeled); click a predicted face to add it'], ['X', 'Add a move (layer turn) starting on this frame, or change the selected move'], [', / .', 'Previous / next move'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['J', 'Next frame to label: the test frames not labeled yet first, then the frame where a label helps the tracker most (where the preview, W, loses the cube or is unsure; away from frames you labeled)'], ['Delete', 'Delete the selected move, or the keyframe here (Shift: whole track)'],
     ['G', 'Hide / show the selected face between the two keyframes around this frame (on a keyframe: the stretch before it)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],

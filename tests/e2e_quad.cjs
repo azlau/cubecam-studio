@@ -41,7 +41,7 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   const lay = Q.tiles.map(t => [t.c[0], t.c[1]]);
   check(lay[0][0] < lay[1][0] && lay[3][0] < lay[2][0] && lay[0][1] < lay[3][1] && lay[1][1] < lay[2][1], 'tiles are arranged like the corners on screen');
   check(Q.tiles[0].m / (await A(() => window.__ann.L.dw / 640)) > 3, `tiles are zoomed in (${(Q.tiles[0].m / (await A(() => window.__ann.L.dw / 640))).toFixed(1)}× the normal view)`);
-  check(/Corner view/.test(await p.textContent('#modePill')), 'hint shown');
+  check(/Corner view/.test(await p.textContent('#infoBar')), 'hint shown');
   await p.screenshot({ path: SP + '/q1_corner_view.png' });
   // grid crossings: 4 more tiles between the corner tiles, centered on the inner grid points
   check(Q.all === 8 && Q.inner.length === 4, `grid crossing tiles shown too (${Q.all} tiles)`);
@@ -82,9 +82,9 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   await p.keyboard.press('i'); await p.waitForTimeout(80);
   check((await tiles()).all === 4 && await A(() => localStorage.getItem('cubecam.quadInner')) === 'false', 'I hides the grid crossings (remembered)');
   await p.keyboard.press('i'); await p.waitForTimeout(80);
-  check(/O hides other faces/.test(await p.textContent('#modePill')), 'the corner view mentions O for the other faces');
+  check(/O hides other faces/.test(await p.textContent('#infoBar')), 'the corner view mentions O for the other faces');
   await p.keyboard.press('o'); await p.waitForTimeout(80);
-  check(await A(() => localStorage.getItem('cubecam.quadOthers')) === 'false' && /O shows other faces/.test(await p.textContent('#modePill')), 'O hides the other faces in the corner view (remembered)');
+  check(await A(() => localStorage.getItem('cubecam.quadOthers')) === 'false' && /O shows other faces/.test(await p.textContent('#infoBar')), 'O hides the other faces in the corner view (remembered)');
   await p.keyboard.press('o'); await p.waitForTimeout(80);
   await p.keyboard.press('Escape'); await p.waitForTimeout(80);
   check(!(await A(() => window.__ann.quad)) && await A(() => !!window.__ann.sel), 'Esc leaves the corner view, the face stays selected');

@@ -179,6 +179,11 @@ main { overflow: hidden; position: relative; }
 .transport .tc { margin-left: 8px; }
 .testbar { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-top: 1px solid var(--line); background: var(--surface); font-size: 12.5px; flex: none; flex-wrap: wrap; }
 .testbar[hidden] { display: none; }
+.infobar { display: flex; align-items: center; gap: 6px 8px; padding: 5px 12px; border-top: 1px solid var(--line); background: var(--surface); font-size: 13px; flex: none; flex-wrap: wrap; min-height: 34px; }
+.infobar[hidden] { display: none; }
+.infobar .ib-pv { color: #3ecf8e; font-weight: 700; }
+.infobar .ib-ok { color: #3ecf8e; } .infobar .ib-warn { color: #f5b84a; } .infobar .ib-bad { color: #ff6b7a; }
+.infobar kbd { font-size: 11px; }
 .testbar .tb-at { font-weight: 600; }
 .testbar .tb-done { color: #3ecf8e; }
 .timeline { display: block; width: 100%; height: 152px; background: var(--surface); border-top: 1px solid var(--line); flex: none; cursor: pointer; }

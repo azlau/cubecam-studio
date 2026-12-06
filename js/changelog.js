@@ -3,6 +3,11 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 49, date: '2026-12-06', title: 'Label next to the preview', items: [
+    'The corner view\'s instructions and the preview\'s status moved to a bar under the video, so they no longer cover the picture or the corner tiles.',
+    'Preview tracking (W) now shows your labels too, with the preview lighter (dashed green), so you can keep labeling and compare as you go. The bar gives its error against the faces labeled on this frame (green ≤ 0.3 sticker, amber, red over 0.5) and steps to the <b>next frame it does not follow</b> or the <b>next labeled face it misses</b>. Apply and Discard are only in the Faces tab now (Apply asks first). The preview is kept in this browser, so it is still there after a reload (hidden until W).',
+    '<b>J / Next to label</b> picks the frame worth labeling next: the test frames not labeled yet first (they keep the test fair), then where the preview loses the cube, has just found it or is about to lose it, or is unsure, away from frames you already labeled. <b>Skip</b> moves on.',
+  ] },
   { id: 48, date: '2026-12-06', title: 'Preview tracking', items: [
     '<b>W</b> (or <b>Faces → Preview tracking</b>) tracks the cube by its colors over the whole video and shows the result on its own, in green, without changing your labels: step or play through it, with your own labels hidden or shown under it. The timeline marks where the cube was followed, and on a frame with faces you labeled the bar at the top gives the error against them in stickers.',
     '<b>Apply</b> adds the preview as unreviewed keyframes, as B does (your keyframes stay; Ctrl+Z removes them); <b>Discard</b> drops it. W hides and shows it. The preview is not saved: it is gone when the recording is closed.',
