@@ -33,7 +33,7 @@ export function seamMask(rgba, w, h, { r = 2, thr = 3 } = {}) {
   return m;
 }
 
-export let CLS = { maxD: 40, minChroma: 22 };
+export let CLS = { maxD: 60, minChroma: 36 };
 export const setCls = c => { CLS = c; }; // for tuning
 export function classify(rgba, w, h, refs = REF_LAB, seams = null) {
   const R = [...KEYS].map(k => refs[k]), cls = new Int8Array(w * h).fill(-1), L = [0, 0, 0];
@@ -65,7 +65,7 @@ const moments = (pix, n, w) => {
   return { mx, my, cxx, cyy, cxy, det, l1: tr / 2 + disc, l2: tr / 2 - disc };
 };
 const candOf = (m, n, color) => { const k = 1 / Math.sqrt(m.det); return { x: m.mx + 0.5, y: m.my + 0.5, area: n, size: Math.sqrt(n), color, S: [m.cxx * k, m.cyy * k, m.cxy * k] }; };
-export let SPLIT = true;
+export let SPLIT = false;
 export const setSplit = v => { SPLIT = v; }; // for tuning
 export function stickerCandidates(cls, w, h) {
   const seen = new Uint8Array(w * h), out = [], stack = new Int32Array(w * h), pix = new Int32Array(w * h), part = new Int32Array(w * h);

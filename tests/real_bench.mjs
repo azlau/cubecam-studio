@@ -13,6 +13,8 @@
 import { execFileSync } from 'child_process';
 import fs from 'fs'; import path from 'path'; import { fileURLToPath } from 'url';
 import { detectFaces } from '../js/detect.js';
+import { cubeFaces } from '../js/cubefit.js';
+const DET = process.argv.includes('--cube') ? 'cube' : 'faces';
 const HERE = path.dirname(fileURLToPath(import.meta.url)), DIR = path.join(HERE, 'fixtures', 'real');
 const CAP = 'bef12b32179b4409bbb45a032f2fec7a', HF = `https://huggingface.co/datasets/cubed-core/cubed-data-v1/resolve/main/captures/${CAP}/`;
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? +process.argv[i + 1] : d; };
@@ -53,7 +55,7 @@ let withRight = 0, found = 0, right = 0, wrong = 0, ms = 0; const per = [];
 frames.forEach((f, k) => {
   const rgba = new Uint8ClampedArray(W * H * 4);
   for (let p = 0, o = k * FS; p < W * H; p++) { rgba[p * 4] = buf[o + p * 3]; rgba[p * 4 + 1] = buf[o + p * 3 + 1]; rgba[p * 4 + 2] = buf[o + p * 3 + 2]; rgba[p * 4 + 3] = 255; }
-  const t0 = performance.now(), faces = detectFaces(rgba, W, H, process.env.MINST ? { minStickers: +process.env.MINST } : {}); ms += performance.now() - t0;
+  const t0 = performance.now(), faces = DET === 'cube' ? cubeFaces(rgba, W, H, process.argv.includes('--state') ? { state: stateAt(f) } : {}) : detectFaces(rgba, W, H, process.env.MINST ? { minStickers: +process.env.MINST } : {}); ms += performance.now() - t0;
   const st = stateAt(f), sc = faces.map(d => score(d.cells, st));
   found += faces.length; const r = sc.filter(isRight).length; right += r; wrong += sc.filter(isWrong).length; if (r) withRight++;
   per.push(`${f}:${sc.map(s => `${s.read - s.miss}/${s.read}`).join(',') || '-'}`);
