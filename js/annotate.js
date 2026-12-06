@@ -13,7 +13,7 @@ import { benchmark, stretches, summaryText, isTruth, outlineError, squash, STEEP
 import { fitPose, fitPoints, predictFaces, estimateFocal, rotvec, rodrigues, fovDeg, cubeEdges, interpPose, cornerPoints, faceFacing, CUBE_CORNERS } from './pose.js';
 import { drawCube3D, turn, mm, layerTurn, turnProgress, turnedStickers, turnedLayerEdges, poseStickers } from './cube3d.js';
 
-let poseOn = prefs.get('posePred', true), poseInterp = prefs.get('poseInterp', true), opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), quadZ = prefs.get('quadZoom', 1), quadInner = prefs.get('quadInner', true), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
+let poseOn = prefs.get('posePred', true), poseInterp = prefs.get('poseInterp', true), opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), quadZ = prefs.get('quadZoom', 1), quadInner = prefs.get('quadInner', true), quadOthers = prefs.get('quadOthers', true), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
 const video = $('#annVideo'), cv = $('#annCanvas'), ctx = cv.getContext('2d'), stage = $('#annStage');
 const tl = $('#timeline'), tctx = tl.getContext('2d');
 const grab = document.createElement('canvas'), gctx = grab.getContext('2d', { willReadFrequently: true });
@@ -1036,7 +1036,7 @@ function render() {
   const np = props()?.length || 0;
   mp.hidden = A.mode !== 'new' && !np && !A.quad;
   mp.classList.toggle('bottom', !!A.quad);
-  if (A.quad) { const t = selTrack(), at = t && trackAt(t, A.cur); mp.textContent = `Corner view${at ? ` · ${FACE_NAMES[t.face]} face · ${at.key ? 'keyframe' : 'interpolated'}` : ''} · click or drag in a corner tile to place it · I ${quadInner ? 'hides' : 'shows'} grid crossings · Q returns`; }
+  if (A.quad) { const t = selTrack(), at = t && trackAt(t, A.cur); mp.textContent = `Corner view${at ? ` · ${FACE_NAMES[t.face]} face · ${at.key ? 'keyframe' : 'interpolated'}` : ''} · click or drag in a corner tile to place it · I ${quadInner ? 'hides' : 'shows'} grid crossings · O ${quadOthers ? 'hides' : 'shows'} other faces · Q returns`; }
   if (A.cube && !A.trk) { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `Fit cube · drag a corner square onto the real corner, or inside the cube to move it · frame ${A.cur} · M or Esc ends`; }
   if (A.trk?.kind === 'cube') { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `Tracking the cube ${A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur} · ${Math.max(0, A.trk.path.length - 1)} frames · ${A.trk.path.at(-1)?.faces?.join(', ') || ''} · Esc stops (keeps what was tracked)`; }
   else if (A.trk) { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `Tracking ${FACE_NAMES[A.trk.t.face]} face ${A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur} · ${Math.max(0, A.trk.path.length - 1)} frames · Esc stops`; }
@@ -1128,6 +1128,22 @@ function drawQuad(W, H) {
     ctx.imageSmoothingEnabled = T.m < 5;
     ctx.drawImage(video, T.c[0] - T.w / 2 / T.m, T.c[1] - T.h / 2 / T.m, T.w / T.m, T.h / T.m, T.x, T.y, T.w, T.h);
     ctx.imageSmoothingEnabled = true;
+    if (quadOthers) { // the other faces labeled on this frame, for consistent corners (O hides them)
+      const vw2 = video.videoWidth, vh2 = video.videoHeight;
+      for (const { t: o, at: oa } of visibleTracks()) {
+        if (o === t) continue;
+        const P = oa.corners.map(([x, y]) => tileMap(T, [x * vw2, y * vh2])), Ho = homog(P);
+        ctx.beginPath(); P.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath();
+        ctx.lineWidth = 1.3; ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.stroke();
+        ctx.beginPath(); for (let i = 1; i < 3; i++) { ctx.moveTo(...Ho(i / 3, 0)); ctx.lineTo(...Ho(i / 3, 1)); ctx.moveTo(...Ho(0, i / 3)); ctx.lineTo(...Ho(1, i / 3)); }
+        ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,.3)'; ctx.stroke();
+        for (const p of P) { // its corners: a ring (white: keyframe, amber: interpolated), with the face's letter
+          ctx.beginPath(); ctx.arc(p[0], p[1], 6, 0, 7); ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.stroke();
+          ctx.lineWidth = 1.5; ctx.strokeStyle = oa.key ? '#fff' : '#ffd500'; ctx.stroke();
+          ctx.font = '700 10px system-ui'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = 'rgba(0,0,0,.8)'; ctx.fillText(o.face, p[0] + 9, p[1] - 8); ctx.fillStyle = '#fff'; ctx.fillText(o.face, p[0] + 8, p[1] - 9);
+        }
+      }
+    }
     const S = V.map(v => tileMap(T, v)), Hm = homog(S);
     ctx.beginPath(); S.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath();
     ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(91,140,255,.9)'; ctx.stroke();
@@ -1145,6 +1161,10 @@ function drawQuad(W, H) {
     ctx.restore();
     roundRect(T.x, T.y, T.w, T.h, 8); ctx.lineWidth = drag?.kind === 'qcorner' && drag.j === T.j ? 2.2 : 1; ctx.strokeStyle = drag?.kind === 'qcorner' && drag.j === T.j ? '#5b8cff' : '#2a303b'; ctx.stroke();
   }
+}
+function toggleOthers() {
+  if (!A?.quad) return;
+  quadOthers = !quadOthers; prefs.set('quadOthers', quadOthers); requestRender();
 }
 function toggleInner() {
   if (!A?.quad) return;
@@ -2251,7 +2271,7 @@ function bindKeys() {
       '+': () => zoomKey(1.4), '=': () => zoomKey(1.4), '-': () => zoomKey(1 / 1.4), '_': () => zoomKey(1 / 1.4),
       z: zoomToFace, Z: zoomToFace, l: toggleLoupe, L: toggleLoupe, v: toggleCheck, V: toggleCheck, e: toggleEvidence, E: toggleEvidence,
       n: startNew, N: startNew, s: detect, S: detect, Enter: () => props()?.length && accept(props().slice()),
-      q: toggleQuad, Q: toggleQuad, i: toggleInner, I: toggleInner,
+      q: toggleQuad, Q: toggleQuad, i: toggleInner, I: toggleInner, o: toggleOthers, O: toggleOthers,
       Escape: () => A.cube ? toggleCube() : A.ghost ? (A.ghost = null, requestRender()) : A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.msel ? (A.msel = null, drawTimeline(), renderSide()) : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
       r: () => rotate(1), R: () => rotate(-1), t: () => runTrack(1), T: () => runTrack(-1), h: gotoHint, H: gotoHint, k: addKey, K: addKey, g: toggleGap, G: toggleGap, j: () => A.labels.test_frames?.length && nextTestFrame(), J: () => A.labels.test_frames?.length && nextTestFrame(),
       Delete: () => e.shiftKey ? delTrack() : delMove() || delKey(), Backspace: () => e.shiftKey ? delTrack() : delMove() || delKey(),
@@ -2273,7 +2293,7 @@ function showHelp() {
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],
     ['Wheel / pinch on video', 'Zoom at the pointer (+ / − keys too); below 100% there is room around the picture to place a corner outside it'], ['Drag empty area', 'Pan when zoomed (or right-drag)'], ['Z', 'Zoom to the selected face'], ['F', 'Fit the whole video'],
-    ['L', 'Corner magnifier on / off'], ['Q', 'Corner view: zoomed views of all 4 corners; click or drag in one to place it (wheel zooms)'], ['I', 'In corner view: show / hide the 4 grid crossings (they sit on the gaps between stickers when the corners are right)'], ['V', 'Live color check on / off (ring = color the camera sees)'], ['E', 'Color evidence on / off: a dot on every sticker the labels or the 3D pose show, in the color it most likely is (faint: unsure; grey ring: finger, glare or blur; red ring: not the color the cube state says)'], ['Ctrl Z / Ctrl Shift Z', 'Undo / redo']];
+    ['L', 'Corner magnifier on / off'], ['Q', 'Corner view: zoomed views of all 4 corners; click or drag in one to place it (wheel zooms)'], ['I', 'In corner view: show / hide the 4 grid crossings (they sit on the gaps between stickers when the corners are right)'], ['O', 'In corner view: show / hide the other faces labeled on this frame (white rings: their corners), to place shared corners consistently'], ['V', 'Live color check on / off (ring = color the camera sees)'], ['E', 'Color evidence on / off: a dot on every sticker the labels or the 3D pose show, in the color it most likely is (faint: unsure; grey ring: finger, glare or blur; red ring: not the color the cube state says)'], ['Ctrl Z / Ctrl Shift Z', 'Undo / redo']];
   d.innerHTML = `<form method="dialog"><h3>Labeling shortcuts</h3><dl class="keys">${rows.map(([a, b]) => `<dt>${a.split(' / ').map(x => `<kbd>${esc(x)}</kbd>`).join(' / ')}</dt><dd>${esc(b)}</dd>`).join('')}</dl>
     <p class="mut sm" style="margin-top:14px">Labels are interpolated between keyframes. Add a keyframe whenever the overlay drifts off the stickers, or let the tracker (T) add them and review its keyframes.</p>
     <div class="dlg-actions"><button class="btn primary" value="ok">Got it</button></div></form>`;

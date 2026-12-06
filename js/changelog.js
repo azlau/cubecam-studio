@@ -3,6 +3,9 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 46, date: '2026-12-06', title: 'Other faces in the corner view', items: [
+    'The corner view (Q) also shows the other faces labeled on the frame: their outlines, and a ring at each of their corners with the face\'s letter (white on a keyframe, amber when interpolated), so corners the faces share can be placed consistently. <b>O</b> hides or shows them.',
+  ] },
   { id: 45, date: '2026-12-06', title: 'Cube tracking off the page', items: [
     'Track cube by colors (B) and the cube tracking test run the tracker in the background (a worker), so the app stays responsive while they work, also offline.',
     'The last cube tracking test result is kept in this browser: <b>Last result</b> and <b>Download report</b> are still there after a reload.',

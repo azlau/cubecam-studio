@@ -82,6 +82,10 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   await p.keyboard.press('i'); await p.waitForTimeout(80);
   check((await tiles()).all === 4 && await A(() => localStorage.getItem('cubecam.quadInner')) === 'false', 'I hides the grid crossings (remembered)');
   await p.keyboard.press('i'); await p.waitForTimeout(80);
+  check(/O hides other faces/.test(await p.textContent('#modePill')), 'the corner view mentions O for the other faces');
+  await p.keyboard.press('o'); await p.waitForTimeout(80);
+  check(await A(() => localStorage.getItem('cubecam.quadOthers')) === 'false' && /O shows other faces/.test(await p.textContent('#modePill')), 'O hides the other faces in the corner view (remembered)');
+  await p.keyboard.press('o'); await p.waitForTimeout(80);
   await p.keyboard.press('Escape'); await p.waitForTimeout(80);
   check(!(await A(() => window.__ann.quad)) && await A(() => !!window.__ann.sel), 'Esc leaves the corner view, the face stays selected');
 
