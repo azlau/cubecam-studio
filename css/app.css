@@ -83,7 +83,10 @@ main { overflow: hidden; position: relative; }
 .view { height: 100%; overflow: auto; padding: 28px 32px 40px; }
 @media (max-width: 1000px) {
   .app { grid-template-columns: 64px minmax(0, 1fr); }
-  .rail .brand span, .navbtn span, .rail-foot { display: none; }
+  .rail .brand span, .navbtn span { display: none; }
+  /* the sidebar's foot is hidden, except the update notices: a banner at the top of the screen */
+  .rail-foot { display: contents; } .rail-foot > * { display: none !important; }
+  .rail-foot > .app-update:not([hidden]) { display: flex !important; position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 60; flex-direction: row; align-items: center; gap: 10px; font-size: 13px; padding: 8px 10px 8px 14px; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); width: max-content; max-width: calc(100vw - 20px); }
   .navbtn { justify-content: center; }
 }
 

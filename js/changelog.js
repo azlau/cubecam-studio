@@ -3,6 +3,9 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 33, date: '2026-12-06', title: 'Updates on phones', items: [
+    'On a phone (or any narrow window) “A new version is ready · Reload” now shows as a banner at the top; before, it was hidden with the sidebar.',
+  ] },
   { id: 32, date: '2026-12-06', title: 'Calibrated colors and color evidence', items: [
     '<b>Calibrate colors</b> (Faces tab) learns the recording’s own sticker colors from the labeled keyframes, allowing for the light on each face, so a shaded orange is no longer taken for red. Stickers under a finger nobody marked covered are left out.',
     'The color check, <b>C</b>, face suggestions and detection then use those colors.',
