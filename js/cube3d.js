@@ -46,15 +46,19 @@ export function layerTurn(m, e) {
 // Where the stickers on the turning layer are in the image (the layer turned, everything else in place): the pose's
 // view of each layer sticker turned toward the camera. pose: { R, t, focal, W, H }; tr: layerTurn(). Returns
 // [{ i, at: [x, y] normalized, quad: 4 corners normalized, facing }].
-export function turnedStickers(pose, tr, { minFacing = 0.05 } = {}) {
+export function turnedStickers(pose, tr, opts) { return poseStickers(pose, tr, { ...opts, only: tr.layer }); }
+// Every sticker the pose shows (facing the camera at least minFacing), with the turning layer turned if tr is given.
+// Same output as turnedStickers, plus turning: whether the sticker is on the turning layer.
+export function poseStickers(pose, tr = null, { minFacing = 0.05, only = null } = {}) {
   const out = [], cx = pose.W / 2, cy = pose.H / 2, norm = p => [p[0] / pose.W, p[1] / pose.H];
-  for (const i of tr.layer) {
-    const s = STICKERS[i], c = mv(tr.R, s.ctr), n = mv(tr.R, s.n);
+  for (const i of only || STICKERS.map((_, k) => k)) {
+    const turning = !!tr && tr.layer.has(i), Rl = turning ? tr.R : I3;
+    const s = STICKERS[i], c = mv(Rl, s.ctr), n = mv(Rl, s.n);
     const cc = add(mv(pose.R, c), pose.t), nc = mv(pose.R, n), facing = -dot(nc, cc) / Math.hypot(...cc);
     if (facing < minFacing) continue;
-    const p = project(pose, c, cx, cy), qd = s.quad.map(X => project(pose, mv(tr.R, X), cx, cy));
+    const p = project(pose, c, cx, cy), qd = s.quad.map(X => project(pose, mv(Rl, X), cx, cy));
     if (!p || qd.some(x => !x)) continue;
-    out.push({ i, at: norm(p), quad: qd.map(norm), facing });
+    out.push({ i, at: norm(p), quad: qd.map(norm), facing, turning });
   }
   return out;
 }

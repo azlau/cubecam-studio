@@ -171,7 +171,12 @@ Keyframes are exact. Interpolated frames are approximate: they are good when key
 - **3D interpolation** (`interpolation: pose`): between two keyframes of a track that both have a pose frame, the face is projected from the pose interpolated between all pose frames (cubic Hermite through them with Catmull–Rom tangents, for translation and for rotation as a rotation vector relative to the pose frame before), plus the two keyframes' offsets from their own pose frames, blended linearly by position between them. So the face passes exactly through both keyframes. Elsewhere, linear interpolation as above. `tools/cubecam_labels.py` implements both.
 - Faces are fitted with their corners in the face's fixed order (facelets 0, 2, 8, 6), so the fit also checks that each face is the right face and turned the right way.
 
-## Reading the data
+### Color model
+
+`color_model` (optional) is the recording's sticker colors, from **Calibrate colors** (js/colors.js): `colors.<W|Y|R|O|G|B>` with `mean` (CIE Lab, D65) and `cov` (Lab covariance as `[LL, La, Lb, aa, ab, bb]`) of that color under average light, and `n` (stickers it was learned from); `n` (stickers used), `left_out` (labeled stickers that fit no color: fingers, glare), `keyframes` (frames read), `faces` (face-frames), `updated`. Colors with few samples lean on typical webcam colors.
+
+To read a sticker: take its mean sRGB, convert to linear RGB, divide by the face's gain, convert to Lab, and compare with each color's Gaussian; an "other" class with a flat density (prior 0.08 over a 100 × 128 × 128 Lab box) takes fingers and glare. The gain is shared by the stickers of one face on one frame (its light): the one that makes them fit best, searched from 0.41 to 2.46 with a log-normal prior (σ 0.35) around 1.
+
 
 `tools/cubecam_labels.py` (Python standard library only) expands every recording into one JSON line per labeled frame:
 

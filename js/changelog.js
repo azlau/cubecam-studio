@@ -3,6 +3,11 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 32, date: '2026-12-06', title: 'Calibrated colors and color evidence', items: [
+    '<b>Calibrate colors</b> (Faces tab) learns the recording’s own sticker colors from the labeled keyframes, allowing for the light on each face, so a shaded orange is no longer taken for red. Stickers under a finger nobody marked covered are left out.',
+    'The color check, <b>C</b>, face suggestions and detection then use those colors.',
+    '<b>E</b> shows the color evidence: a square on every sticker the labels or the 3D pose show, in the color it most likely is; a grey ring for a finger or glare; a red ring where the cube state disagrees.',
+  ] },
   { id: 31, date: '2026-12-06', title: 'Try it without a folder, also on a phone', items: [
     'The start screen has <b>Try it without a folder</b> (or open the app with <code>?try</code>): open a video from your files or camera roll, or record one, and try face detection and labeling. Nothing is saved; Annotate → Details downloads the labels and the video to keep them.',
     'Works on phones and tablets, where no folder can be chosen: the app lays itself out for a small screen, detected faces get <b>Accept all</b> and <b>Dismiss</b> buttons, and on a touch screen <b>Record with the camera app</b> records a clip with the phone’s own camera.',

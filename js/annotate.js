@@ -5,11 +5,12 @@ import { FACES, COLORS, COLOR_KEYS, FACE_NAMES, faceStickers, setFaceFromLocal, 
 import { orientPicker } from './orient-ui.js';
 import { detectFaces } from './detect.js';
 import { FrameSource } from './framesrc.js';
+import { calibrate, faceEvidence, defaultModel, loadModel, saveModel, toLin, best as bestColor } from './colors.js';
 import { followFace, smoothPath } from './trackrun.js';
 import { followCube, smoothPoses, choosePoseKeys } from './cuberun.js';
 import { benchmark, stretches, summaryText } from './bench.js';
 import { fitPose, fitPoints, predictFaces, estimateFocal, rotvec, rodrigues, fovDeg, cubeEdges, interpPose, cornerPoints, faceFacing, CUBE_CORNERS } from './pose.js';
-import { drawCube3D, turn, mm, layerTurn, turnProgress, turnedStickers, turnedLayerEdges } from './cube3d.js';
+import { drawCube3D, turn, mm, layerTurn, turnProgress, turnedStickers, turnedLayerEdges, poseStickers } from './cube3d.js';
 
 let poseOn = prefs.get('posePred', true), poseInterp = prefs.get('poseInterp', true), opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), quadZ = prefs.get('quadZoom', 1), quadInner = prefs.get('quadInner', true), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
 const video = $('#annVideo'), cv = $('#annCanvas'), ctx = cv.getContext('2d'), stage = $('#annStage');
@@ -68,7 +69,7 @@ export async function openAnnotator({ id, dir }) {
   video.requestVideoFrameCallback(onVideoFrame);
   seek(0);
   updateTimer(); $('#annTimer').onclick = () => setTab('details');
-  window.__ann = A; window.__stateAt = f => stateAt(f); window.__stickers = stickersHere; window.__quadTiles = () => quadTiles(A.L.W, A.L.H); window.__trackAt = trackAt; window.__posePreds = posePreds; window.__twists = () => A.labels.tracks.flatMap(t => twists(t.keyframes).map(f => t.face + f)); // for automated tests
+  window.__ann = A; window.__evidence = evidenceAt; window.__calibrate = calibrateColors; window.__colorModel = () => calibrated() ? cmodel() : null; window.__stateAt = f => stateAt(f); window.__stickers = stickersHere; window.__quadTiles = () => quadTiles(A.L.W, A.L.H); window.__trackAt = trackAt; window.__posePreds = posePreds; window.__twists = () => A.labels.tracks.flatMap(t => twists(t.keyframes).map(f => t.face + f)); // for automated tests
 }
 
 export async function closeAnnotator() {
@@ -185,6 +186,7 @@ function serialize(a) {
     cube: { ...a.labels.cube, valid: v.ok, unknown_stickers: v.unknown },
     ...(a.time.active_s ? { annotation_time: { active_s: Math.round(a.time.active_s), ...(Object.keys(a.time.by).length ? { by: Object.fromEntries(Object.entries(a.time.by).map(([k, s]) => [k, Math.round(s)])) } : {}) } } : {}),
     ...(() => { const p = poseExport(a); return p ? { pose: p } : {}; })(),
+    ...(a.labels.color_model ? { color_model: a.labels.color_model } : {}),
     ...(a.labels.moves.length ? { moves: a.labels.moves.map(m => ({ move: m.move, f0: m.f0, f1: m.f1, t0_us: a.frames[m.f0], t1_us: a.frames[Math.min(m.f1, a.frames.length - 1)], src: m.src, ...(m.src !== 'human' ? { reviewed: m.reviewed !== false } : {}), ...(m.updated ? { updated: m.updated } : {}), ...(m.by ? { by: m.by } : {}) })) } : {}),
     tracks,
   };
@@ -685,19 +687,24 @@ function segmentKeys(t, f) { // keyframes of the visible stretch around frame f 
 function visibleTracks(f = A.cur) { return A.labels.tracks.map(t => ({ t, at: trackAt(t, f) })).filter(x => x.at); }
 
 /* ================= color sampling ================= */
-function sampleCells(corners) {
+function grabFrame() { // the displayed frame at full resolution (cached per frame)
   const vw = video.videoWidth, vh = video.videoHeight;
-  if (grab.width !== vw || grab.height !== vh) { grab.width = vw; grab.height = vh; }
+  if (grab.width !== vw || grab.height !== vh) { grab.width = vw; grab.height = vh; grabSeq = -1; }
   if (grabSeq !== frameSeq || grab.dataset.src !== video.src) { gctx.drawImage(video, 0, 0, vw, vh); grabSeq = frameSeq; grab.dataset.src = video.src; }
+  return { g: gctx, vw, vh };
+}
+// mean colour (sRGB) of each of the 9 stickers of a face; .rgb keeps them, the return value is Lab (null: glare)
+function sampleCells(corners, img = grabFrame()) {
+  const { g: gctx, vw, vh } = img;
   const H = homog(corners.map(([x, y]) => [x * vw, y * vh]));
   const side = (dist(H(0, 0), H(1, 0)) + dist(H(0, 1), H(1, 1)) + dist(H(0, 0), H(0, 1)) + dist(H(1, 0), H(1, 1))) / 12;
-  const rad = Math.max(1, Math.round(side * 0.16)), out = [];
+  const rad = Math.max(1, Math.round(side * 0.16)), out = []; out.rgb = [];
   for (let k = 0; k < 9; k++) {
     const [px, py] = H((k % 3 + 0.5) / 3, (Math.floor(k / 3) + 0.5) / 3);
     const x0 = clamp(Math.round(px - rad), 0, vw - 1), y0 = clamp(Math.round(py - rad), 0, vh - 1), w = clamp(2 * rad + 1, 1, vw - x0), h = clamp(2 * rad + 1, 1, vh - y0);
     const d = gctx.getImageData(x0, y0, w, h).data; let r = 0, g = 0, b = 0, n = 0;
     for (let i = 0; i < d.length; i += 4) { if (d[i] > 250 && d[i + 1] > 250 && d[i + 2] > 250) continue; r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
-    out.push(n ? rgb2lab(r / n, g / n, b / n) : null);
+    out.push(n ? rgb2lab(r / n, g / n, b / n) : null); out.rgb.push(n ? [r / n, g / n, b / n] : null);
   }
   return out;
 }
@@ -711,10 +718,19 @@ function colorCheck(t, at) {
   const st = stateAt(A.cur), tr = turnAt(A.cur), key = `${frameSeq}|${A.cur}|${t.rot}|${st}|${JSON.stringify(at.corners)}|${at.occ.join()}`, hit = ccache.get(t.id);
   if (hit?.key === key) return hit.res;
   const labs = sampleCells(at.corners), cols = faceStickers(st, t.face, t.rot), occ = new Set(at.occ);
+  const moving = k => tr && tr.layer.has(FACES.indexOf(t.face) * 9 + localToCanon(Math.floor(k / 3), k % 3, t.rot));
+  // calibrated: the color model, with this face's light fitted without looking at its labels
+  const ev = calibrated() ? faceEvidence(cmodel(), labs.rgb.map((c, k) => c && !occ.has(k) && !moving(k) ? toLin(c) : null)) : null;
   const res = labs.map((lab, k) => {
     if (occ.has(k)) return { status: 'covered' };
-    if (tr && tr.layer.has(FACES.indexOf(t.face) * 9 + localToCanon(Math.floor(k / 3), k % 3, t.rot))) return { status: 'turning' };
+    if (moving(k)) return { status: 'turning' };
     if (!lab) return { status: 'glare' };
+    if (ev) {
+      const p = ev.stickers[k].p, det = bestColor(p), c = cols[k];
+      if (p.other > 0.5) return { status: 'glare' };
+      if (c === '?') return { status: 'unknown', det };
+      return { det, p: +p[c].toFixed(3), status: p[c] >= 0.85 ? 'ok' : p[c] >= 0.3 || p[det] < 0.6 ? 'close' : 'bad' };
+    }
     const d = COLOR_KEYS.map(c => [c, dE(lab, REF_LAB[c])]).sort((a, b) => a[1] - b[1]), det = d[0][0], c = cols[k];
     if (c === '?') return { status: 'unknown', det };
     const dl = dE(lab, REF_LAB[c]), other = Math.min(...d.filter(x => x[0] !== c).map(x => x[1]));
@@ -730,14 +746,134 @@ function checkSummary(res) {
   if (!bad.length) return { cls: n('close') ? 'warn' : 'good', text: `${n('ok') + n('close')} of ${known} stickers match the image${n('close') ? ` (${n('close')} close call${n('close') > 1 ? 's' : ''})` : ''}. Good enough for automatic colors.` };
   return { cls: 'bad', text: `${bad.length} of ${known} sticker${known > 1 ? 's' : ''} look${bad.length === 1 ? 's' : ''} like a different color: ${bad.map(k => `${POS[k]} (looks ${COLORS[res[k].det].name.toLowerCase()})`).join(', ')}. Check the corners, the rotation (R), or whether ${bad.length === 1 ? 'it is' : 'they are'} covered or in glare.` };
 }
+/* ================= color evidence (js/colors.js) ================= */
+// The recording's color model: calibrated from the labeled keyframes (Calibrate colors) and saved in labels.json as
+// color_model; until then nothing changes (the fixed typical colors). With it, every sticker the labels or the 3D
+// pose show on a frame gets probabilities for the 6 colors and "other" (finger, glare, blur): its evidence.
+let evOn = prefs.get('colorEvidence', false);
+const modelCache = new WeakMap();
+const calibrated = () => !!A?.labels.color_model;
+function cmodel() {
+  const saved = A.labels.color_model; if (!saved) return defaultModel();
+  if (!modelCache.has(saved)) modelCache.set(saved, loadModel(saved) || defaultModel());
+  return modelCache.get(saved);
+}
+// median sRGB of a square patch (radius r px) around (x, y) px; null when mostly blown out (glare)
+function patchRGB({ g, vw, vh }, x, y, r) {
+  const x0 = clamp(Math.round(x - r), 0, vw - 1), y0 = clamp(Math.round(y - r), 0, vh - 1), w = clamp(2 * r + 1, 1, vw - x0), h = clamp(2 * r + 1, 1, vh - y0);
+  const d = g.getImageData(x0, y0, w, h).data, ch = [[], [], []]; let blown = 0;
+  for (let i = 0; i < d.length; i += 4) { if (d[i] > 250 && d[i + 1] > 250 && d[i + 2] > 250) { blown++; continue; } ch[0].push(d[i]); ch[1].push(d[i + 1]); ch[2].push(d[i + 2]); }
+  if (!ch[0].length || blown > (d.length / 4) * 0.4) return null;
+  return ch.map(a => { a.sort((p, q) => p - q); return a[a.length >> 1]; });
+}
+// Evidence on the displayed frame: [{ i, at, p: {W…B, other}, best, expect (the state's color), gain, how }]. Labeled
+// faces give their stickers from the corners; the 3D pose adds every other sticker it shows. Covered stickers and
+// stickers seen nearly edge-on are left out. Each face (and, during a move, the turning layer apart) gets its own gain.
+function evidenceAt() {
+  if (!A || !video.videoWidth || video.readyState < 2) return [];
+  const img = grabFrame(), st = stateAt(A.cur), tr = turnAt(A.cur), pts = [], seen = new Set(), skip = new Set(), rOf = new Map();
+  for (const { t, at } of visibleTracks()) {
+    const S = at.corners.map(([x, y]) => [x * img.vw, y * img.vh]), side = (dist(S[0], S[1]) + dist(S[1], S[2]) + dist(S[2], S[3]) + dist(S[3], S[0])) / 12;
+    for (const k of at.occ) skip.add(FACES.indexOf(t.face) * 9 + localToCanon(Math.floor(k / 3), k % 3, t.rot));
+    rOf.set(t.face, Math.max(1, Math.round(side * 0.16)));
+  }
+  for (const o of stickersHere()) { if (skip.has(o.i) || seen.has(o.i)) continue; seen.add(o.i); pts.push({ i: o.i, at: o.at, r: rOf.get(FACES[Math.floor(o.i / 9)]) || 2, turning: !!tr?.layer.has(o.i), how: o.how === '3d' ? 'pose' : 'label' }); }
+  const pose = turnPose() || (poseGood(poseHere()) ? poseHere() : null);
+  if (pose) for (const q of poseStickers(pose, tr, { minFacing: 0.3 })) {
+    if (seen.has(q.i) || skip.has(q.i)) continue; seen.add(q.i);
+    const Q = q.quad.map(([x, y]) => [x * img.vw, y * img.vh]), e = Math.min(dist(Q[0], Q[1]), dist(Q[1], Q[2]));
+    pts.push({ i: q.i, at: q.at, r: Math.max(1, Math.round(e * 0.19)), turning: q.turning, how: 'pose' });
+  }
+  const groups = new Map();
+  for (const q of pts) { const key = Math.floor(q.i / 9) + (q.turning ? 't' : ''); if (!groups.has(key)) groups.set(key, []); groups.get(key).push(q); }
+  const model = cmodel(), out = [];
+  for (const qs of groups.values()) {
+    const rgb = qs.map(q => patchRGB(img, q.at[0] * img.vw, q.at[1] * img.vh, q.r)), ev = faceEvidence(model, rgb.map(c => c && toLin(c)));
+    qs.forEach((q, k) => { const e = ev.stickers[k]; if (!e) return; out.push({ i: q.i, at: q.at, p: e.p, best: bestColor(e.p), expect: st[q.i], gain: +ev.gain.toFixed(3), how: q.how }); });
+  }
+  return out.sort((a, b) => a.i - b.i);
+}
+// the evidence overlay (E): a small square per sticker in the color it most likely is, faint when unsure; a grey ring
+// when it looks like none of the colors; a red ring where it is not the color the cube state says
+let evCache = null;
+function drawEvidence() {
+  const key = `${frameSeq}|${A.cur}|${A.ver}|${A.labels.color_model?.updated}|${poseOn}`;
+  if (evCache?.key !== key) evCache = { key, list: evidenceAt() };
+  for (const e of evCache.list) {
+    const [x, y] = toScreen(e.at), pb = e.p[e.best], r = 4.5;
+    if (e.p.other > 0.5) { ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(200,200,200,.9)'; ctx.stroke(); continue; }
+    ctx.globalAlpha = 0.3 + 0.7 * pb; ctx.fillStyle = COLORS[e.best].hex; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+    ctx.globalAlpha = 1; ctx.lineWidth = 1.5; ctx.strokeStyle = '#000'; ctx.strokeRect(x - r, y - r, 2 * r, 2 * r);
+    if (e.expect !== '?' && e.best !== e.expect && pb >= 0.6) { ctx.beginPath(); ctx.arc(x, y, r + 5, 0, 7); ctx.lineWidth = 2.2; ctx.strokeStyle = '#ff4757'; ctx.stroke(); }
+  }
+}
+function colorSection() {
+  const m = A.labels.color_model, nk = new Set(A.labels.tracks.flatMap(t => t.keyframes.filter(k => !k.gap && k.reviewed !== false).map(k => k.f))).size;
+  const text = calibrating ? `Reading frame ${calibrating.done} of ${calibrating.n}…`
+    : m ? `Calibrated on ${m.n} stickers from ${m.keyframes} frame${m.keyframes === 1 ? '' : 's'}${m.updated ? ` (${fmtDate(m.updated)})` : ''}. The color check, C, face suggestions and detection use this recording's own colors, with the light on each face allowed for.`
+    : `Using typical webcam colors. Calibrate to learn this recording's colors from the ${nk || 'labeled'} keyframe${nk === 1 ? '' : 's'} (the cube state says which color each sticker is); more labeled faces in different light give better colors.`;
+  return `<div class="sec" id="colorSec"><h3>Colors <span class="mut sm">${m ? 'calibrated' : 'not calibrated'}</span></h3>
+    <p class="mut sm" style="margin:0 0 8px" id="colorStatus">${esc(text)}</p>
+    <div class="det-row"><button class="btn sm" data-act="calibrate" ${calibrating || !nk ? 'disabled' : ''}>${m ? 'Recalibrate' : 'Calibrate colors'}</button>
+    <label class="switch" title="A dot on every sticker the labels or the 3D pose show, in the color it most likely is (E)"><input type="checkbox" data-act="evidence" ${evOn ? 'checked' : ''}><span></span>Evidence <kbd>E</kbd></label></div></div>`;
+}
+function toggleEvidence() { evOn = !evOn; prefs.set('colorEvidence', evOn); renderSide(); toast(evOn ? `Color evidence on: every sticker the labels or the 3D pose show gets a dot with the color it most likely is${calibrated() ? '' : ' (not calibrated yet: Calibrate colors in the Faces tab)'}.` : 'Color evidence off.'); requestRender(); }
+
+// Calibrate colors: reads every keyframe a person placed or reviewed (on frames between moves) and fits the model to
+// its stickers, whose colors the cube state gives. Frames are read from a second player, so they are the frames shown
+// when labeling. Up to 80 frames, spread over the video.
+let calibrating = null;
+async function calibrateColors() {
+  if (!A || calibrating) return;
+  const a = A, byF = new Map();
+  for (const t of a.labels.tracks) for (const k of t.keyframes) if (!k.gap && k.reviewed !== false && !moveAt(k.f)) { if (!byF.has(k.f)) byF.set(k.f, []); byF.get(k.f).push({ t, k }); }
+  let frames = [...byF.keys()].sort((x, y) => x - y);
+  if (!frames.length) return toast('Label a face first: calibration learns the colors from labeled keyframes.');
+  if (frames.length > 80) frames = Array.from({ length: 80 }, (_, j) => frames[Math.round(j * (frames.length - 1) / 79)]);
+  const v = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.playsInline = true; v.src = a.url;
+  const cv = document.createElement('canvas'), g = cv.getContext('2d', { willReadFrequently: true });
+  calibrating = { done: 0, n: frames.length }; renderSide();
+  const samples = [];
+  try {
+    await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('could not read the video')); });
+    cv.width = v.videoWidth; cv.height = v.videoHeight;
+    for (const f of frames) {
+      if (A !== a) return;
+      const t0 = a.frames[f] / 1e6, dt = a.frames[f + 1] ? (a.frames[f + 1] - a.frames[f]) / 1e6 : 1 / 30;
+      await new Promise(res => { v.onseeked = res; v.currentTime = t0 + dt * 0.5; setTimeout(res, 3000); });
+      g.drawImage(v, 0, 0); const img = { g, vw: cv.width, vh: cv.height }, st = stateAt(f);
+      for (const { t, k } of byF.get(f)) {
+        const labs = sampleCells(k.corners, img), cols = faceStickers(st, t.face, t.rot), occ = new Set(k.occluded || []);
+        // centers are left out: caps often carry a logo in another color
+        labs.rgb.forEach((c, j) => { if (c && j !== 4 && !occ.has(j) && cols[j] !== '?') samples.push({ c: cols[j], lin: toLin(c), group: `${f}|${t.face}` }); });
+      }
+      calibrating.done++; if (calibrating.done % 4 === 0) renderSide();
+    }
+  } catch (e) { toast('Calibration failed: ' + e.message, 'error'); return; }
+  finally { calibrating = null; v.removeAttribute('src'); v.load(); if (A === a) renderSide(); }
+  if (samples.length < 12) return toast(`Only ${samples.length} stickers with known colors on the labeled keyframes: label more faces (or fill in the cube state) and calibrate again.`);
+  const { model, gains, outliers } = calibrate(samples), counts = Object.fromEntries(COLOR_KEYS.map(c => [c, samples.filter(x => x.c === c).length]));
+  snap('Calibrate colors');
+  A.labels.color_model = { ...saveModel(model), keyframes: frames.length, faces: gains.size, left_out: outliers, updated: new Date().toISOString() };
+  changed();
+  const missing = COLOR_KEYS.filter(c => counts[c] < 3);
+  toast(`Calibrated the colors on ${samples.length - outliers} stickers from ${frames.length} frame${frames.length > 1 ? 's' : ''}${outliers ? ` (${outliers} left out: they fit no color, likely a finger or glare on a sticker not marked covered)` : ''}.${missing.length ? ` Few samples of ${missing.map(c => COLORS[c].name.toLowerCase()).join(', ')}: they keep the typical colors for now.` : ''} The color check, C, face suggestions and detection now use them; E shows the evidence.`, 'ok');
+}
 function toggleCheck() { checkOn = !checkOn; prefs.set('colorCheck', checkOn); toast(checkOn ? 'Live color check on.' : 'Live color check off.'); requestRender(); renderSide(); }
 const nearestColor = lab => COLOR_KEYS.reduce((b, k) => dE(lab, REF_LAB[k]) < dE(lab, REF_LAB[b]) ? k : b, 'W');
+// cost of sticker k of a sampled face being color c (lower is better): Lab distance to the typical colors, or with a
+// calibrated model 10 × −log p (both about 0–60 for a plausible color; '?' costs about as much as a so-so match)
+function cellCost(labs) {
+  if (!calibrated()) return (k, c) => !labs[k] ? 0 : c === '?' ? 22 : dE(labs[k], REF_LAB[c]);
+  const ev = faceEvidence(cmodel(), labs.rgb.map(c => c && toLin(c)));
+  return (k, c) => !ev.stickers[k] ? 0 : c === '?' ? 18 : -10 * Math.log(Math.max(1e-4, ev.stickers[k].p[c]));
+}
 function suggest(corners, excludeFaces) {
-  const labs = sampleCells(corners), st = stateAt(A.cur);
+  const labs = sampleCells(corners), st = stateAt(A.cur), cc = cellCost(labs);
   let best = { face: 'F', rot: 0, cost: Infinity };
   for (const face of FACES) for (let rot = 0; rot < 4; rot++) {
     const s = faceStickers(st, face, rot); let cost = excludeFaces.has(face) ? 400 : 0;
-    labs.forEach((lab, k) => { cost += !lab ? 0 : s[k] === '?' ? 22 : dE(lab, REF_LAB[s[k]]); });
+    labs.forEach((lab, k) => { cost += cc(k, s[k]); });
     if (cost < best.cost) best = { face, rot, cost };
   }
   return best;
@@ -882,6 +1018,7 @@ function render() {
     const lx = clamp(bot[0] - tw / 2 - 8, 4, W - tw - 20), ly = clamp(bot[1] + 10, 4, H - 24);
     ctx.fillStyle = '#ff4fd8'; roundRect(lx, ly, tw + 16, 22, 11); ctx.fill(); ctx.fillStyle = '#1a0016'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(A.ghost.label, lx + 8, ly + 11.5);
   }
+  if (evOn && !A.trk && video.paused) drawEvidence();
   if (A.trk) { /* no magnifier or corner view while tracking: they read the paused video */ }
   else if (A.quad) drawQuad(W, H); else drawLoupe(W, H);
   const mp = $('#modePill');
@@ -1446,7 +1583,7 @@ function detect() {
   if (!video.videoWidth || video.readyState < 2) return toast('The video frame is not ready yet. Try again in a moment.');
   const vw = video.videoWidth, vh = video.videoHeight, sc = Math.min(1, 640 / vw), w = Math.round(vw * sc), h = Math.round(vh * sc);
   dgrab.width = w; dgrab.height = h; dctx.drawImage(video, 0, 0, w, h);
-  const found = detectFaces(dctx.getImageData(0, 0, w, h).data, w, h);
+  const found = detectFaces(dctx.getImageData(0, 0, w, h).data, w, h, calibrated() ? { refs: Object.fromEntries(COLOR_KEYS.map(k => [k, cmodel().colors[k].mean])) } : {});
   const vis = visibleTracks(), used = new Set(vis.map(x => x.t.face)), list = [];
   for (const d of found) {
     const corners = orderCorners(d.corners.map(([x, y]) => [clamp(x / w, 0, 1), clamp(y / h, 0, 1)])), c = centroid(corners);
@@ -1498,8 +1635,8 @@ const selectedKeys = t => A.ksel && A.ksel.id === t.id && A.ksel.fs.length ? t.k
 function bestRot(keys, face, fallback) {
   const at = trackAt({ keyframes: keys }, A.cur);
   if (!at || video.readyState < 2) return fallback;
-  const labs = sampleCells(at.corners), st = stateAt(A.cur);
-  const cost = rot => faceStickers(st, face, rot).reduce((s, c, k) => s + (!labs[k] ? 0 : c === '?' ? 22 : dE(labs[k], REF_LAB[c])), 0);
+  const labs = sampleCells(at.corners), st = stateAt(A.cur), cc = cellCost(labs);
+  const cost = rot => faceStickers(st, face, rot).reduce((s, c, k) => s + cc(k, c), 0);
   let best = fallback, bc = cost(fallback);
   for (let r = 0; r < 4; r++) { const c = cost(r); if (c < bc - 1e-6) { best = r; bc = c; } }
   return best;
@@ -1577,7 +1714,8 @@ async function fillFromImage() {
   const t = selTrack(), at = t && trackAt(t, A.cur); if (!at) return toast('The selected face is not labeled on this frame.');
   const turning = moveAt(A.cur); if (turning) return toast(`A layer is turning on this frame (${turning.move}). Read colors on a frame between moves.`);
   const labs = sampleCells(at.corners), occ = new Set(at.occ), st = stateAt(A.cur);
-  const guess = labs.map((l, k) => k === 4 || occ.has(k) || !l ? null : nearestColor(l));
+  const ev = calibrated() ? faceEvidence(cmodel(), labs.rgb.map((c, k) => c && !occ.has(k) ? toLin(c) : null)) : null;
+  const guess = labs.map((l, k) => k === 4 || occ.has(k) || !l ? null : !ev ? nearestColor(l) : (p => p.other < 0.5 && p[bestColor(p)] >= 0.6 ? bestColor(p) : null)(ev.stickers[k].p));
   const seg = segmentKeys(t, A.cur), whole = seg.length === t.keyframes.length;
   // which rotation of this appearance agrees best with the face's known colors?
   const score = r => faceStickers(st, t.face, r).reduce((s, c, k) => s + (!guess[k] || c === '?' ? 0 : c === guess[k] ? 1 : -1), 0);
@@ -1834,7 +1972,7 @@ function bindKeys() {
       a: () => seek(A.cur - 1), A: () => seek(A.cur - 10), d: () => seek(A.cur + 1), D: () => seek(A.cur + 10),
       Home: () => seek(0), End: () => seek(A.frames.length - 1),
       '+': () => zoomKey(1.4), '=': () => zoomKey(1.4), '-': () => zoomKey(1 / 1.4), '_': () => zoomKey(1 / 1.4),
-      z: zoomToFace, Z: zoomToFace, l: toggleLoupe, L: toggleLoupe, v: toggleCheck, V: toggleCheck,
+      z: zoomToFace, Z: zoomToFace, l: toggleLoupe, L: toggleLoupe, v: toggleCheck, V: toggleCheck, e: toggleEvidence, E: toggleEvidence,
       n: startNew, N: startNew, s: detect, S: detect, Enter: () => props()?.length && accept(props().slice()),
       q: toggleQuad, Q: toggleQuad, i: toggleInner, I: toggleInner,
       Escape: () => A.cube ? toggleCube() : A.ghost ? (A.ghost = null, requestRender()) : A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.msel ? (A.msel = null, drawTimeline(), renderSide()) : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
@@ -1858,7 +1996,7 @@ function showHelp() {
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],
     ['Wheel / pinch on video', 'Zoom at the pointer (+ / − keys too)'], ['Drag empty area', 'Pan when zoomed (or right-drag)'], ['Z', 'Zoom to the selected face'], ['F', 'Fit the whole video'],
-    ['L', 'Corner magnifier on / off'], ['Q', 'Corner view: zoomed views of all 4 corners; click or drag in one to place it (wheel zooms)'], ['I', 'In corner view: show / hide the 4 grid crossings (they sit on the gaps between stickers when the corners are right)'], ['V', 'Live color check on / off (ring = color the camera sees)'], ['Ctrl Z / Ctrl Shift Z', 'Undo / redo']];
+    ['L', 'Corner magnifier on / off'], ['Q', 'Corner view: zoomed views of all 4 corners; click or drag in one to place it (wheel zooms)'], ['I', 'In corner view: show / hide the 4 grid crossings (they sit on the gaps between stickers when the corners are right)'], ['V', 'Live color check on / off (ring = color the camera sees)'], ['E', 'Color evidence on / off: a dot on every sticker the labels or the 3D pose show, in the color it most likely is (faint: unsure; grey ring: finger, glare or blur; red ring: not the color the cube state says)'], ['Ctrl Z / Ctrl Shift Z', 'Undo / redo']];
   d.innerHTML = `<form method="dialog"><h3>Labeling shortcuts</h3><dl class="keys">${rows.map(([a, b]) => `<dt>${a.split(' / ').map(x => `<kbd>${esc(x)}</kbd>`).join(' / ')}</dt><dd>${esc(b)}</dd>`).join('')}</dl>
     <p class="mut sm" style="margin-top:14px">Labels are interpolated between keyframes. Add a keyframe whenever the overlay drifts off the stickers, or let the tracker (T) add them and review its keyframes.</p>
     <div class="dlg-actions"><button class="btn primary" value="ok">Got it</button></div></form>`;
@@ -1913,6 +2051,7 @@ function renderFaces() {
       <div class="cover6">${FACES.split('').map(f => `<div class="${covered.has(f) ? 'on' : ''}"><i style="background:${COLORS[centerOf(f)].hex}"></i>${f}</div>`).join('')}</div>
       <div class="det-row"><button class="btn sm" data-act="detect" title="Find faces on this frame (S)">Detect faces <kbd>S</kbd></button>
       <label class="switch" title="Faces found with a clear 3x3 grid and a matching center are added without a click, marked not reviewed"><input type="checkbox" data-act="autoAccept" ${autoAccept ? 'checked' : ''}><span></span>Accept automatically</label></div></div>
+    ${colorSection()}
     ${poseSection()}
     ${ed}
     <div class="sec"><h3>Face tracks <span class="mut sm">${tracks.length}</span></h3>
@@ -2044,7 +2183,7 @@ $('.ann-side').addEventListener('click', e => {
     if (a === 'cubeBack') runCube(-1);
     if (a === 'loadRef') loadRefMoves();
     if (a === 'bench') runBench(); if (a === 'benchShow') showBench();
-    if (a === 'addKey') addKey(); if (a === 'delKey') delKey(); if (a === 'delTrack') delTrack(); if (a === 'detect') detect(); if (a === 'lineup') lineUp();
+    if (a === 'addKey') addKey(); if (a === 'delKey') delKey(); if (a === 'delTrack') delTrack(); if (a === 'detect') detect(); if (a === 'lineup') lineUp(); if (a === 'calibrate') calibrateColors();
     const o = A.orientDraft || A.labels.cube.orientation;
     if (a === 'solved') { snap('Set cube to solved'); A.labels.cube = { ...A.labels.cube, state: solved(o), source: 'solved', scramble: null, orientation: o }; changed(); }
     if (a === 'clear') { snap('Reset to centers only'); A.labels.cube = { ...A.labels.cube, state: centersOnly(o), source: 'manual', scramble: null, orientation: o }; changed(); }
@@ -2059,6 +2198,7 @@ $('.ann-side').addEventListener('change', e => {
   if (!A) return;
   if (e.target.dataset.act === 'gap') toggleGap();
   if (e.target.dataset.act === 'autoAccept') toggleAuto(e.target.checked);
+  if (e.target.dataset.act === 'evidence' && e.target.checked !== evOn) toggleEvidence();
   if (e.target.dataset.act === 'poseOn' && e.target.checked !== poseOn) togglePose();
   if (e.target.dataset.act === 'poseInterp') { poseInterp = e.target.checked; prefs.set('poseInterp', poseInterp); toast(poseInterp ? 'Faces between keyframes follow the 3D pose.' : 'Faces between keyframes move in straight lines.'); changed(); }
   if (e.target.id === 'annotatorName') { prefs.set('annotator', e.target.value.trim().slice(0, 60)); toast(e.target.value.trim() ? `Labels you add or change will name “${e.target.value.trim()}”.` : 'No annotator name will be recorded.'); }

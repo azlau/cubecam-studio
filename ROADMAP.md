@@ -78,7 +78,7 @@ Steps, each useful on its own:
 2. **Articulated overlay and 3D view.** *Done* (on a synthetic turning cube, the layer's stickers are drawn within 0.15 px of the
    rendered ones, median). Still to come: hide the side faces' grid where the strip has left it. Draw the turning layer turned by θ over the video and in the 3D view; the side
    faces' stickers move with it. A wrong move or timing is then visible at a glance.
-3. **Color evidence per frame.** For every visible sticker (pose → projected sticker center, not covered) sample its
+3. **Color evidence per frame.** *Done*: js/colors.js, Calibrate colors and E in the annotator (README, docs/FORMAT.md). A Gaussian per color in Lab, an "other" class for fingers and glare, a lighting gain per face, calibration robust to unmarked fingers. On the brand benchmark, calibrated on one frame: 100% of visible stickers in even and harsh light (one color per sticker color: 83–89% in harsh light; without the per-face gain 95–100%); on the synthetic video 141 of 141 between keyframes, skin never read as a color. Still to come: per-frame evidence in the Python loader, and using it for automatic covers. Original plan: for every visible sticker (pose → projected sticker center, not covered) sample its
    color, and turn it into probabilities for the 6 colors with a per-recording calibration (learned from the labeled
    frames: the cube state says which color each labeled sticker is). Skin, glare and blur give flat probabilities.
    Baseline on cubes styled like popular models (`tests/brands_test.mjs`, `tests/synth.py`; MoYu RS3M 2020 / V5 /

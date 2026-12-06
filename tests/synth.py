@@ -93,10 +93,14 @@ def turning(f, moves):
     return None
 
 
-def render(style, state, R, turn=None, W=640, H=360, ss=2, bg=None, hands=True, seed=0, focal=560, dist=9.0):
-    """One frame: (RGB uint8 array, truth). R: cube rotation; turn: turning() result or None."""
+def render(style, state, R, turn=None, W=640, H=360, ss=2, bg=None, hands=True, seed=0, focal=560, dist=9.0, lighting='even'):
+    """One frame: (RGB uint8 array, truth). R: cube rotation; turn: turning() result or None.
+    lighting: 'even' (soft light from above) or 'harsh' (a low, warm side light and little ambient light, as from a
+    desk lamp: faces turned away are much darker, and every color is tinted)."""
     S = STYLES[style]; col = S['colors']; Wb, Hb = W * ss, H * ss; f, cx, cy = focal * ss, Wb / 2, Hb / 2
-    light = np.array([-0.4, 0.8, 0.45]); light /= np.linalg.norm(light)
+    light = np.array([-0.4, 0.8, 0.45]) if lighting == 'even' else np.array([0.9, 0.25, 0.35]); light /= np.linalg.norm(light)
+    amb, dif = (0.55, 0.54) if lighting == 'even' else (0.28, 0.95)
+    tint = np.array([1.0, 1.0, 1.0]) if lighting == 'even' else np.array([1.0, 0.9, 0.74])
 
     def proj(p):
         q = R @ p; s = f / (dist - q[2]); return (cx + s * q[0], cy - s * q[1])
@@ -119,7 +123,7 @@ def render(style, state, R, turn=None, W=640, H=360, ss=2, bg=None, hands=True, 
     for lo, hi, Rb, slab in boxes:
         for dvec, c, quad in box_faces(lo, hi):
             if not facing(Rb @ dvec, Rb @ c): continue
-            nw = R @ (Rb @ dvec); lit = 0.55 + 0.45 * max(0.0, float(nw @ light)) * 1.2
+            nw = R @ (Rb @ dvec); lit = amb + dif * max(0.0, float(nw @ light))
             outer = any(np.allclose(s['n'], dvec) and abs(s['ctr'] @ dvec - c @ dvec) < 1e-9 for s in STK)
             base = S['gap'] or (40, 40, 40)
             if S['gap'] is None and outer:  # coloured internals: the gaps show a darker shade of the face's centre colour
@@ -169,7 +173,7 @@ def render(style, state, R, turn=None, W=640, H=360, ss=2, bg=None, hands=True, 
         d.ellipse([cx - 150 * ss, cy + 25 * ss, cx - 92 * ss, cy + 130 * ss], fill=(210, 160, 130)); d.ellipse([cx + 92 * ss, cy + 25 * ss, cx + 150 * ss, cy + 130 * ss], fill=(210, 160, 130))
     out = img.convert('RGB').resize((W, H), Image.LANCZOS)
     rng = np.random.default_rng(seed)
-    a = np.asarray(out).astype(np.int16) + rng.integers(-4, 5, (H, W, 3))
+    a = (np.asarray(out) * tint).astype(np.int16) + rng.integers(-4, 5, (H, W, 3))
     return np.clip(a, 0, 255).astype(np.uint8), truth
 
 
@@ -177,13 +181,15 @@ START = json.load(open(os.path.join(HERE, 'fixtures', 'state.json')))['state']
 MOVES = [{'move': 'R', 'f0': 10, 'f1': 22}, {'move': "U'", 'f0': 30, 'f1': 40}]
 
 
-def sequence(style, n=48, seed=0):
-    """Frames of the cube turning slowly and doing MOVES: yields (frame index, image, truth)."""
+def sequence(style, n=48, seed=0, lighting='even'):
+    """Frames of the cube turning slowly and doing MOVES: yields (frame index, image, truth). With harsh lighting the
+    cube also swings further, so each face's light changes a lot over the clip."""
+    swing = 14 if lighting == 'even' else 40
     for k in range(n):
         t = k / 30
-        R = rot(math.radians(-38 + 14 * math.sin(t * 0.9 + seed)), math.radians(30 + 6 * math.sin(t * 1.1 + seed)))
+        R = rot(math.radians(-38 + swing * math.sin(t * 0.9 + seed)), math.radians(30 + 6 * math.sin(t * 1.1 + seed)))
         st = apply_moves(START, [m['move'] for m in MOVES if m['f1'] <= k])
-        img, tr = render(style, st, R, turning(k, MOVES), seed=k)
+        img, tr = render(style, st, R, turning(k, MOVES), seed=k, lighting=lighting)
         yield k, img, tr
 
 
@@ -193,6 +199,7 @@ def main():
     ap.add_argument('--frames', help='write raw RGB frames (frames.rgb) and truth.json for --style to this folder')
     ap.add_argument('--style', default='classic', choices=sorted(STYLES))
     ap.add_argument('--n', type=int, default=48)
+    ap.add_argument('--lighting', default='even', choices=['even', 'harsh'])
     a = ap.parse_args()
     if a.stills:
         os.makedirs(a.stills, exist_ok=True); tiles = []
@@ -210,9 +217,9 @@ def main():
     if a.frames:
         os.makedirs(a.frames, exist_ok=True); truth = []
         with open(os.path.join(a.frames, 'frames.rgb'), 'wb') as fh:
-            for k, img, tr in sequence(a.style, a.n):
+            for k, img, tr in sequence(a.style, a.n, lighting=a.lighting):
                 fh.write(img.tobytes()); truth.append(tr)
-        json.dump({'style': a.style, 'name': STYLES[a.style]['name'], 'colors': STYLES[a.style]['colors'], 'w': 640, 'h': 360, 'moves': MOVES, 'start_state': START, 'frames': truth},
+        json.dump({'style': a.style, 'lighting': a.lighting, 'name': STYLES[a.style]['name'], 'colors': STYLES[a.style]['colors'], 'w': 640, 'h': 360, 'moves': MOVES, 'start_state': START, 'frames': truth},
                   open(os.path.join(a.frames, 'truth.json'), 'w'))
 
 
