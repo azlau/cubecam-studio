@@ -520,7 +520,7 @@ function updateUndo() {
   $('#annUndo').disabled = !u; $('#annUndo').title = u ? `Undo: ${u.label} (${m}Z)` : 'Nothing to undo';
   $('#annRedo').disabled = !r; $('#annRedo').title = r ? `Redo: ${r.label} (${m}Shift+Z)` : 'Nothing to redo';
 }
-function changed(side = true) { A.ver = (A.ver || 0) + 1; A.dirty = true; setSave('busy', 'Unsaved'); saveNow(); requestRender(); drawTimeline(); if (side) renderSide(); }
+function changed(side = true) { A.ver = (A.ver || 0) + 1; A.dirty = true; setSave('busy', 'Unsaved'); saveNow(); requestRender(); drawTimeline(); renderTestBar(); if (side) renderSide(); }
 function undo(redo) {
   if (!A || drag || A.trk) return;
   const from = redo ? A.redo : A.undo, to = redo ? A.undo : A.redo;
@@ -1650,7 +1650,7 @@ const truthKeys = () => A.labels.tracks.flatMap(t => t.keyframes.filter(isTruth)
 function cubeTestSection() {
   const tf = A.labels.test_frames || [], done = tf.filter(f => truthAt(f).length).length, nTruth = truthKeys().length;
   return `<div class="sec" id="cubeTestSec"><h3>Cube tracking test</h3>
-    <p class="mut sm" style="margin:0 0 8px">Measures Track cube by colors (B) against faces you label by hand. Label every face you can see at least half of on the frames below (N, then its 4 corners), then press Test. Your labels are not changed. Needs the cube state and its moves.</p>
+    <p class="mut sm" style="margin:0 0 8px">Measures Track cube by colors (B) against faces you label by hand. Label every face you can see at least half of on the frames below (N, then its 4 corners), then press Test. Where a layer is turning, label only the faces not cut by the turn, or skip the frame. The bar under the video steps through the test frames (J: the next one to label), whatever tab is open. Your labels are not changed. Needs the cube state and its moves.</p>
     ${tf.length ? `<p class="sm" style="margin:0 0 6px">${done} of ${tf.length} test frames labeled${nTruth ? ` · ${nTruth} hand-labeled face${nTruth === 1 ? '' : 's'} in all` : ''}</p>
       <div class="chips tf-chips">${tf.map(f => `<button class="chip" data-tf="${f}" aria-pressed="${truthAt(f).length > 0}" title="Frame ${f}${truthAt(f).length ? ': ' + truthAt(f).map(x => FACE_NAMES[x.t.face]).join(', ') : ': not labeled yet'}">${f}</button>`).join('')}</div>` : ''}
     <div class="row"><button class="btn sm" data-act="testFrames">${tf.length ? 'Suggest again' : 'Suggest frames to label'}</button>${tf.length ? '<button class="btn sm" data-act="testNext">Next to label</button>' : ''}<button class="btn sm primary" data-act="cubeTest" ${nTruth ? '' : 'disabled'}>Test cube tracking</button>${A.cubeTestRep ? '<button class="btn sm" data-act="cubeTestShow">Last result</button>' : ''}</div></div>`;
@@ -1662,11 +1662,36 @@ function suggestTestFrames() {
     for (let d = 0; d < n / TEST_FRAMES / 2; d++) { const f = [c + d, c - d].find(x => x >= 0 && x < n && !inMove(x)); if (f != null) { out.add(f); break; } }
   }
   snap('Suggest test frames'); A.labels.test_frames = [...out].sort((x, y) => x - y); changed();
-  toast(`${out.size} frames to label, spread over the video and off the moves. Next to label (in Details) goes to the first one.`, 'ok');
+  toast(`${out.size} frames to label, spread over the video and off the moves. The bar under the video steps through them; J goes to the next one not labeled yet.`, 'ok');
 }
+// The test frames bar under the video (whatever side tab is open): progress, this frame, previous / next test frame,
+// next to label (J) and the test itself
+function renderTestBar() {
+  const el = $('#testBar'), tf = A?.labels.test_frames || [];
+  if (!tf.length) { if (!el.hidden) el.hidden = true; return; }
+  const done = tf.filter(f => truthAt(f).length).length, i = tf.indexOf(A.cur), here = i >= 0 ? truthAt(A.cur) : null;
+  const html = `<span>Test frames: <b>${done} of ${tf.length}</b> labeled</span>
+    ${i >= 0 ? `<span class="tb-at ${here.length ? 'tb-done' : ''}">· Test frame ${i + 1}: ${here.length ? `${here.map(x => FACE_NAMES[x.t.face]).join(', ')} labeled` : 'label every face you can see (N)'}</span>` : ''}
+    <div class="spacer"></div>
+    <button class="icon-btn" data-tb="prev" title="Previous test frame"><svg><use href="#i-prev"/></svg></button>
+    <button class="icon-btn" data-tb="next" title="Next test frame"><svg><use href="#i-next"/></svg></button>
+    ${i >= 0 && !here.length ? '<button class="btn sm" data-tb="skip" title="Leave this frame out of the test (a layer is turning, or the cube is hidden or blurred)">Skip this frame</button>' : ''}
+    <button class="btn sm" data-tb="todo" title="Next test frame not labeled yet (J)">Next to label <kbd>J</kbd></button>
+    <button class="btn sm ${done === tf.length ? 'primary' : ''}" data-tb="test" ${truthKeys().length ? '' : 'disabled'}>Test cube tracking</button>`;
+  if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
+  el.hidden = false;
+}
+$('#testBar').addEventListener('click', e => {
+  const b = e.target.closest('[data-tb]'); if (!b || !A) return;
+  const tf = A.labels.test_frames || [], a = b.dataset.tb;
+  if (a === 'prev' || a === 'next') { const f = a === 'next' ? tf.find(x => x > A.cur) : tf.filter(x => x < A.cur).at(-1); if (f != null) { video.pause(); seek(f); } }
+  if (a === 'todo') nextTestFrame();
+  if (a === 'skip') { const f = A.cur; snap(`Skip test frame ${f}`); A.labels.test_frames = tf.filter(x => x !== f); changed(); toast(`Frame ${f} left out of the test (Ctrl+Z brings it back).`); nextTestFrame(); }
+  if (a === 'test') runCubeTest();
+});
 function nextTestFrame() {
   const tf = A.labels.test_frames || [], f = tf.find(x => x > A.cur && !truthAt(x).length) ?? tf.find(x => !truthAt(x).length);
-  if (f == null) return toast('All test frames are labeled. Press Test cube tracking.', 'ok');
+  if (f == null) return toast('All test frames are labeled. Press Test cube tracking (under the video).', 'ok');
   video.pause(); seek(f);
 }
 // corner error between two outlines (normalized corners), in video px: the mean over the 4 corners, in the best of the
@@ -1974,6 +1999,7 @@ function updateTransport() {
   $('#tPlay').innerHTML = `<svg><use href="#i-${video.paused ? 'play' : 'pause'}"/></svg>`;
   if (document.activeElement !== $('#tFrame')) $('#tFrame').value = A.cur;
   const s = A.frames[A.cur] / 1e6; $('#tTime').textContent = `${Math.floor(s / 60)}:${(s % 60).toFixed(3).padStart(6, '0')}`;
+  renderTestBar();
 }
 function bindTransport() {
   $('#tPlay').onclick = () => { if (!A) return; video.paused ? video.play() : video.pause(); };
@@ -2026,6 +2052,11 @@ function drawTimeline() {
   c.save(); c.beginPath(); c.rect(x0 - 7, 0, x1 - x0 + 14, H); c.clip();
   c.font = '11px ui-monospace, Menlo, monospace'; c.fillStyle = '#6b7383'; c.strokeStyle = '#2a303b'; c.lineWidth = 1;
   const f0 = Math.max(0, Math.floor(tv.v0)), f1 = Math.min(N - 1, Math.ceil(tv.v0 + span));
+  for (const f of A.labels.test_frames || []) { // test frames: small triangles under the header, green once labeled
+    if (f < f0 - 1 || f > f1 + 1) continue;
+    const x = X(f); c.fillStyle = truthAt(f).length ? '#3ecf8e' : '#f5b84a';
+    c.beginPath(); c.moveTo(x - 4, 22); c.lineTo(x + 4, 22); c.lineTo(x, 16); c.closePath(); c.fill();
+  }
   if (ppf >= 4) { // zoomed in: one tick per frame, labeled with frame numbers
     const fs = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find(s => s * ppf >= 44) || 1200;
     c.beginPath(); for (let f = f0; f <= f1; f++) { const x = X(f); c.moveTo(x, 17); c.lineTo(x, 22); } c.stroke();
@@ -2175,7 +2206,7 @@ function bindKeys() {
       n: startNew, N: startNew, s: detect, S: detect, Enter: () => props()?.length && accept(props().slice()),
       q: toggleQuad, Q: toggleQuad, i: toggleInner, I: toggleInner,
       Escape: () => A.cube ? toggleCube() : A.ghost ? (A.ghost = null, requestRender()) : A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.msel ? (A.msel = null, drawTimeline(), renderSide()) : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
-      r: () => rotate(1), R: () => rotate(-1), t: () => runTrack(1), T: () => runTrack(-1), h: gotoHint, H: gotoHint, k: addKey, K: addKey, g: toggleGap, G: toggleGap,
+      r: () => rotate(1), R: () => rotate(-1), t: () => runTrack(1), T: () => runTrack(-1), h: gotoHint, H: gotoHint, k: addKey, K: addKey, g: toggleGap, G: toggleGap, j: () => A.labels.test_frames?.length && nextTestFrame(), J: () => A.labels.test_frames?.length && nextTestFrame(),
       Delete: () => e.shiftKey ? delTrack() : delMove() || delKey(), Backspace: () => e.shiftKey ? delTrack() : delMove() || delKey(),
       '[': () => jumpKey(-1), ']': () => jumpKey(1), x: movePicker, X: movePicker, ',': () => jumpMove(-1), '.': () => jumpMove(1), Tab: cycleTrack, f: fit, F: fit, p: togglePose, P: togglePose, m: toggleCube, M: toggleCube, b: () => runCube(1), B: () => runCube(-1), c: fillFromImage, '?': showHelp,
     };
@@ -2190,7 +2221,7 @@ function bindKeys() {
 function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
   const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
-    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['B / Shift B', 'Track the whole cube forward / back from the last cube pose on a keyframe to the next one (or the end) and add unreviewed keyframes for every face where needed (Esc stops, keeping what was tracked). With no cube pose labeled yet but the cube state (and moves) known, the cube is found by its colors instead'], ['M', 'Fit cube: place the whole cube by dragging its corners (or inside it to move it); writes keyframes for every face facing the camera'], ['P', '3D pose: show / hide the cube outline and the faces it predicts (with 2 or more faces labeled); click a predicted face to add it'], ['X', 'Add a move (layer turn) starting on this frame, or change the selected move'], [', / .', 'Previous / next move'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['Delete', 'Delete the selected move, or the keyframe here (Shift: whole track)'],
+    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['B / Shift B', 'Track the whole cube forward / back from the last cube pose on a keyframe to the next one (or the end) and add unreviewed keyframes for every face where needed (Esc stops, keeping what was tracked). With no cube pose labeled yet but the cube state (and moves) known, the cube is found by its colors instead'], ['M', 'Fit cube: place the whole cube by dragging its corners (or inside it to move it); writes keyframes for every face facing the camera'], ['P', '3D pose: show / hide the cube outline and the faces it predicts (with 2 or more faces labeled); click a predicted face to add it'], ['X', 'Add a move (layer turn) starting on this frame, or change the selected move'], [', / .', 'Previous / next move'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['J', 'Go to the next test frame not labeled yet (Details → Cube tracking test)'], ['Delete', 'Delete the selected move, or the keyframe here (Shift: whole track)'],
     ['G', 'Hide / show the selected face between the two keyframes around this frame (on a keyframe: the stretch before it)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],

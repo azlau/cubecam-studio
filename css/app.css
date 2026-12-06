@@ -177,6 +177,10 @@ main { overflow: hidden; position: relative; }
 .frame-box input { width: 82px; padding: 4px 6px; font-family: var(--mono); font-size: 12.5px; text-align: right; }
 .transport select { width: auto; padding: 4px 26px 4px 8px; margin-left: 8px; font-size: 12.5px; }
 .transport .tc { margin-left: 8px; }
+.testbar { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-top: 1px solid var(--line); background: var(--surface); font-size: 12.5px; flex: none; flex-wrap: wrap; }
+.testbar[hidden] { display: none; }
+.testbar .tb-at { font-weight: 600; }
+.testbar .tb-done { color: #3ecf8e; }
 .timeline { display: block; width: 100%; height: 152px; background: var(--surface); border-top: 1px solid var(--line); flex: none; cursor: pointer; }
 .ann-side { display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
 .tabs { display: flex; border-bottom: 1px solid var(--line); flex: none; padding: 0 8px; }

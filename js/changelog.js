@@ -3,6 +3,9 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 41, date: '2026-12-06', title: 'Test frames at hand', items: [
+    'Once test frames are suggested (Details → Cube tracking test), a bar under the video shows your progress and steps through them, whatever tab is open: <b>J</b> goes to the next test frame not labeled yet, and <b>Test cube tracking</b> is right there. The test frames are marked on the timeline (green once labeled). <b>Skip this frame</b> leaves out a frame where a layer is turning.',
+  ] },
   { id: 40, date: '2026-12-06', title: 'The demo clip in your dataset folder', items: [
     '<b>Load a demo…</b> now also works with a dataset folder (and so in the installed app): the 8-second clip is added to the folder as a recording, with its true moves, and labels on it are saved there like on any recording. Loading it again opens it. Labels you made on it in try mode in this browser come along.',
   ] },

@@ -33,11 +33,26 @@ const URL0 = 'http://127.0.0.1:8765/';
   await p.click('#tDetect'); await p.waitForFunction(f => window.__ann.props?.f === f, f1, { timeout: 20000 }).catch(() => {});
   const nprop = await p.evaluate(() => window.__ann.props?.list.length || 0);
   if (nprop) { await p.click('#modePill [data-pact=all]'); await p.waitForTimeout(300); }
+  // labeling switches to the Faces tab; the bar under the video keeps the test frames at hand
+  const bar = await p.textContent('#testBar');
+  check(nprop >= 1 && await p.isVisible('#testBar') && /1 of \d+/.test(bar) && /Test frame \d+: .*labeled/.test(bar), `a face labeled on frame ${f1} counts, shown in the bar under the video (${nprop} accepted; "${bar.replace(/\s+/g, ' ').trim().slice(0, 80)}")`);
+  await p.screenshot({ path: SP + '/ct0_bar.png' });
+  await p.keyboard.press('j'); await p.waitForTimeout(400);
+  const nx = await p.evaluate(() => window.__ann.cur);
+  check(nx === tf.tf.find(f => f > f1), `J goes to the next test frame not labeled yet (${nx}), without leaving the Faces tab`);
+  await p.click('#testBar [data-tb=skip]'); await p.waitForTimeout(400);
+  const sk = await p.evaluate(() => ({ tf: window.__ann.labels.test_frames, cur: window.__ann.cur }));
+  check(!sk.tf.includes(nx) && sk.tf.length === tf.tf.length - 1 && sk.cur !== nx, `Skip this frame leaves it out and goes on (${sk.tf.length} left, now on ${sk.cur})`);
+  await p.keyboard.press('Control+z'); await p.waitForTimeout(300);
+  check((await p.evaluate(() => window.__ann.labels.test_frames.length)) === tf.tf.length, 'Ctrl+Z brings it back');
+  await p.fill('#tFrame', String(nx)); await p.press('#tFrame', 'Enter'); await p.waitForTimeout(300);
+  await p.click('#testBar [data-tb=prev]'); await p.waitForTimeout(300);
+  check(await p.evaluate(() => window.__ann.cur) === f1, 'the bar\'s previous button goes back to the labeled test frame');
   await p.click('.ann-side .tabs button[data-tab="details"]'); await p.waitForTimeout(200);
-  check(nprop >= 1 && /1 of \d+ test frames labeled/.test(await p.textContent('#cubeTestSec')), `a face labeled on frame ${f1} counts (${nprop} accepted)`);
+  check(/1 of \d+ test frames labeled/.test(await p.textContent('#cubeTestSec')), 'Details shows the same progress');
   // ---- the test ----
   const before = await p.evaluate(() => JSON.stringify(window.__ann.labels.tracks));
-  await p.click('[data-act=cubeTest]'); await p.waitForSelector('#dlg[open] #ctProg');
+  await p.click('#testBar [data-tb=test]'); await p.waitForSelector('#dlg[open] #ctProg'); // from the bar
   await p.waitForSelector('#dlg[open] form.bench', { timeout: 300000 });
   const rep = await p.evaluate(() => window.__ann.cubeTestRep);
   const r0 = rep.rows[0];
