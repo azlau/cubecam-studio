@@ -275,6 +275,15 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   await p.keyboard.press('v'); await p.waitForTimeout(200);
   check(!(await p.$('#colorCheck')) && !(await p.$('.mini button[data-det]')), 'V hides the color check');
   await p.keyboard.press('v');
+  // What's new: the sidebar button has a dot until opened; the dialog lists the changes, newest first
+  await p.evaluate(() => localStorage.removeItem('cubecam.changesSeen'));
+  await p.reload(); await p.waitForSelector('#v-library:not([hidden])');
+  check(await p.locator('#appNews .news-dot').isVisible(), 'What’s new shows a dot before it was opened');
+  await p.click('#appNews'); await p.waitForSelector('#dlg[open] .chg');
+  const chg = await p.evaluate(() => ({ n: document.querySelectorAll('#dlg .chg').length, first: document.querySelector('#dlg .chg h4').textContent, news: document.querySelectorAll('#dlg .chg.new').length }));
+  check(chg.n > 10 && /Track the whole cube/.test(chg.first) && chg.news === chg.n, `What’s new lists ${chg.n} changes, newest first (${chg.first.slice(0, 30)}…), all new on the first visit`);
+  await p.click('#dlg button[value="ok"]'); await p.reload(); await p.waitForSelector('#v-library:not([hidden])');
+  check(!(await p.locator('#appNews .news-dot').isVisible()), 'the dot is gone after opening it');
   console.log(fails ? `${fails} FAILURES` : 'ALL CHECKS PASSED', 'errors:', errs);
   await b.close(); process.exit(fails ? 1 : 0);
 })();

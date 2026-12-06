@@ -241,6 +241,10 @@ kbd { font: 600 11px var(--mono); background: var(--surface-3); border: 1px soli
 .mini3 { display: grid; grid-template-columns: repeat(3, 22px); gap: 2px; padding: 3px; background: #000; border-radius: 6px; }
 .mini3 i { width: 22px; height: 22px; border-radius: 3px; display: block; }
 
+#appNews { position: relative; } .news-dot { position: absolute; top: 5px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn, #ffb020); }
+.changes { max-height: 62vh; overflow: auto; padding-right: 6px; } .chg { padding: 10px 0; border-top: 1px solid rgba(255,255,255,.08); } .chg:first-child { border-top: 0; }
+.chg h4 { margin: 0 0 6px; font-size: 14px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; } .chg ul { margin: 0; padding-left: 18px; } .chg li { margin: 3px 0; font-size: 13.5px; line-height: 1.45; }
+.chg.new h4 { color: #fff; } .tag.new { background: #ffb020; color: #1a1300; border-radius: 999px; padding: 1px 7px; font-size: 11px; font-weight: 700; }
 .app-ver { font-size: 11px; color: var(--mut); opacity: .7; text-align: center; margin-top: 2px; font-family: ui-monospace, Menlo, monospace; }
 
 /* orientation picker */

@@ -61,6 +61,7 @@
       <div class="app-update" id="appUpdate" hidden><span>A new version is ready.</span><button class="btn sm primary" id="appReload">Reload</button></div>
       <div class="app-update" id="appSignin" hidden><span>You're signed out, so updates can't be checked.</span><a class="btn sm" href="./?signin=1">Sign in</a></div>
       <button class="btn sm ghost" id="appInstall" hidden title="Install CubeCam Studio as an app that also opens without internet">Install app</button>
+      <button class="btn sm ghost" id="appNews" title="What has changed in the app">What’s new<i class="news-dot" hidden></i></button>
       <button class="btn sm ghost" id="appCheck" hidden title="Look for a newer version of the app">Check for updates</button>
       <div class="app-ver" id="appVer" title="App version (commit)">__VERSION__</div>
     </div>
@@ -242,6 +243,7 @@
     "./js/trackrun.js": "./js/trackrun.js?v=__VERSION__",
     "./js/pose.js": "./js/pose.js?v=__VERSION__",
     "./js/cube3d.js": "./js/cube3d.js?v=__VERSION__",
+    "./js/changelog.js": "./js/changelog.js?v=__VERSION__",
     "./js/cuberun.js": "./js/cuberun.js?v=__VERSION__",
     "./js/util.js": "./js/util.js?v=__VERSION__",
     "./vendor/webm-muxer.mjs": "./vendor/webm-muxer.mjs?v=__VERSION__"

@@ -1,0 +1,65 @@
+// What's new: the app's changes, newest first, shown from the "What's new" button in the sidebar. Add an entry at the
+// top for every user-visible change (id: unique, increasing). The button shows a dot until the newest entry was seen.
+import { $, esc, prefs } from './util.js';
+
+export const CHANGES = [
+  { id: 27, date: '2026-12-06', title: 'Track the whole cube', items: [
+    '<b>B / Shift+B</b> follows the whole cube forward or back from the last cube pose on a keyframe: every visible face is tracked, one 3D pose holds them together, and faces turning into view are picked up.',
+    'Afterwards it adds unreviewed keyframes for every face facing the camera, only where the 3D interpolation needs them, and marks where faces leave view. Esc stops and keeps what was tracked; Ctrl+Z removes it all.',
+  ] },
+  { id: 26, date: '2026-12-06', title: '3D interpolation, one-face poses, Fit cube', items: [
+    'Between keyframes, faces follow the cube’s 3D pose interpolated smoothly, so a turning face swings and changes perspective like the real one (switch in the 3D pose panel). Far fewer keyframes are needed.',
+    'A keyframe with a single face gets a pose too, once the recording’s focal length is known.',
+    '<b>Fit cube (M)</b>: place the whole cube by dragging its corners (or inside it to move it); every face facing the camera gets a keyframe from the one pose.',
+    'The Python loader (tools/cubecam_labels.py) interpolates the same way.',
+  ] },
+  { id: 25, date: '2026-12-06', title: 'Whole-cube outline and 3D view', items: [
+    'With a 3D pose, all 12 cube edges are drawn over the video (hidden ones dashed).',
+    'The 3D pose panel shows the cube in 3D as the camera sees it, in the cube state’s colors. Drag to look around; double-click goes back.',
+  ] },
+  { id: 24, date: '2026-12-06', title: '3D pose fitting', items: [
+    'With 2 or more faces labeled on a frame, the cube’s 3D pose and the camera’s focal length are fitted. The other faces are predicted (dashed blue); click one to add it. <b>P</b> shows or hides them.',
+    'The panel says when faces do not fit one cube (wrong face, turned, or a corner off). The pose is saved in labels.json.',
+  ] },
+  { id: 23, date: '2026-12-06', title: 'Labeling timer', items: ['A timer at the top of the annotator shows the active time spent labeling the recording (it pauses after 20 s without input).'] },
+  { id: 22, date: '2026-12-06', title: 'No more wrong covers from the tracker', items: ['The tracker no longer marks stickers as covered. The Faces panel offers to clear covers an earlier version set.'] },
+  { id: 21, date: '2026-12-06', title: 'T tracks to this frame', items: ['<b>T</b> tracks the selected face from its previous keyframe to the current frame and adds one unreviewed keyframe there (<b>Shift+T</b>: from the next one). <b>H</b> goes to where interpolation is furthest from the tracked path.'] },
+  { id: 20, date: '2026-12-06', title: 'Tracker test and clip capture', items: [
+    'Details → Test the tracker measures the face tracker against your keyframes (numbers only, safe to share).',
+    'Add video → Capture: record a clip of a YouTube video or a video file straight into the dataset.',
+  ] },
+  { id: 19, date: '2026-12-06', title: 'Add video clips', items: ['Library → Add video: add a clip of a YouTube video or a video file (tools/add_video.py), with where it came from.'] },
+  { id: 18, date: '2026-12-06', title: 'Face tracker', items: ['The annotator can follow a labeled face from frame to frame.'] },
+  { id: 17, date: '2026-12-06', title: 'Labeling time and keyframe history', items: [
+    'The active labeling time is saved with each recording.',
+    'Every keyframe records where it came from (you, detection, tracking), whether it was reviewed, and what a tool proposed.',
+  ] },
+  { id: 16, date: '2026-12-06', title: 'Corner view', items: ['<b>Q</b> shows zoomed views of the 4 corners of the selected face; click or drag in one to place it. <b>G</b> hides a face between two keyframes.'] },
+  { id: 15, date: '2026-12-06', title: 'Installable, offline, updates', items: [
+    'Install CubeCam Studio as an app that also opens without internet; Import recordings from another folder.',
+    'Check for updates in the sidebar; the app version is shown below it.',
+  ] },
+  { id: 14, date: '2026-12-06', title: 'Face detection and color check', items: [
+    '<b>S</b> finds faces on the current frame; click one to accept it.',
+    'Live color check: a ring around each sticker shows the color the camera sees (<b>V</b>).',
+  ] },
+  { id: 13, date: '2026-12-06', title: 'Easier editing', items: ['Named undo / redo steps, moving keyframes between faces on the timeline, <b>C</b> reads colors for the current appearance only.'] },
+  { id: 12, date: '2026-12-05', title: 'Annotator basics', items: ['Corner magnifier, zoom and frame stepping, one track per face; orientation picker on the Record form (white top, green front by default).'] },
+  { id: 11, date: '2026-12-05', title: 'CubeCam Studio', items: ['Record cube videos with your webcam, keep them in a dataset folder, and label the faces frame by frame.'] },
+];
+
+const seen = () => +prefs.get('changesSeen', 0);
+export const hasNews = () => CHANGES[0].id > seen();
+export function markSeen() { prefs.set('changesSeen', CHANGES[0].id); }
+
+// Fills the dialog with the changes; entries newer than the last visit are marked new.
+export function showChanges(dlg) {
+  const last = seen();
+  dlg.className = 'wide';
+  dlg.innerHTML = `<form method="dialog"><h3>What’s new</h3>
+    <div class="changes">${CHANGES.map(c => `<section class="chg${c.id > last ? ' new' : ''}"><h4>${esc(c.title)}${c.id > last ? ' <span class="tag new">new</span>' : ''} <span class="mut sm">${c.date}</span></h4><ul>${c.items.map(i => `<li>${i}</li>`).join('')}</ul></section>`).join('')}</div>
+    <p class="mut sm" style="margin-top:12px">Planned next: see ROADMAP.md in the repository.</p>
+    <div class="dlg-actions"><button class="btn primary" value="ok">Close</button></div></form>`;
+  dlg.onclose = () => { dlg.className = ''; };
+  markSeen(); dlg.showModal();
+}

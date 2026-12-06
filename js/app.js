@@ -8,6 +8,7 @@ import { orientPicker } from './orient-ui.js';
 import { initAnnotator, openAnnotator, closeAnnotator } from './annotate.js';
 import { importFrom, importSummary } from './import.js';
 import { addVideoDialog } from './addvideo.js';
+import { showChanges, hasNews } from './changelog.js';
 
 export const LIGHTING = ['Daylight (window)', 'Overhead room light', 'Desk lamp', 'Mixed', 'Dim / evening', 'Backlit (window behind)'];
 export const DIRECTION = ['Front', 'Side', 'Above', 'Behind', 'Even / diffuse'];
@@ -394,3 +395,6 @@ function setupLists() {
 }
 
 boot();
+
+// What's new: a dot on the button until the newest change has been looked at
+{ const b = $('#appNews'), dot = b.querySelector('.news-dot'); dot.hidden = !hasNews(); b.onclick = () => { showChanges($('#dlg')); dot.hidden = true; }; }
