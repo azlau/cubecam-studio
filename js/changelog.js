@@ -3,6 +3,9 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 43, date: '2026-12-06', title: 'Corners outside the picture', items: [
+    'A face cut by the edge of the picture can now be labeled at its true size: zoom out below 100% (− key or the wheel) to get room around the video, then place the corner outside the picture. Dragging corners and whole faces works there too (up to half the frame\'s size out).',
+  ] },
   { id: 42, date: '2026-12-06', title: 'Download labels in a dataset folder', items: [
     '<b>Details → Recording</b> now has <b>Download labels</b> with a dataset folder too, and says where the labels file is saved.',
   ] },

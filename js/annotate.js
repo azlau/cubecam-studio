@@ -18,6 +18,8 @@ const video = $('#annVideo'), cv = $('#annCanvas'), ctx = cv.getContext('2d'), s
 const tl = $('#timeline'), tctx = tl.getContext('2d');
 const grab = document.createElement('canvas'), gctx = grab.getContext('2d', { willReadFrequently: true });
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+// a face corner may lie outside the frame (the face is cut by the edge of the picture): up to half the frame's size
+const OUTSIDE = 0.5, clampC = v => clamp(v, -OUTSIDE, 1 + OUTSIDE);
 const dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
 const typing = e => e.target.closest('input, textarea, select, [contenteditable]');
 
@@ -400,7 +402,7 @@ function posePreds() { // predicted outlines of unlabeled faces on the current f
 // image corners and rotation for a predicted face (fixed order) to add to the face's track
 function predToKey(q) {
   const t = A.labels.tracks.find(x => x.face === q.face);
-  const forRot = r => [0, 1, 2, 3].map(i => q.corners[CORNER_CELLS.indexOf(ltcK(CORNER_CELLS[i], r))].map(v => clamp(v, 0, 1)));
+  const forRot = r => [0, 1, 2, 3].map(i => q.corners[CORNER_CELLS.indexOf(ltcK(CORNER_CELLS[i], r))].map(clampC));
   if (t) return { corners: forRot(t.rot), rot: t.rot };
   // a new track: the rotation that lists the corners from the top-left one, like a face clicked with N
   let best = 0, bs = Infinity;
@@ -1183,7 +1185,7 @@ function bindStage() {
       if (inPoly(p, hull(cs.map(c => toScreen(c.at))))) { snap('Move cube'); drag = { kind: 'cubemove', start: toNorm(...p), base: cs.map(c => ({ X: c.X, at: c.at })) }; cv.setPointerCapture(e.pointerId); return; }
     }
     if (A.mode === 'new') {
-      A.pending.push(toNorm(...p).map(v => clamp(v, 0, 1)));
+      A.pending.push(toNorm(...p).map(clampC));
       if (A.pending.length === 4) finishNew(); else requestRender();
       return;
     }
@@ -1206,7 +1208,7 @@ function bindStage() {
   });
   const setQuadCorner = (vw, vh) => {
     const at = trackAt(drag.t, A.cur); if (!at) return;
-    const c = at.corners.map(q => q.slice()); c[drag.j] = [clamp(drag.cur[0] / vw, 0, 1), clamp(drag.cur[1] / vh, 0, 1)];
+    const c = at.corners.map(q => q.slice()); c[drag.j] = [clampC(drag.cur[0] / vw), clampC(drag.cur[1] / vh)];
     setKey(drag.t, A.cur, c, at.occ.slice()); A.dirty = true; setSave('busy', 'Unsaved');
   };
   cv.addEventListener('pointermove', e => {
@@ -1239,16 +1241,16 @@ function bindStage() {
       drag.moved = true; cv.style.cursor = 'grabbing';
       A.view.tx = drag.tx + p[0] - drag.p[0]; A.view.ty = drag.ty + p[1] - drag.p[1]; applyView(); requestRender(); return;
     }
-    const n = toNorm(...p).map(v => clamp(v, 0, 1));
+    const n = toNorm(...p).map(clampC);
     if (drag.kind === 'corner') {
       const at = trackAt(drag.t, A.cur); if (!at) return;
       const f = e.shiftKey ? 0.25 : 1; // Shift: fine adjustment
       drag.cur = [drag.cur[0] + (p[0] - drag.last[0]) * f, drag.cur[1] + (p[1] - drag.last[1]) * f]; drag.last = p;
-      const c = at.corners.map(q => q.slice()); c[drag.j] = toNorm(...drag.cur).map(v => clamp(v, 0, 1)); setKey(drag.t, A.cur, c, at.occ.slice());
+      const c = at.corners.map(q => q.slice()); c[drag.j] = toNorm(...drag.cur).map(clampC); setKey(drag.t, A.cur, c, at.occ.slice());
     } else {
       const dx = n[0] - drag.start[0], dy = n[1] - drag.start[1];
       if (!drag.moved && Math.hypot(dx * A.L.dw, dy * A.L.dh) * A.view.z < 3) return;
-      drag.moved = true; setKey(drag.t, A.cur, drag.base.map(q => [clamp(q[0] + dx, 0, 1), clamp(q[1] + dy, 0, 1)]), drag.occ.slice());
+      drag.moved = true; setKey(drag.t, A.cur, drag.base.map(q => [clampC(q[0] + dx), clampC(q[1] + dy)]), drag.occ.slice());
     }
     A.dirty = true; setSave('busy', 'Unsaved'); requestRender();
   });
@@ -1289,9 +1291,10 @@ function wheelSteps(e) {
   wacc += d; const n = Math.trunc(wacc / 30); wacc -= n * 30; return n;
 }
 function zoomAt(p, factor) {
-  const z = clamp(A.view.z * factor, 1, 16), k = z / A.view.z;
+  const z = clamp(A.view.z * factor, 0.4, 16), k = z / A.view.z;
   A.view.tx = p[0] - (p[0] - A.view.tx) * k; A.view.ty = p[1] - (p[1] - A.view.ty) * k; A.view.z = z;
-  if (z === 1) { A.view.tx = 0; A.view.ty = 0; }
+  if (z === 1 || (z < 1 && Math.abs(z - 1) < 1e-9)) { A.view.tx = 0; A.view.ty = 0; }
+  if (z < 1) { A.view.tx = A.L.W * (1 - z) / 2; A.view.ty = A.L.H * (1 - z) / 2; } // zoomed out: centered
   applyView(); requestRender();
 }
 const zoomKey = f => { if (A.quad) { quadZ = clamp(quadZ * f, 0.2, 10); prefs.set('quadZoom', quadZ); return requestRender(); } zoomAt(A.mouse || [A.L.W / 2, A.L.H / 2], f); };
@@ -1810,7 +1813,7 @@ async function detect() {
   } else found = detectFaces(rgba, w, h, refs ? { refs } : {});
   const vis = visibleTracks(), used = new Set(vis.map(x => x.t.face)), list = [];
   for (const d of found) {
-    const corners = orderCorners(d.corners.map(([x, y]) => [clamp(x / w, 0, 1), clamp(y / h, 0, 1)])), c = centroid(corners);
+    const corners = orderCorners(d.corners.map(([x, y]) => [clampC(x / w), clampC(y / h)])), c = centroid(corners);
     // skip faces that are already labeled on this frame
     if (vis.some(({ at }) => inPoly(c, at.corners) || inPoly(centroid(at.corners), corners)) || list.some(p => inPoly(c, p.corners))) continue;
     const g = suggest(corners, used); used.add(g.face);
@@ -2225,7 +2228,7 @@ function showHelp() {
     ['G', 'Hide / show the selected face between the two keyframes around this frame (on a keyframe: the stretch before it)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],
-    ['Wheel / pinch on video', 'Zoom at the pointer (+ / − keys too)'], ['Drag empty area', 'Pan when zoomed (or right-drag)'], ['Z', 'Zoom to the selected face'], ['F', 'Fit the whole video'],
+    ['Wheel / pinch on video', 'Zoom at the pointer (+ / − keys too); below 100% there is room around the picture to place a corner outside it'], ['Drag empty area', 'Pan when zoomed (or right-drag)'], ['Z', 'Zoom to the selected face'], ['F', 'Fit the whole video'],
     ['L', 'Corner magnifier on / off'], ['Q', 'Corner view: zoomed views of all 4 corners; click or drag in one to place it (wheel zooms)'], ['I', 'In corner view: show / hide the 4 grid crossings (they sit on the gaps between stickers when the corners are right)'], ['V', 'Live color check on / off (ring = color the camera sees)'], ['E', 'Color evidence on / off: a dot on every sticker the labels or the 3D pose show, in the color it most likely is (faint: unsure; grey ring: finger, glare or blur; red ring: not the color the cube state says)'], ['Ctrl Z / Ctrl Shift Z', 'Undo / redo']];
   d.innerHTML = `<form method="dialog"><h3>Labeling shortcuts</h3><dl class="keys">${rows.map(([a, b]) => `<dt>${a.split(' / ').map(x => `<kbd>${esc(x)}</kbd>`).join(' / ')}</dt><dd>${esc(b)}</dd>`).join('')}</dl>
     <p class="mut sm" style="margin-top:14px">Labels are interpolated between keyframes. Add a keyframe whenever the overlay drifts off the stickers, or let the tracker (T) add them and review its keyframes.</p>

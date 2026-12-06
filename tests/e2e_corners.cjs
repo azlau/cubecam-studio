@@ -66,6 +66,20 @@ const sh = (c, s) => c.map((_, i) => c[(i + s) % 4]);
   K = await keys();
   check(await A(() => window.__ann.labels.tracks.length) === 1 && K.length === 3 && K[1].f === 45 && orderOf(K[1].c, C(45)) === 2, `new keyframe at 45 lists its corners like its neighbors (order ${orderOf(K[1].c, C(45))})`);
   check(await p.isHidden('#twistWarn'), 'no warning after labeling inside the stretch');
+  // ---- a corner outside the picture: zoom out below 100%, place it in the margin ----
+  await go(90); await p.keyboard.press('Escape');
+  for (let i = 0; i < 3; i++) await p.keyboard.press('-');
+  await p.waitForTimeout(200);
+  const z = await A(() => window.__ann.view.z);
+  const box = await p.$eval('#annCanvas', e => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top }; });
+  const at = xy => A(([x, y]) => { const a = window.__ann; return [a.view.tx + a.view.z * (a.L.ox + x * a.L.dw), a.view.ty + a.view.z * (a.L.oy + y * a.L.dh)]; }, xy);
+  const n0 = await A(() => window.__ann.labels.tracks.reduce((n, t) => n + t.keyframes.length, 0));
+  await p.keyboard.press('n');
+  for (const q of [[-0.12, 0.2], [0.3, 0.2], [0.3, 0.7], [-0.12, 0.7]]) { const s2 = await at(q); await p.mouse.click(box.x + s2[0], box.y + s2[1]); await p.waitForTimeout(80); }
+  await p.waitForTimeout(300);
+  const nk = await A(() => { const a = window.__ann; for (const t of a.labels.tracks) { const k = t.keyframes.find(k => k.f === a.cur); if (k) return k.corners; } return null; });
+  check(z < 1 && nk && Math.min(...nk.map(c => c[0])) < -0.1 && (await A(() => window.__ann.labels.tracks.reduce((n, t) => n + t.keyframes.length, 0))) === n0 + 1, `zoomed out to ${Math.round(z * 100)}%, a face with 2 corners left of the picture is kept as placed (x ${nk && Math.min(...nk.map(c => c[0])).toFixed(2)})`);
+  await p.keyboard.press('f');
   check(!errs.length, `no page errors ${JSON.stringify(errs)}`);
   await b.close();
   console.log(fails ? `${fails} FAILED` : 'ALL CHECKS PASSED');
