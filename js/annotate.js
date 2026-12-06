@@ -5,7 +5,7 @@ import { FACES, COLORS, COLOR_KEYS, FACE_NAMES, faceStickers, setFaceFromLocal, 
 import { orientPicker } from './orient-ui.js';
 import { detectFaces } from './detect.js';
 
-let opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
+let opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), quadZ = prefs.get('quadZoom', 1), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
 const video = $('#annVideo'), cv = $('#annCanvas'), ctx = cv.getContext('2d'), stage = $('#annStage');
 const tl = $('#timeline'), tctx = tl.getContext('2d');
 const grab = document.createElement('canvas'), gctx = grab.getContext('2d', { willReadFrequently: true });
@@ -50,7 +50,7 @@ export async function openAnnotator({ id, dir }) {
   if (!A.labels.tracks.length) A.sel = null; else A.sel = A.labels.tracks[0].id;
   video.requestVideoFrameCallback(onVideoFrame);
   seek(0);
-  window.__ann = A; // for automated tests
+  window.__ann = A; window.__quadTiles = () => quadTiles(A.L.W, A.L.H); // for automated tests
 }
 
 export async function closeAnnotator() {
@@ -343,10 +343,12 @@ function render() {
     P.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); if (P.length === 4) ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
     A.pending.map(toScreen).forEach(p => { ctx.beginPath(); ctx.arc(p[0], p[1], 5, 0, 7); ctx.fillStyle = '#ffd500'; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.stroke(); });
   }
-  drawLoupe(W, H);
+  if (A.quad) drawQuad(W, H); else drawLoupe(W, H);
   const mp = $('#modePill');
   const np = props()?.length || 0;
-  mp.hidden = A.mode !== 'new' && !np;
+  mp.hidden = A.mode !== 'new' && !np && !A.quad;
+  mp.classList.toggle('bottom', !!A.quad);
+  if (A.quad) { const t = selTrack(), at = t && trackAt(t, A.cur); mp.textContent = `Corner view${at ? ` · ${FACE_NAMES[t.face]} face · ${at.key ? 'keyframe' : 'interpolated'}` : ''} · click or drag in a tile to place a corner · wheel zooms · Q returns`; }
   if (A.mode === 'new') mp.textContent = `Click the 4 corners of one face (${A.pending.length}/4) · Esc cancels`;
   else if (np) mp.textContent = `${np} face${np > 1 ? 's' : ''} found · click to accept${np > 1 ? ' · Enter: all' : ''} · Esc: dismiss`;
 }
@@ -386,6 +388,67 @@ function drawLoupe(W, H) {
   ctx.restore();
   roundRect(X, Y, D, D, 10); ctx.lineWidth = 1.5; ctx.strokeStyle = '#5b8cff'; ctx.stroke();
 }
+// Corner view (Q): the stage becomes a 2x2 grid of zoomed views, one per corner of the selected face, each placed
+// where its corner is on screen. Tiles are drawn from the full-resolution frame; editing happens in video pixels.
+function quadTiles(W, H) {
+  const t = selTrack(), at = t && trackAt(t, A.cur);
+  if (!at || !video.videoWidth) return { t, at, tiles: [] };
+  const vw = video.videoWidth, vh = video.videoHeight, V = at.corners.map(([x, y]) => [x * vw, y * vh]);
+  const g = 6, tw = (W - 3 * g) / 2, th = (H - 3 * g) / 2;
+  const side = (dist(V[0], V[1]) + dist(V[1], V[2]) + dist(V[2], V[3]) + dist(V[3], V[0])) / 4;
+  // by default a tile spans about 40% of the face's side; the wheel scales that
+  const m = clamp(Math.min(tw, th) * 2.5 / Math.max(side, 1) * quadZ, 0.5, 40);
+  const s0 = V.reduce((b, p, i) => p[0] + p[1] < V[b][0] + V[b][1] ? i : b, 0); // top-left corner on screen
+  const tiles = [[g, g], [2 * g + tw, g], [2 * g + tw, 2 * g + th], [g, 2 * g + th]].map(([x, y], q) => {
+    const j = (s0 + q) % 4, live = drag?.kind === 'qcorner' && drag.j === j;
+    return { x, y, w: tw, h: th, j, m, c: live ? drag.center : V[j], name: ['Top left', 'Top right', 'Bottom right', 'Bottom left'][q] };
+  });
+  return { t, at, tiles, V, vw, vh };
+}
+const tileMap = (T, v) => [T.x + T.w / 2 + (v[0] - T.c[0]) * T.m, T.y + T.h / 2 + (v[1] - T.c[1]) * T.m];
+const tileInv = (T, p) => [T.c[0] + (p[0] - T.x - T.w / 2) / T.m, T.c[1] + (p[1] - T.y - T.h / 2) / T.m];
+function drawQuad(W, H) {
+  ctx.fillStyle = '#0b0d11'; ctx.fillRect(0, 0, W, H);
+  const { t, at, tiles, V } = quadTiles(W, H);
+  if (!tiles.length) {
+    ctx.fillStyle = '#98a1b0'; ctx.font = '14px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(t ? 'The selected face is not labeled on this frame.' : visibleTracks().length ? 'Press Tab to select a face.' : 'No face is labeled on this frame.', W / 2, H / 2);
+    return;
+  }
+  const s0 = A.L.dw / video.videoWidth; // screen px per video px in the fitted view
+  for (const T of tiles) {
+    ctx.save(); roundRect(T.x, T.y, T.w, T.h, 8); ctx.clip();
+    ctx.fillStyle = '#000'; ctx.fillRect(T.x, T.y, T.w, T.h);
+    ctx.imageSmoothingEnabled = T.m < 5;
+    ctx.drawImage(video, T.c[0] - T.w / 2 / T.m, T.c[1] - T.h / 2 / T.m, T.w / T.m, T.h / T.m, T.x, T.y, T.w, T.h);
+    ctx.imageSmoothingEnabled = true;
+    const S = V.map(v => tileMap(T, v)), Hm = homog(S);
+    ctx.beginPath(); S.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(91,140,255,.9)'; ctx.stroke();
+    ctx.beginPath(); for (let i = 1; i < 3; i++) { ctx.moveTo(...Hm(i / 3, 0)); ctx.lineTo(...Hm(i / 3, 1)); ctx.moveTo(...Hm(0, i / 3)); ctx.lineTo(...Hm(1, i / 3)); }
+    ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(91,140,255,.45)'; ctx.stroke();
+    // the corner: crosshair with a gap, so the pixel under it stays visible
+    const [cx, cy] = S[T.j];
+    const arm = (w, col) => { ctx.lineWidth = w; ctx.strokeStyle = col; ctx.beginPath();
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { ctx.moveTo(cx + dx * 5, cy + dy * 5); ctx.lineTo(cx + dx * 18, cy + dy * 18); } ctx.stroke(); };
+    arm(3.2, 'rgba(0,0,0,.85)'); arm(1.4, at.key ? '#fff' : '#ffd500');
+    const label = `${T.name}${T.j === 0 ? ' · first corner' : ''} · ${Math.round(T.m / s0)}×`;
+    ctx.font = '600 11.5px system-ui'; const lw = ctx.measureText(label).width;
+    ctx.fillStyle = 'rgba(10,12,16,.82)'; ctx.fillRect(T.x, T.y, lw + 16, 22);
+    ctx.fillStyle = '#e8eaef'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(label, T.x + 8, T.y + 11.5);
+    ctx.restore();
+    roundRect(T.x, T.y, T.w, T.h, 8); ctx.lineWidth = drag?.kind === 'qcorner' && drag.j === T.j ? 2.2 : 1; ctx.strokeStyle = drag?.kind === 'qcorner' && drag.j === T.j ? '#5b8cff' : '#2a303b'; ctx.stroke();
+  }
+}
+function toggleQuad() {
+  if (!A) return;
+  A.quad = !A.quad;
+  if (A.quad) {
+    if (A.mode === 'new') cancelNew();
+    if (!(selTrack() && trackAt(selTrack(), A.cur))) { const v = visibleTracks()[0]; if (v) { A.sel = v.t.id; renderSide(); drawTimeline(); } }
+  }
+  $('#tQuad').setAttribute('aria-pressed', !!A.quad); cv.style.cursor = A.quad ? 'crosshair' : ''; requestRender();
+}
 function roundRect(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
 
 /* ================= stage interaction ================= */
@@ -399,6 +462,14 @@ function bindStage() {
     if (e.button === 1 || e.button === 2 || (e.button === 0 && e.altKey)) { drag = { kind: 'pan', p, tx: A.view.tx, ty: A.view.ty }; cv.setPointerCapture(e.pointerId); return; }
     if (e.button !== 0) return;
     video.pause();
+    if (A.quad) {
+      const q = quadTiles(A.L.W, A.L.H), T = q.tiles.find(T => p[0] >= T.x && p[0] < T.x + T.w && p[1] >= T.y && p[1] < T.y + T.h);
+      if (!T) return;
+      snap('Move corner');
+      // click: the corner goes where you clicked; Shift: keep it and drag it at quarter speed
+      drag = { kind: 'qcorner', t: q.t, j: T.j, center: T.c, m: T.m, last: p, cur: e.shiftKey ? q.V[T.j] : tileInv(T, p) };
+      setQuadCorner(q.vw, q.vh); cv.setPointerCapture(e.pointerId); requestRender(); return;
+    }
     if (A.mode === 'new') {
       A.pending.push(toNorm(...p).map(v => clamp(v, 0, 1)));
       if (A.pending.length === 4) finishNew(); else requestRender();
@@ -419,9 +490,20 @@ function bindStage() {
     } else { drag = { kind: 'pan', p, tx: A.view.tx, ty: A.view.ty, click: true, moved: false }; cv.setPointerCapture(e.pointerId); }
     requestRender();
   });
+  const setQuadCorner = (vw, vh) => {
+    const at = trackAt(drag.t, A.cur); if (!at) return;
+    const c = at.corners.map(q => q.slice()); c[drag.j] = [clamp(drag.cur[0] / vw, 0, 1), clamp(drag.cur[1] / vh, 0, 1)];
+    setKey(drag.t, A.cur, c, at.occ.slice()); A.dirty = true; setSave('busy', 'Unsaved');
+  };
   cv.addEventListener('pointermove', e => {
     if (!A) return;
     const p = stagePoint(e); A.mouse = p;
+    if (drag?.kind === 'qcorner') {
+      const f = (e.shiftKey ? 0.25 : 1) / drag.m;
+      drag.cur = [drag.cur[0] + (p[0] - drag.last[0]) * f, drag.cur[1] + (p[1] - drag.last[1]) * f]; drag.last = p;
+      setQuadCorner(video.videoWidth, video.videoHeight); requestRender(); return;
+    }
+    if (A.quad && !drag) return;
     if (!drag) {
       if (A.mode === 'new') return requestRender();
       const t = selTrack(), at = t && trackAt(t, A.cur);
@@ -460,7 +542,7 @@ function bindStage() {
   cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
   cv.addEventListener('pointerleave', () => { if (A && !drag) { A.mouse = null; A.hoverHandle = false; requestRender(); } });
   cv.addEventListener('dblclick', e => {
-    if (!A || A.mode !== 'select') return;
+    if (!A || A.mode !== 'select' || A.quad) return;
     const t = selTrack(), at = t && trackAt(t, A.cur); if (!at) return;
     const p = stagePoint(e), Hm = homog(at.corners.map(toScreen));
     for (let k = 0; k < 9; k++) { const c = Hm((k % 3 + 0.5) / 3, (Math.floor(k / 3) + 0.5) / 3), cell = dist(Hm(0, 0), Hm(1 / 3, 0)); if (dist(c, p) < cell * 0.45) { toggleOcc(k); break; } }
@@ -469,7 +551,9 @@ function bindStage() {
     if (!A) return; e.preventDefault();
     // horizontal scroll (trackpad swipe) or Shift + wheel steps frames; vertical wheel or pinch zooms
     if (!e.ctrlKey && (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY))) { const n = wheelSteps(e); if (n) { video.pause(); seek(A.cur + n); } return; }
-    zoomAt(stagePoint(e), Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
+    const f = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015));
+    if (A.quad) { quadZ = clamp(quadZ * f, 0.2, 10); prefs.set('quadZoom', quadZ); requestRender(); return; }
+    zoomAt(stagePoint(e), f);
   }, { passive: false });
 }
 // Turns wheel/trackpad deltas into whole frame steps: one per mouse-wheel notch, one per ~30 px of trackpad travel.
@@ -485,7 +569,7 @@ function zoomAt(p, factor) {
   if (z === 1) { A.view.tx = 0; A.view.ty = 0; }
   applyView(); requestRender();
 }
-const zoomKey = f => zoomAt(A.mouse || [A.L.W / 2, A.L.H / 2], f);
+const zoomKey = f => { if (A.quad) { quadZ = clamp(quadZ * f, 0.2, 10); prefs.set('quadZoom', quadZ); return requestRender(); } zoomAt(A.mouse || [A.L.W / 2, A.L.H / 2], f); };
 function zoomToFace() {
   const t = selTrack(), at = t && trackAt(t, A.cur);
   if (!at) return toast(t ? 'The selected face is not in view on this frame.' : 'Select a face first.');
@@ -628,11 +712,20 @@ function delKey() {
   if (!t.keyframes.length) { A.labels.tracks = A.labels.tracks.filter(x => x !== t); A.sel = null; }
   changed();
 }
+// G: hides (or shows again) the stretch between two keyframes of the selected face: the one the playhead is in,
+// or, on a keyframe, the one just before it. A hidden stretch is a gap on its later keyframe.
 function toggleGap() {
-  const t = selTrack(); if (!t) return;
-  const i = t.keyframes.findIndex(k => k.f === A.cur);
-  if (i <= 0) return toast(i === 0 ? 'The first keyframe cannot start a gap.' : 'Go to a keyframe to mark a gap before it.');
-  const k = t.keyframes[i]; snap(k.gap ? 'Remove gap' : 'Mark gap'); if (k.gap) delete k.gap; else k.gap = true; changed();
+  const t = selTrack(); if (!t) return toast('Select a face first.');
+  const ks = t.keyframes; let i = ks.findIndex(k => k.f === A.cur);
+  if (i === 0) return toast('This is the first keyframe of the face: there is nothing before it to hide.');
+  if (i < 0) {
+    i = ks.findIndex(k => k.f > A.cur);
+    if (i <= 0) return toast(`This frame is ${i === 0 ? 'before the first' : 'after the last'} keyframe of the ${FACE_NAMES[t.face]} face, so it is already unlabeled.`);
+  }
+  const k = ks[i], a = ks[i - 1], hide = !k.gap;
+  snap(hide ? 'Hide stretch' : 'Show stretch'); if (hide) k.gap = true; else delete k.gap; changed();
+  const range = k.f - a.f > 1 ? `frames ${a.f + 1}–${k.f - 1}` : 'nothing in between';
+  toast(hide ? `Hidden: ${FACE_NAMES[t.face]} face between keyframes ${a.f} and ${k.f} (${range}). G again shows it.` : `Shown again: ${FACE_NAMES[t.face]} face, frames ${a.f}–${k.f} are interpolated.`);
 }
 async function delTrack() {
   const t = selTrack(); if (!t) return;
@@ -716,7 +809,7 @@ function bindTransport() {
   $('#tFrame').onchange = () => seek(+$('#tFrame').value);
   $('#tFrame').onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') { if (e.key === 'Enter') seek(+$('#tFrame').value); e.target.blur(); } };
   $('#tRate').onchange = () => { video.playbackRate = +$('#tRate').value; };
-  $('#tFit').onclick = fit; $('#tZoomFace').onclick = zoomToFace; $('#tLoupe').onclick = toggleLoupe;
+  $('#tFit').onclick = fit; $('#tZoomFace').onclick = zoomToFace; $('#tLoupe').onclick = toggleLoupe; $('#tQuad').onclick = toggleQuad;
   $('#tNew').onclick = startNew; $('#tDetect').onclick = detect;
 }
 
@@ -858,7 +951,8 @@ function bindKeys() {
       '+': () => zoomKey(1.4), '=': () => zoomKey(1.4), '-': () => zoomKey(1 / 1.4), '_': () => zoomKey(1 / 1.4),
       z: zoomToFace, Z: zoomToFace, l: toggleLoupe, L: toggleLoupe, v: toggleCheck, V: toggleCheck,
       n: startNew, N: startNew, s: detect, S: detect, Enter: () => props()?.length && accept(props().slice()),
-      Escape: () => A.mode === 'new' ? cancelNew() : props()?.length ? dismissProps() : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
+      q: toggleQuad, Q: toggleQuad,
+      Escape: () => A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
       r: () => rotate(1), R: () => rotate(-1), k: addKey, K: addKey, g: toggleGap, G: toggleGap,
       Delete: () => e.shiftKey ? delTrack() : delKey(), Backspace: () => e.shiftKey ? delTrack() : delKey(),
       '[': () => jumpKey(-1), ']': () => jumpKey(1), Tab: cycleTrack, f: fit, F: fit, c: fillFromImage, '?': showHelp,
@@ -875,11 +969,11 @@ function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
   const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
     ['R / Shift R', 'Rotate sticker layout'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['Delete', 'Delete keyframe here (Shift: whole track)'],
-    ['G', 'Toggle gap before this keyframe (face hidden in between)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
+    ['G', 'Hide / show the selected face between the two keyframes around this frame (on a keyframe: the stretch before it)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],
     ['Wheel / pinch on video', 'Zoom at the pointer (+ / − keys too)'], ['Drag empty area', 'Pan when zoomed (or right-drag)'], ['Z', 'Zoom to the selected face'], ['F', 'Fit the whole video'],
-    ['L', 'Corner magnifier on / off'], ['V', 'Live color check on / off (ring = color the camera sees)'], ['Ctrl Z / Ctrl Shift Z', 'Undo / redo']];
+    ['L', 'Corner magnifier on / off'], ['Q', 'Corner view: zoomed views of all 4 corners; click or drag in one to place it (wheel zooms)'], ['V', 'Live color check on / off (ring = color the camera sees)'], ['Ctrl Z / Ctrl Shift Z', 'Undo / redo']];
   d.innerHTML = `<form method="dialog"><h3>Labeling shortcuts</h3><dl class="keys">${rows.map(([a, b]) => `<dt>${a.split(' / ').map(x => `<kbd>${esc(x)}</kbd>`).join(' / ')}</dt><dd>${esc(b)}</dd>`).join('')}</dl>
     <p class="mut sm" style="margin-top:14px">Labels are interpolated between keyframes. Add a keyframe whenever the overlay drifts off the stickers; every 10–20 frames is typical for slow motion.</p>
     <div class="dlg-actions"><button class="btn primary" value="ok">Got it</button></div></form>`;

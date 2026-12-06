@@ -34,6 +34,7 @@
   <symbol id="i-zoom" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 20 20M10.5 7.5v6M7.5 10.5h6"/></g></symbol>
   <symbol id="i-loupe" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M12 7v3.2M12 13.8V17M7 12h3.2M13.8 12H17"/></g></symbol>
   <symbol id="i-scan" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><path d="M9 9h6v6H9z" stroke-dasharray="2 2"/></g></symbol>
+  <symbol id="i-quad" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></g></symbol>
   <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
 </svg>
 
@@ -192,9 +193,10 @@
             <select id="tRate" aria-label="Playback speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
             <div class="spacer"></div>
             <button class="icon-btn" id="tLoupe" title="Corner magnifier (L)" aria-pressed="true"><svg><use href="#i-loupe"/></svg></button>
+            <button class="icon-btn" id="tQuad" title="Corner view: zoom on all 4 corners (Q)" aria-pressed="false"><svg><use href="#i-quad"/></svg></button>
             <button class="icon-btn" id="tZoomFace" title="Zoom to selected face (Z)"><svg><use href="#i-zoom"/></svg></button>
             <button class="icon-btn" id="tFit" title="Fit video (F)"><svg><use href="#i-fit"/></svg></button>
-            <button class="btn sm" id="tDetect" title="Detect faces on this frame (S)"><svg><use href="#i-scan"/></svg>Detect</button>
+            <button class="icon-btn" id="tDetect" title="Detect faces on this frame (S)" aria-label="Detect faces"><svg><use href="#i-scan"/></svg></button>
             <button class="btn primary sm" id="tNew" title="Label a new face (N)"><svg><use href="#i-plus"/></svg>New face</button>
           </div>
           <canvas id="timeline" class="timeline" aria-label="Timeline of labeled face tracks"></canvas>

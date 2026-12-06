@@ -271,3 +271,4 @@ dialog h3 { font-size: 17px; }
 .imp-ch fieldset { border: 1px solid var(--line-2); border-radius: var(--r-sm); padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .imp-ch legend { padding: 0 4px; font-weight: 600; }
 .imp-prog { margin-top: 12px; }
+.mode-pill.bottom { top: auto; bottom: 14px; }
