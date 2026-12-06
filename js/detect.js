@@ -104,16 +104,17 @@ export function stickerCandidates(cls, w, h) {
 
 // Stickers of one face share their perspective distortion, so their shape tensors are alike; a neighboring face differs.
 const shapeDist = (a, b) => Math.hypot(a.S[0] - b.S[0], a.S[1] - b.S[1], Math.SQRT2 * (a.S[2] - b.S[2]));
-export let SHAPE_TOL = 0.45;
+export let SHAPE_TOL = 1.2, CLASSIC_GRID = { minEdge: 0.45, minLine: 0.4, minOuter: 0.4, minUniform: 5, shift: false };
+export const setClassicGrid = g => { CLASSIC_GRID = g; };
 export const setShapeTol = v => { SHAPE_TOL = v; }; // for tuning
 
 // Assigns candidates to integer lattice cells around seed s with lattice vectors u, v (affine first, then homography).
-function latticeFit(G, s, u, v) {
+function latticeFit(G, s, u, v, TOL) {
   const det = u[0] * v[1] - u[1] * v[0]; if (Math.abs(det) < 1e-6) return null;
   let cells = new Map();
   const put = (key, p, r) => { const o = cells.get(key); if (!o || r < o.r) cells.set(key, { p, r }); };
   for (const p of G) {
-    if (shapeDist(p, s) > SHAPE_TOL) continue;
+    if (shapeDist(p, s) > TOL) continue;
     const dx = p.x - s.x, dy = p.y - s.y, i = (dx * v[1] - dy * v[0]) / det, j = (u[0] * dy - u[1] * dx) / det, ri = Math.round(i), rj = Math.round(j);
     const r = Math.hypot(i - ri, j - rj);
     if (r < 0.3 && Math.abs(ri) <= 2 && Math.abs(rj) <= 2) put(`${ri},${rj}`, p, r);
@@ -130,7 +131,7 @@ function latticeFit(G, s, u, v) {
       for (const p of G) {
         const d = Math.hypot(p.x - q[0], p.y - q[1]);
         // a sticker fills most of its cell: rejects specks and blobs that merely line up
-        if (d < bd && shapeDist(p, s) < SHAPE_TOL && p.area > 0.3 * cellA && p.area < 1.15 * cellA) { bd = d; best = p; }
+        if (d < bd && shapeDist(p, s) < TOL && p.area > 0.3 * cellA && p.area < 1.15 * cellA) { bd = d; best = p; }
       }
       if (best) nc.set(`${i},${j}`, { p: best, r: bd / pitch });
     }
@@ -170,7 +171,8 @@ function gridEvidence(H, cls, seams, w, h) {
     for (let t = -0.4; t <= 2.41; t += 0.2) {
       const [a, b, m] = vert ? [[l - 0.25, t], [l + 0.25, t], [l, t]] : [[t, l - 0.25], [t, l + 0.25], [t, l]];
       const ca = clsAt(...a), cb = clsAt(...b); n++;
-      if (seamNear(...m) || (ca >= 0 && cb >= 0 && ca !== cb)) e++;
+      // a seam, a change of color, or a border: no color on the line between two colored cells (stickered cubes)
+      if (seamNear(...m) || (ca >= 0 && cb >= 0 && (ca !== cb || clsAt(...m) === -1))) e++;
     }
     lines.push(e / n);
   }
@@ -196,16 +198,32 @@ function gridEvidence(H, cls, seams, w, h) {
   return { edge: lines.reduce((a, b) => a + b, 0) / 4, minLine: Math.min(...lines), outer: Math.min(...outer), uniform: uni.filter(Boolean).length, colors };
 }
 export let DEFAULT_SEAMS = { r: 3, thr: 2 };
-export let GRID = { minEdge: 0.45, minLine: 0.35, minOuter: 0.4, minUniform: 6 };
+export let GRID = { minEdge: 0.45, minLine: 0.45, minOuter: 0.4, minUniform: 7 };
 export const setGrid = g => { GRID = g; }; // for tuning
 export const setSeams = s => { DEFAULT_SEAMS = s; }; // for tuning
-export function detectFaces(rgba, w, h, { refs = REF_LAB, minStickers = 5, seams = DEFAULT_SEAMS } = {}) {
+// Two passes, merged: the classic one (sticker borders separate the stickers; best on stickered cubes and clean
+// renders) and the stickerless one (seams cut, every face checked against the image). Where both find a face, the
+// classic one is kept.
+export function detectFaces(rgba, w, h, { refs = REF_LAB, minStickers = 5, seams = DEFAULT_SEAMS, grid = GRID } = {}) {
+  const a = detectPass(rgba, w, h, { refs, minStickers, seams: null, grid: CLASSIC_GRID, tol: 0.45 });
+  if (!seams) return a;
+  const ctr = q => [(q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4, (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4];
+  const size = q => Math.hypot(q[2][0] - q[0][0], q[2][1] - q[0][1]) / 1.41;
+  const out = [...a];
+  for (const f of detectPass(rgba, w, h, { refs, minStickers, seams, grid, tol: SHAPE_TOL })) {
+    const c = ctr(f.corners);
+    if (!out.some(o => { const d = ctr(o.corners); return Math.hypot(c[0] - d[0], c[1] - d[1]) < 0.5 * Math.max(size(o.corners), size(f.corners)); })) out.push(f);
+  }
+  return out.sort((x, y) => y.stickers - x.stickers);
+}
+function detectPass(rgba, w, h, { refs, minStickers, seams, grid, tol }) {
+  const GRID = grid, TOL = tol;
   const sm = seams ? seamMask(rgba, w, h, seams) : null, cls = classify(rgba, w, h, refs, sm), cand = stickerCandidates(cls, w, h);
   // clusters of neighboring candidates of similar size
   const parent = cand.map((_, i) => i), find = i => parent[i] === i ? i : (parent[i] = find(parent[i]));
   for (let a = 0; a < cand.length; a++) for (let b = a + 1; b < cand.length; b++) {
     const A = cand[a], B = cand[b], s = Math.max(A.size, B.size);
-    if (Math.max(A.area, B.area) / Math.min(A.area, B.area) < 3.5 && Math.hypot(A.x - B.x, A.y - B.y) < 1.9 * s && shapeDist(A, B) < SHAPE_TOL) parent[find(a)] = find(b);
+    if (Math.max(A.area, B.area) / Math.min(A.area, B.area) < 3.5 && Math.hypot(A.x - B.x, A.y - B.y) < 1.9 * s && shapeDist(A, B) < TOL) parent[find(a)] = find(b);
   }
   const groups = new Map(); cand.forEach((c, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(c); });
   const faces = [];
@@ -213,11 +231,11 @@ export function detectFaces(rgba, w, h, { refs = REF_LAB, minStickers = 5, seams
     while (G.length >= minStickers) {
       let best = null;
       for (const s of G) {
-        const nb = G.filter(p => p !== s && shapeDist(p, s) < SHAPE_TOL && Math.hypot(p.x - s.x, p.y - s.y) < 1.9 * Math.max(p.size, s.size)).sort((a, b) => Math.hypot(a.x - s.x, a.y - s.y) - Math.hypot(b.x - s.x, b.y - s.y)).slice(0, 6);
+        const nb = G.filter(p => p !== s && shapeDist(p, s) < TOL && Math.hypot(p.x - s.x, p.y - s.y) < 1.9 * Math.max(p.size, s.size)).sort((a, b) => Math.hypot(a.x - s.x, a.y - s.y) - Math.hypot(b.x - s.x, b.y - s.y)).slice(0, 6);
         for (let a = 0; a < nb.length; a++) for (let b = a + 1; b < nb.length; b++) {
           const u = [nb[a].x - s.x, nb[a].y - s.y], v = [nb[b].x - s.x, nb[b].y - s.y], lu = Math.hypot(...u), lv = Math.hypot(...v);
           if (Math.abs((u[0] * v[0] + u[1] * v[1]) / (lu * lv)) > 0.7 || lu / lv > 2.6 || lv / lu > 2.6) continue;
-          const f = latticeFit(G, s, u, v);
+          const f = latticeFit(G, s, u, v, TOL);
           if (f && (!best || f.score > best.score)) best = f;
         }
       }
@@ -232,7 +250,8 @@ export function detectFaces(rgba, w, h, { refs = REF_LAB, minStickers = 5, seams
       // check the grid against the image, and its shifts by one cell (merged same-color cells can put the window off)
       let pick = null;
       if (GRID) {
-        for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+        const S = GRID.shift === false ? [0] : [-1, 0, 1];
+        for (const di of S) for (const dj of S) {
           const Hs = fitHomography(best.pts.map(q => [q.i - di, q.j - dj]), best.pts.map(q => [q.p.x, q.p.y]));
           if (!Hs) continue;
           const ev = gridEvidence(Hs, cls, sm, w, h), sc = ev.edge + ev.minLine + ev.outer + ev.uniform / 9 - (di || dj ? 0.05 : 0);

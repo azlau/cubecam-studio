@@ -75,7 +75,7 @@ export function cubeRegion(ev) {
 // its 4 inner lines (and, at half weight, its outline) that lie on an edge; weighted by how directly it faces the
 // camera. Also returns the faces with their corners and cell colors when `read` is set.
 const CELL_PTS = [[0, 0], [-0.28, -0.28], [0.28, -0.28], [-0.28, 0.28], [0.28, 0.28], [0, -0.3], [0, 0.3], [-0.3, 0], [0.3, 0]];
-export let FACE_BASE = 1.7, LINE_MODE = 'exact';
+export let FACE_BASE = 1.7, LINE_MODE = 'loose';
 export const setLineMode = v => { LINE_MODE = v; };
 export const setFaceBase = v => { FACE_BASE = v; }; // for tuning
 const LINE_T = Array.from({ length: 13 }, (_, k) => -1.35 + k * 0.225);
@@ -236,6 +236,24 @@ export function cubeFaces(rgba, w, h, opts = {}) {
     const [a, b, , d] = corners, cr = (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]);
     if (cr < 0) { corners = [corners[0], corners[3], corners[2], corners[1]]; cells = [0, 3, 6, 1, 4, 7, 2, 5, 8].map(i => f.cells[i]); }
     out.push({ corners, cells, stickers: f.stickers, fit: f.score / 2.5, cube: true });
+  }
+  return out;
+}
+
+// Both detectors: the sticker-blob detector's faces, plus, when the cube state on this frame is known, the cube fit's
+// faces where the blob detector found none (on the real stickerless benchmark the blob detector finds a right face on
+// about a quarter of the frames; the cube fit with the known state on about 45%, and without a state is too often
+// wrong to use). Each face says where it came from (src 'blobs' or 'cube').
+export function detectAll(rgba, w, h, { state = null, refs, detect } = {}) {
+  let out = detect(rgba, w, h, refs ? { refs } : {}).map(f => ({ ...f, src: 'blobs' }));
+  if (!state || /\?/.test(state)) return out;
+  out = out.filter(f => stateAgreement(f.cells, state) >= 1); // a face whose colors no face of the cube has is wrong
+  const ctr = q => [q.reduce((s, p) => s + p[0], 0) / 4, q.reduce((s, p) => s + p[1], 0) / 4];
+  const size = q => Math.sqrt(Math.abs((q[2][0] - q[0][0]) * (q[3][1] - q[1][1]) - (q[3][0] - q[1][0]) * (q[2][1] - q[0][1])) / 2);
+  for (const f of cubeFaces(rgba, w, h, { state, ...(refs ? { refs } : {}) })) {
+    const c = ctr(f.corners), s = size(f.corners);
+    if (out.some(o => { const d = ctr(o.corners); return Math.hypot(c[0] - d[0], c[1] - d[1]) < 0.5 * s; })) continue;
+    out.push({ ...f, src: 'cube' });
   }
   return out;
 }
