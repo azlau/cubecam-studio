@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0f1115">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/app.css?v=__VERSION__">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -54,6 +54,7 @@
     <div class="rail-foot">
       <div class="ds"><svg><use href="#i-folder"/></svg><div><div class="ds-label">Dataset folder</div><div class="ds-name" id="dsName"></div></div></div>
       <button class="btn sm ghost" id="switchDs">Change folder</button>
+      <div class="app-ver" id="appVer" title="App version (commit)">__VERSION__</div>
     </div>
   </nav>
 
@@ -208,6 +209,19 @@
 
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <dialog id="dlg"></dialog>
-<script type="module" src="js/app.js"></script>
+<!-- Every deploy replaces __VERSION__ with the commit, so browsers fetch new code instead of a cached copy. -->
+<script type="importmap">
+{ "imports": {
+    "./js/annotate.js": "./js/annotate.js?v=__VERSION__",
+    "./js/app.js": "./js/app.js?v=__VERSION__",
+    "./js/cube.js": "./js/cube.js?v=__VERSION__",
+    "./js/orient-ui.js": "./js/orient-ui.js?v=__VERSION__",
+    "./js/recorder.js": "./js/recorder.js?v=__VERSION__",
+    "./js/store.js": "./js/store.js?v=__VERSION__",
+    "./js/util.js": "./js/util.js?v=__VERSION__",
+    "./vendor/webm-muxer.mjs": "./vendor/webm-muxer.mjs?v=__VERSION__"
+} }
+</script>
+<script type="module" src="js/app.js?v=__VERSION__"></script>
 </body>
 </html>

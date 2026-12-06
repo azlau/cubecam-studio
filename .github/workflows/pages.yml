@@ -27,6 +27,7 @@ jobs:
           mkdir _site
           cp -r index.html manifest.webmanifest icon.svg css js vendor _site/
           touch _site/.nojekyll
+          sed -i "s/__VERSION__/${GITHUB_SHA::7}/g" _site/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

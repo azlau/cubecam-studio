@@ -3,6 +3,8 @@ import { store, META_FORMAT, LABELS_FORMAT } from './store.js';
 import { Recorder, PRESETS, mbPerMin, supported, codecSupport } from './recorder.js';
 import { solved, centersOnly, applyAlg, randomScramble, validate, remapAlg, orientationText, DEFAULT_ORIENTATION, COLORS, FACES } from './cube.js';
 import { orientPicker } from './orient-ui.js';
+
+{ const v = $('#appVer'); v.textContent = v.textContent.startsWith('__') ? 'Version: local copy' : `Version ${v.textContent}`; }
 import { initAnnotator, openAnnotator, closeAnnotator } from './annotate.js';
 
 export const LIGHTING = ['Daylight (window)', 'Overhead room light', 'Desk lamp', 'Mixed', 'Dim / evening', 'Backlit (window behind)'];
