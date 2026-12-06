@@ -3,6 +3,10 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 34, date: '2026-12-06', title: 'Load a demo video', items: [
+    'No cube video at hand? <b>Load a demo video</b> (start screen, or Library in try mode) downloads a real solve from the cubed-data-v1 dataset on Hugging Face (by Manas, CC BY-SA 4.0) and opens it to try detection and labeling.',
+    'It starts from the scrambled cube state, and <b>Cube state → Load the true moves</b> shows the 91 moves the smart cube logged, on the timeline.',
+  ] },
   { id: 33, date: '2026-12-06', title: 'Updates on phones', items: [
     'On a phone (or any narrow window) “A new version is ready · Reload” now shows as a banner at the top; before, it was hidden with the sidebar.',
   ] },

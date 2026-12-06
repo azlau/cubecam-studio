@@ -287,6 +287,14 @@ dialog h3 { font-size: 17px; }
 .mode-pill .btn { pointer-events: auto; margin-left: 6px; height: 26px; }
 .mode-pill:has(.btn) { white-space: nowrap; padding: 4px 6px 4px 14px; }
 
+/* demo dialog */
+.demo-list { display: grid; gap: 10px; margin: 12px 0; }
+.demo-item { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 12px 14px; }
+.demo-item p { margin: 4px 0 0; }
+.demo-prog { display: grid; gap: 6px; margin: 8px 0; }
+.demo-prog progress { width: 100%; height: 8px; accent-color: var(--acc); }
+@media (max-width: 520px) { .demo-item { flex-direction: column; align-items: stretch; } }
+
 /* add video dialog */
 .addv .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .addv-cmd { background: var(--bg, #0f1115); border: 1px solid rgba(255,255,255,.12); border-radius: 8px; padding: 10px 12px; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; word-break: break-all; user-select: all; margin: 6px 0 10px; }

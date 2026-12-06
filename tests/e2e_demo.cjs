@@ -1,0 +1,75 @@
+// Load a demo video: the start screen and the try-mode Library offer it; the dialog names the dataset, its licence
+// and the download size; Load downloads the video and data from Hugging Face (mocked here: a VP9 MP4 stands in for
+// the real H.264 one, which Playwright's Chromium cannot play) with a progress bar, and the video opens in the
+// annotator at the dataset's frame rate, with the scrambled start as the cube state, the dataset as its source and the
+// cube's true moves ready to load. A failed download says so and can be retried.
+const { chromium } = require('playwright');
+const fs = require('fs'), path = require('path'), os = require('os'), { execFileSync } = require('child_process');
+const SP = path.join(__dirname, 'fixtures');
+let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m}`); if (!c) fails++; };
+const URL0 = 'http://127.0.0.1:8765/';
+const CAP = 'bef12b32179b4409bbb45a032f2fec7a', HF = `https://huggingface.co/datasets/cubed-core/cubed-data-v1/resolve/main/captures/${CAP}/`;
+const FACE = { W: 'U', R: 'R', G: 'F', Y: 'D', O: 'L', B: 'B' };
+(async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-demo-')), mp4 = path.join(tmp, 'v.mp4');
+  // test.webm is 30 fps; re-timed to 120 fps so the demo's frame rate shows in the frame count
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-i', path.join(SP, 'test.webm'), '-c:v', 'copy', '-bsf:v', 'setts=ts=TS/4', '-r', '120', mp4]);
+  const { state } = JSON.parse(fs.readFileSync(SP + '/state.json'));
+  const scramble = { initial_state: { facelets: [...state].map(c => FACE[c]).join('') }, scramble: { notation: "R U R' U'" } };
+  const truth = { tag: 'gtD1s', moves: [{ move: 'U', frame: 20 }, { move: 'R', frame: 60 }, { move: "U'", frame: 100 }, { move: "R'", frame: 140 }] };
+  const video = fs.readFileSync(mp4);
+  const b = await chromium.launch();
+  const p = await (await b.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+  const errs = []; p.on('pageerror', e => errs.push(e.message));
+  let videoAsked = 0, failNext = true;
+  await p.route(HF + '**', r => {
+    const f = r.request().url().split('/').pop(), h = { 'access-control-allow-origin': '*' };
+    if (f === 'scramble.json') return r.fulfill({ json: scramble, headers: h });
+    if (f === 'clip_ble_ground_truth.json') return r.fulfill({ json: truth, headers: h });
+    if (f === 'video.mp4') { videoAsked++; if (failNext) { failNext = false; return r.fulfill({ status: 503, body: 'busy', headers: h }); } return r.fulfill({ body: video, contentType: 'video/mp4', headers: h }); }
+    return r.fulfill({ status: 404, headers: h });
+  });
+
+  // ---- start screen ----
+  await p.goto(URL0); await p.waitForSelector('#gate:not([hidden])');
+  check(await p.isVisible('#gDemo'), 'the start screen offers "Load a demo video"');
+  await p.click('#gDemo'); await p.waitForSelector('dialog.demo-dlg[open]');
+  check(new URL(p.url()).searchParams.has('try'), 'it enters try mode and opens the demo dialog');
+  const txt = await p.textContent('dialog.demo-dlg');
+  check(/cubed-data-v1/.test(txt) && /CC BY-SA 4\.0/.test(txt) && /Manas/.test(txt) && /41\.6 MB|39\.7 MB|42 MB/.test(txt), `the dialog names the dataset, licence, author and download size`);
+  await p.screenshot({ path: SP + '/d1_demo_dialog.png' });
+  // ---- a failed download ----
+  await p.click('dialog.demo-dlg [data-demo=gtD1s]');
+  await p.waitForFunction(() => /Could not load/.test(document.querySelector('dialog.demo-dlg [data-st]')?.textContent || ''), null, { timeout: 10000 });
+  check(/503/.test(await p.textContent('dialog.demo-dlg [data-st]')) && await p.isEnabled('dialog.demo-dlg [data-demo=gtD1s]'), `a failed download says so and Load can be pressed again ("${await p.textContent('dialog.demo-dlg [data-st]')}")`);
+  // ---- load ----
+  await p.click('dialog.demo-dlg [data-demo=gtD1s]');
+  await p.waitForFunction(() => window.__ann && document.querySelector('#annVideo').readyState >= 2, null, { timeout: 20000 });
+  check(!(await p.$('dialog.demo-dlg')), 'after the download the dialog closes');
+  const a = await p.evaluate(() => ({ name: window.__ann.meta.name, fps: window.__ann.meta.video.fps_nominal, n: window.__ann.frames.length, st: window.__ann.labels.cube.state, src: window.__ann.meta.source, ref: window.__ann.ref }));
+  check(a.name === 'Demo: cubed-data-v1 gtD1s' && a.fps === 120 && Math.abs(a.n - 180) <= 4, `the demo opens at the dataset's 120 fps (1.5 s, so 180 frames, not 45): ${a.name}, ${a.n} frames`);
+  check(a.st === state, 'the cube state is the dataset’s scrambled start (face letters turned into colors)');
+  check(a.src?.kind === 'dataset' && a.src.license === 'CC BY-SA 4.0' && /Manas/.test(a.src.attribution) && a.src.capture_id === CAP, 'the source is the dataset, with licence and attribution');
+  check(a.ref?.moves?.length === 4 && a.ref.moves[1].frame === 60 && a.ref.start_state === state, 'the true moves come along (reference/moves.json)');
+  check(videoAsked === 2, `the video was asked for twice (failed, then loaded): ${videoAsked}`);
+  await p.click('.ann-side .tabs button[data-tab="details"]'); await p.waitForTimeout(200);
+  check(/Hugging Face|cubed-data-v1/.test(await p.textContent('#tab-details')) && /CC BY-SA/.test(await p.textContent('#tab-details')), 'Details shows the source and licence');
+  // ---- true moves ----
+  await p.click('.ann-side .tabs button[data-tab="cube"]'); await p.waitForTimeout(200);
+  await p.click('[data-act=loadRef]'); await p.waitForTimeout(300);
+  const mv = await p.evaluate(() => window.__ann.labels.moves.map(m => m.move + '@' + m.f0).join(' '));
+  check(/^U@\d+ R@\d+ U'@\d+ R'@\d+$/.test(mv), `Load the true moves puts them on the timeline (${mv})`);
+  await p.screenshot({ path: SP + '/d2_demo_open.png' });
+  // ---- the Library offers it too ----
+  await p.click('.navbtn[data-view=library]'); await p.waitForSelector('.rcard');
+  check(await p.isVisible('#libDemo'), 'the try-mode Library has "Load a demo…"');
+  await p.click('#libDemo'); await p.waitForSelector('dialog.demo-dlg[open]');
+  await p.click('dialog.demo-dlg [data-close]');
+  check(!(await p.$('dialog.demo-dlg')), 'Close closes the dialog');
+  // ---- ?try&demo opens it straight away ----
+  await p.goto(URL0 + '?try&demo'); await p.waitForSelector('dialog.demo-dlg[open]');
+  check(!new URL(p.url()).searchParams.has('demo'), 'a link with ?try&demo opens the demo dialog');
+  check(!errs.length, 'no page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
+  await b.close(); fs.rmSync(tmp, { recursive: true, force: true });
+  console.log(fails ? `${fails} FAILURES` : 'ALL CHECKS PASSED'); process.exit(fails ? 1 : 0);
+})();

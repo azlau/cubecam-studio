@@ -1,6 +1,7 @@
 import { $, $$, esc, fmtBytes, fmtDur, fmtDate, stamp, slug, toast, confirmDialog, prefs, debounce } from './util.js';
 import { store, META_FORMAT, LABELS_FORMAT } from './store.js';
 import { putFile } from './memfs.js';
+import { demoDialog } from './demo.js';
 import { Recorder, PRESETS, mbPerMin, supported, codecSupport } from './recorder.js';
 import { solved, centersOnly, applyAlg, randomScramble, validate, remapAlg, orientationText, DEFAULT_ORIENTATION, COLORS, FACES } from './cube.js';
 import { orientPicker } from './orient-ui.js';
@@ -36,13 +37,14 @@ $$('.navbtn').forEach(b => b.onclick = () => show(b.dataset.view));
 
 /* ---------------- gate ---------------- */
 async function boot() {
-  if (params.has('try')) return enterTry();
+  if (params.has('try')) { await enterTry(); if (params.has('demo')) { params.delete('demo'); history.replaceState(null, '', location.pathname + '?' + params.toString().replace(/=(&|$)/g, '$1')); openDemo(); } return; }
   const tryBtn = primary => `<button class="btn ${primary ? 'primary' : ''}" id="gTry"><svg><use href="#i-play"/></svg>Try it without a folder</button>`;
   const tryNote = '<div class="note sm"><b>Try it without a folder:</b> open or record a video and try face detection and labeling. Nothing is saved; download the labels to keep them.</div>';
-  const wire = () => { $('#gTry').onclick = () => enterTry(); };
+  const demoBtn = '<button class="btn ghost" id="gDemo"><svg><use href="#i-demo"/></svg>Load a demo video</button>';
+  const wire = () => { $('#gTry').onclick = () => enterTry(); $('#gDemo').onclick = async () => { await enterTry(); openDemo(); }; };
   if (!supported() || !window.showDirectoryPicker) { // phones, tablets, Safari, Firefox: no dataset folder, but trying works
     $('#gate').hidden = false;
-    $('#gateBody').innerHTML = `${tryBtn(true)}${tryNote}<div class="note">A dataset folder needs <b>Google Chrome</b> or <b>Microsoft Edge</b> (version 114 or newer) on a computer.</div>`;
+    $('#gateBody').innerHTML = `${tryBtn(true)} ${demoBtn}${tryNote}<div class="note">A dataset folder needs <b>Google Chrome</b> or <b>Microsoft Edge</b> (version 114 or newer) on a computer.</div>`;
     return wire();
   }
   if (params.get('storage') === 'opfs') { await store.useOPFS(); return enter(); }
@@ -53,7 +55,7 @@ async function boot() {
     ${st === 'prompt' ? `<button class="btn primary" id="gReconnect"><svg><use href="#i-folder"/></svg>Reopen “${esc(store.pending.name)}”</button> ` : ''}
     <button class="btn ${st === 'prompt' ? '' : 'primary'}" id="gPick"><svg><use href="#i-folder"/></svg>${st === 'prompt' ? 'Choose another folder' : 'Choose dataset folder'}</button>
     <div class="note">Pick an empty folder for a new dataset, or a folder you used before. The app creates <code>recordings/</code> inside it, one subfolder per video. Your browser will ask for permission to edit files in that folder.</div>
-    <div class="gate-or">${tryBtn(false)}</div>${tryNote}`;
+    <div class="gate-or">${tryBtn(false)} ${demoBtn}</div>${tryNote}`;
   wire();
   $('#gPick').onclick = async () => { try { await store.pick(); enter(); } catch (e) { if (e.name !== 'AbortError') toast(e.message, 'error'); } };
   if ($('#gReconnect')) $('#gReconnect').onclick = async () => { if (await store.reconnect()) enter(); else toast('Permission was not granted.', 'error'); };
@@ -104,31 +106,34 @@ $('#libImport').onclick = async () => {
 /* ---------------- add a video clip (YouTube or a file): js/addvideo.js ---------------- */
 $('#libAddVideo').onclick = () => addVideoDialog({ onAdded: () => renderLibrary() });
 // Open a video file (try mode): the file is used as it is (any format the browser plays), frame times estimated
-async function openVideoFile(file) {
+// A demo (js/demo.js) opens the same way, with its name, frame rate, cube state, source and true moves.
+async function openVideoFile(file, demo = null) {
   if (!file) return;
   if (!/^video\//.test(file.type) && !/\.(mp4|m4v|mov|webm|mkv|ogv)$/i.test(file.name)) return toast('That is not a video file.', 'error');
-  toast(`Opening ${file.name}…`);
+  toast(`Opening ${demo?.name || file.name}…`);
   try {
-    const info = await probeVideo(file), name = file.name.replace(/\.[^.]+$/, ''), id = stamp() + (slug(name) ? '_' + slug(name) : '');
+    const info = await probeVideo(file, !demo?.fps), name = demo?.name || file.name.replace(/\.[^.]+$/, ''), id = stamp() + (slug(name) ? '_' + slug(name) : '');
+    if (demo?.fps) info.fps = demo.fps;
     const dir = await store.createRecording(id);
     putFile(dir, 'video.webm', file);
     if (info.thumb) await store.writeBlob(dir, 'thumb.jpg', info.thumb);
-    await store.writeJSON(dir, 'labels.json', { format: LABELS_FORMAT, version: 1, recording: id, updated: new Date().toISOString(), cube: { state: centersOnly(DEFAULT_ORIENTATION), source: 'manual', scramble: null, orientation: DEFAULT_ORIENTATION }, tracks: [] });
-    await store.writeJSON(dir, 'meta.json', { format: META_FORMAT, version: 1, id, name, created: new Date(file.lastModified || Date.now()).toISOString(), app: 'CubeCam Studio (opened file)',
+    if (demo?.reference) await store.writeJSON(await dir.getDirectoryHandle('reference', { create: true }), 'moves.json', demo.reference);
+    await store.writeJSON(dir, 'labels.json', { format: LABELS_FORMAT, version: 1, recording: id, updated: new Date().toISOString(), cube: demo?.cube || { state: centersOnly(DEFAULT_ORIENTATION), source: 'manual', scramble: null, orientation: DEFAULT_ORIENTATION }, tracks: [] });
+    await store.writeJSON(dir, 'meta.json', { format: META_FORMAT, version: 1, id, name, created: new Date(demo ? Date.now() : file.lastModified || Date.now()).toISOString(), app: demo ? 'CubeCam Studio (demo)' : 'CubeCam Studio (opened file)',
       video: { width: info.width, height: info.height, fps_nominal: info.fps, duration_s: +info.duration.toFixed(3), size_bytes: file.size, frames: Math.round(info.duration * info.fps), encoder: { codec: file.type || null, container: file.type || null } },
-      camera: { label: 'Video file' }, conditions: {}, source: { kind: 'file', title: file.name } });
+      camera: { label: demo ? 'Phone (cubed-data-v1)' : 'Video file' }, conditions: demo?.conditions || {}, source: demo?.source || { kind: 'file', title: file.name } });
     await openRecording(id);
-    if (view === 'annotate') toast('Press Detect (S, or the scan button) to find the cube’s faces on this frame.', 'ok');
+    if (view === 'annotate') toast(demo?.reference ? `The cube state is the scrambled start. Cube state tab → Load the true moves (${demo.reference.moves.length}) shows the cube's moves; Detect (S) finds the faces.` : 'Press Detect (S, or the scan button) to find the cube’s faces on this frame.', 'ok');
   } catch (e) { toast('Could not open the video: ' + e.message, 'error'); console.error(e); }
 }
 // size, duration, frame rate (from the frames the player shows for a moment; 30 if that does not work) and a thumbnail
-async function probeVideo(file) {
+async function probeVideo(file, measureFps = true) {
   const v = document.createElement('video'), url = URL.createObjectURL(file);
   v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
   try {
     await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error('this browser cannot play it')); });
     const out = { width: v.videoWidth, height: v.videoHeight, duration: v.duration || 0, fps: 30, thumb: null };
-    if (v.requestVideoFrameCallback) {
+    if (measureFps && v.requestVideoFrameCallback) {
       const ts = [];
       await new Promise(res => {
         const done = () => { v.pause(); res(); }, tick = (_, m) => { ts.push(m.mediaTime); if (ts.length >= 12) done(); else v.requestVideoFrameCallback(tick); };
@@ -146,6 +151,9 @@ async function probeVideo(file) {
 }
 for (const id of ['libOpenFile', 'libCamFile', 'emptyOpenFile', 'emptyCamFile']) { const i = $('#' + id); if (i) i.onchange = () => { openVideoFile(i.files[0]); i.value = ''; }; }
 window.__openVideoFile = openVideoFile; // for automated tests
+// Load a demo video (try mode): a real solve from Hugging Face
+const openDemo = () => demoDialog({ open: got => openVideoFile(got.file, got) });
+for (const id of ['libDemo', 'emptyDemo']) { const b = $('#' + id); if (b) b.onclick = openDemo; }
 
 /* ---------------- offline app: service worker, updates, install ---------------- */
 // The hosted app caches itself so it opens without internet. A local copy (start scripts) is not cached:
