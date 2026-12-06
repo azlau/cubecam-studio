@@ -5,7 +5,7 @@ const { execFileSync } = require('child_process');
 const http = require('http'), fs = require('fs'), path = require('path'), os = require('os');
 let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m}`); if (!c) fails++; };
 const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'cubecam-site-'));
-const build = v => execFileSync(path.join(__dirname, 'build_site.sh'), [OUT, v]);
+const build = v => execFileSync(path.join(__dirname, '..', 'build.sh'), [OUT, v]);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 let requests = 0;
 const srv = http.createServer((q, r) => {
