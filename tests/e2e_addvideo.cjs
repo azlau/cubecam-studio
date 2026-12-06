@@ -41,6 +41,7 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   check(fr.n === 75 && fr.seq && fr.back, 'frame reader reads every frame of the clip once, forwards and backwards');
   // the tracker runs on it
   await p.evaluate(() => { const A = window.__ann; A.labels.tracks.push({ id: 'x', face: 'F', rot: 0, keyframes: [{ f: 0, corners: [[0.47, 0.4], [0.75, 0.33], [0.71, 0.72], [0.48, 0.86]], occluded: [], src: 'human' }] }); A.sel = 'x'; });
+  await p.fill('#tFrame', '20'); await p.press('#tFrame', 'Enter'); await p.waitForTimeout(300); // T tracks to this frame
   await p.locator('#annStage').hover(); await p.keyboard.press('t');
   await p.waitForFunction(() => !window.__ann.trk && window.__ann.labels.tracks[0].keyframes.length > 1, null, { timeout: 30000 }).catch(() => {});
   check(await p.evaluate(() => window.__ann.labels.tracks[0].keyframes.length > 1), 'the tracker runs on an added clip');

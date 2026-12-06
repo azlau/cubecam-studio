@@ -7,8 +7,9 @@ import { detectFaces } from './detect.js';
 import { FrameSource } from './framesrc.js';
 import { followFace, smoothPath } from './trackrun.js';
 import { benchmark, stretches, summaryText } from './bench.js';
+import { fitPose, predictFaces, estimateFocal, rotvec, fovDeg } from './pose.js';
 
-let opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), quadZ = prefs.get('quadZoom', 1), quadInner = prefs.get('quadInner', true), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
+let poseOn = prefs.get('posePred', true), opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), quadZ = prefs.get('quadZoom', 1), quadInner = prefs.get('quadInner', true), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
 const video = $('#annVideo'), cv = $('#annCanvas'), ctx = cv.getContext('2d'), stage = $('#annStage');
 const tl = $('#timeline'), tctx = tl.getContext('2d');
 const grab = document.createElement('canvas'), gctx = grab.getContext('2d', { willReadFrequently: true });
@@ -95,12 +96,12 @@ function normalize(l, id) {
 /* ================= provenance ================= */
 // Every keyframe remembers where it came from and what a person did to it, so the dataset can tell human labels from
 // tool output and measure how much each tool's proposals had to be corrected.
-//   src       'human' (corners placed by a person), 'interp' (K on an interpolated frame), 'detect', 'track'
+//   src       'human' (corners placed by a person), 'interp' (K on an interpolated frame), 'detect', 'track', 'pose'
 //   reviewed  tool keyframes only: false until a person accepts, edits or marks it (K)
 //   proposal  tool keyframes only: the tool's face, corners and covered stickers, written in the face's own fixed
 //             order (corner at facelet 0, 2, 8, 6) so that re-listing corners (merging tracks, lining up) is no edit
 //   updated, by  when a person last changed or confirmed it, and who (if an annotator name is set)
-const TOOL = new Set(['detect', 'track']);
+const TOOL = new Set(['detect', 'track', 'pose']);
 const CORNER_CELLS = [0, 2, 8, 6];
 const annotator = () => String(prefs.get('annotator', '') || '').trim().slice(0, 60);
 function canonPose(k, face, rot) {
@@ -177,8 +178,77 @@ function serialize(a) {
     frame_count: a.frames.length, frame_times: a.approx ? 'estimated (no frames.json)' : 'frames.json',
     cube: { ...a.labels.cube, valid: v.ok, unknown_stickers: v.unknown },
     ...(a.time.active_s ? { annotation_time: { active_s: Math.round(a.time.active_s), ...(Object.keys(a.time.by).length ? { by: Object.fromEntries(Object.entries(a.time.by).map(([k, s]) => [k, Math.round(s)])) } : {}) } } : {}),
+    ...(() => { const p = poseExport(a); return p ? { pose: p } : {}; })(),
     tracks,
   };
+}
+/* ================= 3D pose ================= */
+// The cube's 3D pose on a frame is fitted to the outlines of the faces labeled there (2 or more): rotation,
+// translation and the camera's focal length (js/pose.js). The focal length is shared by the whole recording: the
+// median of the fits on frames where 2 or more faces are labeled. With the pose known, the outlines of the other faces
+// that point toward the camera are predicted; clicking one adds it as a keyframe (src 'pose').
+const POSE_MAX_RMS = 6; // px: a worse fit means a face is labeled wrong (wrong face, turned, or corners off); no predictions
+const vidSize = a => ({ W: a.meta.video?.width || video.videoWidth, H: a.meta.video?.height || video.videoHeight });
+function poseFaces(a, f, exactOnly = false) { // labeled faces on frame f, corners in each face's fixed order
+  const out = [];
+  for (const t of a.labels.tracks) { const at = trackAt(t, f); if (at && (!exactOnly || at.key)) out.push({ face: t.face, corners: canonPose({ corners: at.corners }, t.face, t.rot).corners }); }
+  return out;
+}
+function recFocal(a) { // focal length for the recording, from frames where 2 or more faces are keyframes or interpolated
+  if (a.focal && a.focal.ver === a.ver) return a.focal.v;
+  const { W, H } = vidSize(a), fs = new Set();
+  for (const t of a.labels.tracks) for (const k of t.keyframes) fs.add(k.f);
+  const frames = [...fs].sort((x, y) => x - y).map(f => poseFaces(a, f)).filter(x => x.length >= 2);
+  const v = W && H && frames.length ? estimateFocal(frames, { W, H }) : null;
+  a.focal = { ver: a.ver, v }; return v;
+}
+const poseCache = new Map();
+function poseFit(a, faces) {
+  if (faces.length < 2) return null;
+  const { W, H } = vidSize(a), rf = recFocal(a), focal = rf && rf.n >= 3 ? rf.focal : null;
+  const key = JSON.stringify([W, H, focal, faces]);
+  if (poseCache.has(key)) return poseCache.get(key);
+  const p = fitPose(faces, { W, H, focal });
+  if (poseCache.size > 4000) poseCache.clear();
+  poseCache.set(key, p); return p;
+}
+const poseHere = () => A && poseFit(A, poseFaces(A, A.cur));
+function posePreds() { // predicted outlines of unlabeled faces on the current frame
+  if (!A || !poseOn || A.trk || A.mode === 'new' || A.quad) return null;
+  const p = poseHere(); if (!p || p.rms > POSE_MAX_RMS) return null;
+  const have = new Set(visibleTracks().map(x => x.t.face));
+  return predictFaces(p).filter(q => !have.has(q.face));
+}
+// image corners and rotation for a predicted face (fixed order) to add to the face's track
+function predToKey(q) {
+  const t = A.labels.tracks.find(x => x.face === q.face);
+  const forRot = r => [0, 1, 2, 3].map(i => q.corners[CORNER_CELLS.indexOf(ltcK(CORNER_CELLS[i], r))].map(v => clamp(v, 0, 1)));
+  if (t) return { corners: forRot(t.rot), rot: t.rot };
+  // a new track: the rotation that lists the corners from the top-left one, like a face clicked with N
+  let best = 0, bs = Infinity;
+  for (let r = 0; r < 4; r++) { const c = forRot(r)[0], s = c[0] + c[1]; if (s < bs) { bs = s; best = r; } }
+  return { corners: forRot(best), rot: best };
+}
+function addPred(q) {
+  const { corners, rot } = predToKey(q);
+  snap(`Add predicted ${FACE_NAMES[q.face]} face`);
+  addFace(corners, q.face, rot, 'pose', true);
+  toast(`Added the ${FACE_NAMES[q.face]} face where the 3D pose puts it. Drag its corners if it is off.`, 'ok');
+  setTab('faces'); changed();
+}
+function togglePose() { poseOn = !poseOn; prefs.set('posePred', poseOn); toast(poseOn ? 'Predicted faces from the 3D pose shown.' : 'Predicted faces hidden.'); requestRender(); renderSide(); }
+// Saved with the labels: the camera and the pose on every frame where 2 or more faces are keyframes.
+function poseExport(a) {
+  const { W, H } = vidSize(a); if (!W || !H) return null;
+  const fs = new Set(); for (const t of a.labels.tracks) for (const k of t.keyframes) fs.add(k.f);
+  const frames = [], r4 = v => Math.round(v * 1e4) / 1e4;
+  for (const f of [...fs].sort((x, y) => x - y)) {
+    const faces = poseFaces(a, f, true), p = poseFit(a, faces);
+    if (p) frames.push({ f, faces: faces.map(x => x.face).join(''), rotation: rotvec(p.R).map(r4), translation: p.t.map(r4), rms_px: Math.round(p.rms * 100) / 100, ...(p.freeFocal ? { focal_px: Math.round(p.focal * 10) / 10 } : {}) });
+  }
+  const rf = recFocal(a);
+  if (!frames.length && !rf) return null;
+  return { model: 'rigid cube, edge 1, centered; x right, y up, z front (cube.js)', camera: { model: 'pinhole, principal point at the image center, x right, y down, z forward', width: W, height: H, focal_px: rf ? Math.round(rf.focal * 10) / 10 : null, focal_frames: rf?.n || 0 }, frames };
 }
 const saveNow = debounce(async () => {
   if (!A?.dirty) return;
@@ -198,7 +268,7 @@ function updateUndo() {
   $('#annUndo').disabled = !u; $('#annUndo').title = u ? `Undo: ${u.label} (${m}Z)` : 'Nothing to undo';
   $('#annRedo').disabled = !r; $('#annRedo').title = r ? `Redo: ${r.label} (${m}Shift+Z)` : 'Nothing to redo';
 }
-function changed(side = true) { A.dirty = true; setSave('busy', 'Unsaved'); saveNow(); requestRender(); drawTimeline(); if (side) renderSide(); }
+function changed(side = true) { A.ver = (A.ver || 0) + 1; A.dirty = true; setSave('busy', 'Unsaved'); saveNow(); requestRender(); drawTimeline(); if (side) renderSide(); }
 function undo(redo) {
   if (!A || drag || A.trk) return;
   const from = redo ? A.redo : A.undo, to = redo ? A.undo : A.redo;
@@ -447,6 +517,22 @@ function render() {
       ctx.fillStyle = at.key ? '#fff' : 'rgba(15,17,21,.9)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#5b8cff'; ctx.stroke();
     });
   }
+  for (const q of posePreds() || []) { // faces the 3D pose predicts (not labeled on this frame)
+    const S = q.corners.map(toScreen), Hm = homog(S), hov = A.mouse && inPoly(A.mouse, S);
+    ctx.beginPath(); S.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath();
+    ctx.fillStyle = hov ? 'rgba(58,214,255,.2)' : 'rgba(58,214,255,.05)'; ctx.fill();
+    ctx.setLineDash([5, 5]); ctx.lineWidth = hov ? 2.2 : 1.5; ctx.strokeStyle = '#3ad6ff'; ctx.stroke();
+    ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(58,214,255,.45)'; ctx.beginPath();
+    for (let i = 1; i < 3; i++) { ctx.moveTo(...Hm(i / 3, 0)); ctx.lineTo(...Hm(i / 3, 1)); ctx.moveTo(...Hm(0, i / 3)); ctx.lineTo(...Hm(1, i / 3)); }
+    ctx.stroke(); ctx.setLineDash([]);
+    if (hov || q.facing > 0.3) {
+      const label = `${q.face} · ${COLORS[centerOf(q.face)].name} · predicted${hov ? ' · click to add' : ''}`;
+      ctx.font = '600 12px system-ui'; const tw = ctx.measureText(label).width, c = centroid(S);
+      const lx = clamp(c[0] - tw / 2 - 8, 4, W - tw - 20), ly = clamp(c[1] - 11, 4, H - 24);
+      ctx.fillStyle = hov ? '#3ad6ff' : 'rgba(15,17,21,.75)'; roundRect(lx, ly, tw + 16, 22, 11); ctx.fill();
+      ctx.fillStyle = hov ? '#00151c' : '#3ad6ff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(label, lx + 8, ly + 11.5);
+    }
+  }
   for (const pr of props() || []) {
     const S = pr.corners.map(toScreen), hov = A.mouse && inPoly(A.mouse, S);
     ctx.beginPath(); S.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath();
@@ -640,6 +726,8 @@ function bindStage() {
     }
     const pr = (props() || []).find(q => inPoly(p, q.corners.map(toScreen)));
     if (pr) { accept([pr]); return; }
+    const pq = (posePreds() || []).find(q => inPoly(p, q.corners.map(toScreen)));
+    if (pq) { addPred(pq); return; }
     const hit = visibleTracks().reverse().find(({ at }) => inPoly(p, at.corners.map(toScreen)));
     if (hit) {
       if (A.sel !== hit.t.id) { A.sel = hit.t.id; renderSide(); drawTimeline(); }
@@ -666,8 +754,8 @@ function bindStage() {
       if (A.mode === 'new') return requestRender();
       const t = selTrack(), at = t && trackAt(t, A.cur);
       const onHandle = !!at && at.corners.map(toScreen).some(q => dist(q, p) < 10);
-      const onProp = !onHandle && (props() || []).some(q => inPoly(p, q.corners.map(toScreen)));
-      if (props()) requestRender(); // hover highlight
+      const preds = posePreds(), onProp = !onHandle && [...(props() || []), ...(preds || [])].some(q => inPoly(p, q.corners.map(toScreen)));
+      if (props() || preds?.length) requestRender(); // hover highlight
       cv.style.cursor = onHandle ? 'grab' : onProp ? 'pointer' : visibleTracks().some(({ at }) => inPoly(p, at.corners.map(toScreen))) ? 'move' : A.view.z > 1 ? 'grab' : 'crosshair';
       if (onHandle || onHandle !== A.hoverHandle) { A.hoverHandle = onHandle; requestRender(); }
       return;
@@ -1291,7 +1379,7 @@ function bindKeys() {
       Escape: () => A.ghost ? (A.ghost = null, requestRender()) : A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
       r: () => rotate(1), R: () => rotate(-1), t: () => runTrack(1), T: () => runTrack(-1), h: gotoHint, H: gotoHint, k: addKey, K: addKey, g: toggleGap, G: toggleGap,
       Delete: () => e.shiftKey ? delTrack() : delKey(), Backspace: () => e.shiftKey ? delTrack() : delKey(),
-      '[': () => jumpKey(-1), ']': () => jumpKey(1), Tab: cycleTrack, f: fit, F: fit, c: fillFromImage, '?': showHelp,
+      '[': () => jumpKey(-1), ']': () => jumpKey(1), Tab: cycleTrack, f: fit, F: fit, p: togglePose, P: togglePose, c: fillFromImage, '?': showHelp,
     };
     if (mod && (k === 'z' || k === 'Z')) { e.preventDefault(); return undo(e.shiftKey); }
     if (mod && k === 'y') { e.preventDefault(); return undo(true); }
@@ -1304,7 +1392,7 @@ function bindKeys() {
 function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
   const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
-    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['Delete', 'Delete keyframe here (Shift: whole track)'],
+    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['P', '3D pose: show / hide the faces it predicts (with 2 or more faces labeled); click one to add it'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['Delete', 'Delete keyframe here (Shift: whole track)'],
     ['G', 'Hide / show the selected face between the two keyframes around this frame (on a keyframe: the stretch before it)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],
@@ -1337,7 +1425,7 @@ function renderFaces() {
   if (t) {
     const cols = faceStickers(st, t.face, t.rot), occ = new Set(at?.occ || []), ks = t.keyframes;
     const kHere = ks.find(k => k.f === A.cur), nAuto = ks.filter(unreviewed).length;
-    const status = at ? (at.key ? unreviewed(kHere) ? `${kHere.src === 'track' ? 'Tracked' : 'Detected'} automatically on this frame, not reviewed yet (K or any edit marks it reviewed)` : 'Keyframe on this frame' : 'Interpolated on this frame') : 'Not labeled on this frame';
+    const status = at ? (at.key ? unreviewed(kHere) ? `${kHere.src === 'track' ? 'Tracked' : kHere.src === 'pose' ? 'Predicted from the 3D pose' : 'Detected'} automatically on this frame, not reviewed yet (K or any edit marks it reviewed)` : 'Keyframe on this frame' : 'Interpolated on this frame') : 'Not labeled on this frame';
     const chk = checkOn && at ? colorCheck(t, at) : null, sum = chk && checkSummary(chk);
     ed = `<div class="sec editor">
       <h3>${esc(FACE_NAMES[t.face])} face · ${esc(COLORS[centerOf(t.face)].name)} center <span class="mut sm">${ks.length} key${ks.length === 1 ? '' : 's'}${nAuto ? ` (${nAuto} not reviewed)` : ''} · ${ks[0].f}–${ks.at(-1).f}</span></h3>
@@ -1364,12 +1452,29 @@ function renderFaces() {
       <div class="cover6">${FACES.split('').map(f => `<div class="${covered.has(f) ? 'on' : ''}"><i style="background:${COLORS[centerOf(f)].hex}"></i>${f}</div>`).join('')}</div>
       <div class="det-row"><button class="btn sm" data-act="detect" title="Find faces on this frame (S)">Detect faces <kbd>S</kbd></button>
       <label class="switch" title="Faces found with a clear 3x3 grid and a matching center are added without a click, marked not reviewed"><input type="checkbox" data-act="autoAccept" ${autoAccept ? 'checked' : ''}><span></span>Accept automatically</label></div></div>
+    ${poseSection()}
     ${ed}
     <div class="sec"><h3>Face tracks <span class="mut sm">${tracks.length}</span></h3>
       <div class="tlist" role="listbox" aria-label="Face tracks">${tracks.map(x => `<button class="titem" role="option" data-sel="${x.id}" aria-selected="${x.id === A.sel}">
         <i style="background:${COLORS[centerOf(x.face)].hex}"></i><span><b>${x.face}</b> · ${esc(COLORS[centerOf(x.face)].name)}<br><span class="mut sm">${x.keyframes.length} keyframe${x.keyframes.length === 1 ? "" : "s"} · frames ${x.keyframes[0].f}–${x.keyframes.at(-1).f}</span></span>
         <span class="vis ${vis.has(x.id) ? '' : 'no'}">${vis.has(x.id) ? 'in view' : '–'}</span></button>`).join('') || '<p class="mut sm">None yet.</p>'}</div></div>
     <div class="hint"><b>How to label:</b> press <kbd>S</kbd> to detect faces and click one to accept it, or press <kbd>N</kbd> and click the four corners of a face. The app guesses which face it is from the colors. Check the overlay, then step through frames and drag the corners when they drift; each drag makes a keyframe and frames in between are interpolated. <a href="#" data-act="help">All shortcuts</a></div>`;
+}
+function poseSection() {
+  const faces = poseFaces(A, A.cur), p = poseHere(), rf = recFocal(A), { W } = vidSize(A);
+  const fov = f => `${Math.round(fovDeg(f, W))}° wide`;
+  let body;
+  if (faces.length < 2) body = `<p class="mut sm">Label ${faces.length ? 'one more face' : 'two faces'} on this frame to fit the cube's 3D pose; it then shows where the other faces are (dashed blue).</p>`;
+  else if (!p) body = '<p class="ccheck bad">The labeled faces do not fit any cube pose. Check which face each one is.</p>';
+  else {
+    const worst = Object.entries(p.perFace).sort((a, b) => b[1] - a[1])[0], bad = p.rms > POSE_MAX_RMS;
+    const n = (posePreds() || []).length;
+    body = `<p class="ccheck ${bad ? 'bad' : p.rms > 3 ? 'warn' : 'good'}" id="poseFit">${bad
+      ? `<b>Faces do not fit one cube</b> · corners up to ${worst[1].toFixed(0)} px from the best cube, ${faces.length === 2 ? `on the ${FACE_NAMES[faces[0].face]} or the ${FACE_NAMES[faces[1].face]} face (with two faces it cannot tell which)` : `most on the ${FACE_NAMES[worst[0]]} face`}. Is each the right face (1–6), not turned (R), with its corners on the cube's corners?`
+      : `<b>Fitted</b> from ${faces.map(x => x.face).join(', ')} · corners within ${p.max.toFixed(1)} px (rms ${p.rms.toFixed(1)}).${n ? ` ${n} more face${n > 1 ? 's' : ''} predicted: click ${n > 1 ? 'one' : 'it'} to add it.` : ''}`}</p>
+      <p class="mut sm" style="margin:6px 0 0">Camera: ${p.freeFocal ? `focal length ${Math.round(p.focal)} px (${fov(p.focal)}) fitted on this frame` : `focal length ${Math.round(p.focal)} px (${fov(p.focal)}), from ${rf.n} frames of this recording`}. P ${poseOn ? 'hides' : 'shows'} predicted faces.</p>`;
+  }
+  return `<div class="sec" id="poseSec"><h3>3D pose <label class="switch" style="float:right" title="Show the faces the 3D pose predicts (P)"><input type="checkbox" data-act="poseOn" ${poseOn ? 'checked' : ''}><span></span>Predict</label></h3>${body}</div>`;
 }
 function renderCube() {
   const st = A.labels.cube.state, v = validate(st), t = selTrack();
@@ -1472,6 +1577,7 @@ $('.ann-side').addEventListener('change', e => {
   if (!A) return;
   if (e.target.dataset.act === 'gap') toggleGap();
   if (e.target.dataset.act === 'autoAccept') toggleAuto(e.target.checked);
+  if (e.target.dataset.act === 'poseOn' && e.target.checked !== poseOn) togglePose();
   if (e.target.id === 'annotatorName') { prefs.set('annotator', e.target.value.trim().slice(0, 60)); toast(e.target.value.trim() ? `Labels you add or change will name “${e.target.value.trim()}”.` : 'No annotator name will be recorded.'); }
   const k = e.target.dataset.cond, m = e.target.dataset.meta;
   if (k) { (A.meta.conditions = A.meta.conditions || {})[k] = e.target.value || null; saveMeta(); }

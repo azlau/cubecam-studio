@@ -7,7 +7,7 @@ import { followFace, smoothPath } from './trackrun.js';
 import { quadShape } from './tracker.js';
 
 export const BENCH_FORMAT = 'cubecam-tracker-bench';
-const TOOL = new Set(['detect', 'track']);
+const TOOL = new Set(['detect', 'track', 'pose']);
 // keyframes trusted as ground truth: placed or corrected by a person (not interpolation copies, not unchecked tool output)
 export const isTruth = k => k.src === 'human' || k.src == null || (TOOL.has(k.src) && k.reviewed !== false && !!k.proposal);
 

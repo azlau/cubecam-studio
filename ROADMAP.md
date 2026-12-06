@@ -10,6 +10,11 @@ Follow a labeled face from frame to frame so fewer keyframes need to be placed b
 - Benchmark: Details → Test the tracker (or `node tools/bench_tracker.cjs <dataset>`) measures it against hand keyframes and against interpolation. On the synthetic video it is not yet better than interpolating keyframes 12 frames apart (median 1.7 vs 1.6 px), and it pulls a side inward when a hand covers a column of stickers.
 - Next: fix the covered-column failure, then tune on real recordings with the benchmark; a "track all visible faces" command; tracking in a background worker so the page stays responsive on long videos.
 
+### 3D cube pose
+One rigid cube pose per frame instead of separate face outlines.
+- Done: fit the pose and focal length to 2 or more labeled faces on a frame, predict the other faces (click to add), report faces that do not fit, save the pose in labels.json.
+- Next: pose from a single labeled face once the recording's focal length is known (two-fold ambiguity to resolve from the previous frame); track the 3D pose from frame to frame (all faces at once, stronger than one face); then moves on the timeline with an articulated cube model (layers turning).
+
 ### Corner renumbering and an "up" arrow
 When the cube turns out of view and comes back, the face's corners may be listed from a different image corner.
 - Renumber the corners automatically, so the face's stickers stay assigned correctly without pressing R.
