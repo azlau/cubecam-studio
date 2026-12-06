@@ -46,7 +46,7 @@ Vary one or two conditions per recording (lighting, room, background, distance, 
 4. To place corners precisely, zoom with the wheel or pinch (drag an empty area to pan, **Z** zooms to the selected face, **F** fits), and use the magnifier that appears while you place or drag a corner (**L** toggles it). Hold **Shift** while dragging a corner to move it at quarter speed.
 5. Double-click a sticker (or click it in the panel) to mark it as covered.
 6. Each face has one track, named by its center color. When a face comes back into view, press **N** and click its corners again: the keyframe joins that face's track and starts a gap, so the hidden frames stay unlabeled. Press **G** on a keyframe to add or remove a gap by hand.
-7. **Cube state** tab: if the state wasn't known, paint the net, or select a face in the video and press **C** to read its colours. The validator lists impossible pieces and parity problems.
+7. **Cube state** tab: if the state wasn't known, paint the net, or select a face in the video and press **C** to read its colours. **C** only affects the current appearance of the face: if the face already has known colours it turns that appearance to match them (useful when the face comes back into view turned), and it fills only stickers that are still unknown. It never changes known colours; paint those in the net. The validator lists impossible pieces and parity problems.
 
 Labels save automatically. Every edit can be undone with the undo/redo arrows at the top right or Ctrl+Z / Ctrl+Shift+Z (⌘ on a Mac); undo jumps back to the frame where the edit was made and says what it reverted. Press **?** for all shortcuts.
 

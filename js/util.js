@@ -33,10 +33,10 @@ export function toast(msg, kind = '') {
   setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, kind === 'error' ? 6000 : 3200);
 }
 
-export function confirmDialog({ title, body, ok = 'OK', danger = false }) {
+export function confirmDialog({ title, body, ok = 'OK', cancel = 'Cancel', danger = false }) {
   return new Promise(res => {
     const d = $('#dlg');
-    d.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3><p>${esc(body)}</p><div class="dlg-actions"><button value="cancel" class="btn">Cancel</button><button value="ok" class="btn ${danger ? 'danger' : 'primary'}">${esc(ok)}</button></div></form>`;
+    d.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3><p>${esc(body)}</p><div class="dlg-actions"><button value="cancel" class="btn">${esc(cancel)}</button><button value="ok" class="btn ${danger ? 'danger' : 'primary'}">${esc(ok)}</button></div></form>`;
     d.onclose = () => res(d.returnValue === 'ok');
     d.showModal();
   });

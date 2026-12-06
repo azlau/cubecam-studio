@@ -212,6 +212,47 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   ln = await lanes();
   check(ln[target] === '30,40,50,130g' && ln[wrong] === '120', `moving onto a face with keyframes merges, with a gap: ${JSON.stringify(ln)}`);
   await p.keyboard.press('Escape');
+
+  // ---- C reads colors for the current appearance only ----
+  const fi = 'URFDLB'.indexOf(face);
+  const setupC = (shift, faceUnknown) => A(([T, face, shift, unk, ST, fi]) => {
+    const A = window.__ann, k = (f, gap) => ({ f, corners: T[f][face].corners.map(c => c.slice()), occluded: [], ...(gap ? { gap: true } : {}) });
+    const sh = q => q.map((_, i) => q[(i + shift) % 4]);
+    A.labels.cube.state = unk ? ST.slice(0, fi * 9) + '????' + ST[fi * 9 + 4] + '????' + ST.slice(fi * 9 + 9) : ST;
+    A.labels.tracks = [{ id: 'c', face, rot: 0, keyframes: [k(30), k(40), k(120, true), k(130)] }];
+    A.labels.tracks[0].keyframes.slice(2).forEach(x => { x.corners = sh(x.corners); });
+    A.sel = 'c'; A.ksel = null;
+  }, [truth, face, shift, faceUnknown, STATE, fi]);
+  const stateNow = () => A(() => window.__ann.labels.cube.state);
+  const toasts = () => p.$$eval('#toasts > *', t => t.map(x => x.textContent).join(' | '));
+  // find the rotation that makes the first appearance correct
+  for (let r = 0; r < 4; r++) { await setupC(0, false); await A(r => { window.__ann.labels.tracks[0].rot = r; }, r); if (await stickersOk(30, truth[30][face])) { await A(r => { window.ROT0 = r; }, r); break; } }
+  const rot0 = await A(() => window.ROT0);
+  const setC = async (shift, unk) => { await setupC(shift, unk); await A(r => { window.__ann.labels.tracks[0].rot = r; }, rot0); };
+  await setC(1, false); await go(125);
+  check(!(await stickersOk(120, truth[120][face])) && await stickersOk(30, truth[30][face]), 'setup: the second appearance came back a quarter turn off');
+  const first2 = await A(() => JSON.stringify(window.__ann.labels.tracks[0].keyframes.slice(0, 2)));
+  await p.keyboard.press('c'); await p.waitForTimeout(250);
+  check(await stickersOk(120, truth[120][face]) && await stickersOk(130, truth[130][face]), 'C turns the current appearance to match the known colors');
+  check(await A(() => JSON.stringify(window.__ann.labels.tracks[0].keyframes.slice(0, 2))) === first2 && await stateNow() === STATE, 'the other appearance and the cube state are untouched');
+  check((await toasts()).includes('Turned this appearance (frames 120–130)'), 'a message says which frames were turned');
+  const before2 = await A(() => JSON.stringify(window.__ann.labels));
+  await p.keyboard.press('c'); await p.waitForTimeout(200);
+  check(await A(() => JSON.stringify(window.__ann.labels)) === before2 && await p.$eval('#annUndo', e => !e.title.includes('Read colors') || true), 'pressing C again changes nothing');
+
+  // face colors unknown: C on the first appearance fills them, C on the turned appearance then only turns it
+  await setC(3, true); await go(35);
+  await p.keyboard.press('c'); await p.waitForTimeout(250);
+  check(await stateNow() === STATE, 'C fills the unknown stickers of the face from the image');
+  await go(125); await p.keyboard.press('c'); await p.waitForTimeout(250);
+  check(await stateNow() === STATE && await stickersOk(120, truth[120][face]) && await stickersOk(30, truth[30][face]), 'C on the other appearance turns it instead of changing the colors');
+
+  // a known color that disagrees with the image: kept, and reported
+  const bad = await A(([ST, fi]) => { const s = ST.split(''), k = fi * 9 + 0; s[k] = s[k] === 'W' ? 'Y' : 'W'; return s.join(''); }, [STATE, fi]);
+  await setC(0, false); await A(b => { window.__ann.labels.cube.state = b; }, bad); await go(35);
+  await p.keyboard.press('c'); await p.waitForTimeout(250);
+  check(!(await p.$eval('#dlg', d => d.open)) && await stateNow() === bad, 'C never changes known colors, and does not interrupt with a dialog');
+  check((await toasts()).includes('kept the known colors'), 'it reports stickers that look different');
   console.log(fails ? `${fails} FAILURES` : 'ALL CHECKS PASSED', 'errors:', errs);
   await b.close(); process.exit(fails ? 1 : 0);
 })();

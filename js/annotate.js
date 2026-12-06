@@ -535,17 +535,31 @@ function toggleOcc(k) {
   snap(at.occ.includes(k) ? 'Uncover sticker' : 'Mark sticker covered'); const occ = new Set(at.occ); occ.has(k) ? occ.delete(k) : occ.add(k);
   setKey(t, A.cur, at.corners.map(q => q.slice()), [...occ]); changed();
 }
+// C / "Read colors": works on the current appearance (the keyframes between gaps around this frame).
+// The cube state holds one set of colors per face, shared by every appearance. When the face already has known
+// colors, the appearance is turned to the rotation that matches them (a face often comes back into view turned),
+// and only stickers that are still unknown are filled in. Known colors are never changed here (paint them instead).
 async function fillFromImage() {
   const t = selTrack(), at = t && trackAt(t, A.cur); if (!at) return toast('The selected face is not labeled on this frame.');
   const labs = sampleCells(at.corners), occ = new Set(at.occ), st = A.labels.cube.state;
-  const cur = faceStickers(st, t.face, t.rot), guess = labs.map((l, k) => k === 4 || occ.has(k) || !l ? null : nearestColor(l));
-  const overwrite = guess.some((g, k) => g && cur[k] !== '?' && cur[k] !== g);
-  let write = guess.map((g, k) => g && (cur[k] === '?') ? g : null);
-  if (overwrite && await confirmDialog({ title: 'Replace known stickers?', body: 'Some stickers already have a different color in the cube state. Replace them with the colors seen in this frame?', ok: 'Replace' })) write = guess;
+  const guess = labs.map((l, k) => k === 4 || occ.has(k) || !l ? null : nearestColor(l));
+  const seg = segmentKeys(t, A.cur), whole = seg.length === t.keyframes.length;
+  // which rotation of this appearance agrees best with the face's known colors?
+  const score = r => faceStickers(st, t.face, r).reduce((s, c, k) => s + (!guess[k] || c === '?' ? 0 : c === guess[k] ? 1 : -1), 0);
+  let rot = t.rot; for (let r = 0; r < 4; r++) if (score(r) > score(rot)) rot = r;
+  const cur = faceStickers(st, t.face, rot);
+  const unknown = guess.map((g, k) => g && cur[k] === '?' ? g : null), conflicts = guess.filter((g, k) => g && cur[k] !== '?' && cur[k] !== g).length;
+  const write = unknown; // known colors are shared by every appearance: never changed from here
   const n = write.filter(Boolean).length;
-  if (!n) return toast('No unknown stickers to fill on this face.');
-  snap('Read colors from image'); A.labels.cube.state = setFaceFromLocal(st, t.face, t.rot, write); A.labels.cube.source = 'manual'; changed();
-  toast(`Filled ${n} sticker${n > 1 ? 's' : ''} from the image. Check them in the Cube state tab.`, 'ok');
+  const note = conflicts ? ` ${conflicts} sticker${conflicts > 1 ? 's look' : ' looks'} different from the known colors (glare, shadow or a finger?); kept the known colors. To change one, paint it in the Cube state tab.` : '';
+  if (rot === t.rot && !n) return toast(conflicts ? note.trim() : 'The colors seen here match the cube state: nothing to change.');
+  snap(rot !== t.rot ? 'Turn appearance to match colors' : 'Read colors from image');
+  const d = (rot - t.rot + 4) % 4;
+  if (d) { if (whole) t.rot = rot; else seg.forEach(k => Object.assign(k, reexpress(k, rot, t.rot))); }
+  if (n) { A.labels.cube.state = setFaceFromLocal(st, t.face, t.rot, write.map((g, k) => g)); A.labels.cube.source = 'manual'; }
+  changed();
+  const range = whole ? '' : ` (frames ${seg[0].f}–${seg.at(-1).f})`;
+  toast([d ? `Turned this appearance${range} ${d === 2 ? 'a half turn' : 'a quarter turn'} to match the known colors.` : '', n ? `Filled ${n} unknown sticker${n > 1 ? 's' : ''} from the image.` : '', note.trim()].filter(Boolean).join(' '), 'ok');
 }
 function jumpKey(d) {
   const t = selTrack(); const fs = (t ? t.keyframes : A.labels.tracks.flatMap(x => x.keyframes)).map(k => k.f).sort((a, b) => a - b);
@@ -749,7 +763,7 @@ function bindKeys() {
 function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
   const rows = [['N', 'Label a new face: click its 4 corners'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
-    ['R / Shift R', 'Rotate sticker layout'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Fill unknown stickers from the image'], ['K', 'Add keyframe here'], ['Delete', 'Delete keyframe here (Shift: whole track)'],
+    ['R / Shift R', 'Rotate sticker layout'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['K', 'Add keyframe here'], ['Delete', 'Delete keyframe here (Shift: whole track)'],
     ['G', 'Toggle gap before this keyframe (face hidden in between)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],
@@ -790,7 +804,7 @@ function renderFaces() {
         <div class="mini" role="group" aria-label="Stickers as seen in the image; click to mark covered">${cols.map((c, k) => `<button data-occ="${k}" class="${occ.has(k) ? 'occ' : ''}" style="background:${COLORS[c].hex};color:${COLORS[c].ink}" aria-pressed="${occ.has(k)}" title="${COLORS[c].name}${occ.has(k) ? ' (covered)' : ''}" ${at ? '' : 'disabled'}>${c}</button>`).join('')}</div>
         <div class="ed-actions">
           <div class="row"><button class="btn sm" data-act="rotL" title="Rotate left (Shift R)" aria-label="Rotate left"><svg style="transform:scaleX(-1)"><use href="#i-rot"/></svg></button><button class="btn sm" data-act="rotR" title="Rotate right (R)" aria-label="Rotate right"><svg><use href="#i-rot"/></svg></button></div>
-          <button class="btn sm" data-act="fill" title="Fill unknown stickers from the image (C)" ${at ? '' : 'disabled'}>Read colors <kbd>C</kbd></button>
+          <button class="btn sm" data-act="fill" title="Turn this appearance to match the known colors and fill unknown stickers from the image (C)" ${at ? '' : 'disabled'}>Read colors <kbd>C</kbd></button>
           ${at?.key ? `<button class="btn sm" data-act="delKey">Delete keyframe</button>` : `<button class="btn sm" data-act="addKey"><svg><use href="#i-key"/></svg>Add keyframe</button>`}
           ${at?.key && ks[0].f !== A.cur ? `<label class="switch"><input type="checkbox" data-act="gap" ${ks.find(k => k.f === A.cur)?.gap ? 'checked' : ''}><span></span>Hidden before this key</label>` : ''}
           <button class="btn sm danger" data-act="delTrack"><svg><use href="#i-trash"/></svg>Delete track</button>
