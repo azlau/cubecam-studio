@@ -4,6 +4,10 @@ Ideas that have been discussed but not built yet, roughly in the planned order.
 
 ## Next
 
+Suggested order from here: import and align cubed-data-v1 (real solves with known moves), then moves on the timeline
+and the articulated overlay (Solves, steps 1–2), color evidence and move suggestions (steps 3–4), then detection,
+tracking through turns and whole-solve decoding (steps 5–6), each measured on the real data.
+
 ### Face tracker
 Follow a labeled face from frame to frame so fewer keyframes need to be placed by hand.
 - Done: T / Shift+T in the annotator (see the README): track to the current frame, one unreviewed keyframe, H points to where interpolation is furthest from the tracked path. On the synthetic test video: corners within 1.3–1.7 px on average (max 4.5 px, the video is drawn without anti-aliasing), about one keyframe per 4 frames, ~45 ms per frame.
@@ -20,7 +24,7 @@ One rigid cube pose per frame instead of separate face outlines. Planned order:
 5. Done: **Pose from a single face** once the recording's focal length is known (the two-fold ambiguity is resolved from the neighboring frames), so the pose exists on frames where only one face is in view.
 6. Done (first version): **Cube tracking and propagation:** track the whole cube (all visible faces at once, solving for one pose per frame), which is far harder to lose than one face and survives a hand covering part of a face. Run it over the whole video or a selected range: propagate the current cube annotation forward and backward from the nearest keyframe (or the selected one), stop where the fit gets bad (a layer turn, the cube leaving the view, motion blur), and add unreviewed cube keyframes where interpolation would drift, like T does for one face. Benchmark it like the face tracker.
    - Next for cube tracking: a selected range instead of keyframe to keyframe; less drift where one face carries the pose (fix the face tracker's covered-column failure; a constant-velocity motion prior for the pose); re-detect faces that were lost (detector + pose) instead of only predicting them; run it in a worker.
-7. **Layer turns (articulated cube):** during a solve the cube is only rigid between moves. Model the turning layer as its own rigid part, so moves can be placed on the timeline and frames during a turn can be fitted too (see Moves on the timeline).
+7. **Layer turns and the cube state during a solve:** see *Solves: turning layers and the cube state* below.
 
 ### Corner renumbering and an "up" arrow
 When the cube turns out of view and comes back, the face's corners may be listed from a different image corner.
@@ -40,6 +44,7 @@ Label the easy frames by hand first, then let a trained model point to the hard 
   - frames with an unlabelled visible face
 
 ### Turned layers: split face
+(Likely superseded: with moves on the timeline and the articulated cube model below, split faces follow from the pose, the move and its angle, without labeling them by hand.)
 When a layer is part-way through a turn, each side face splits into a 1×3 strip and a 2×3 block. Each piece is flat, so four corners per piece describe it exactly.
 - A key on a selected face splits it at the nearest row or column boundary into two quads, keyframed and interpolated separately.
 - It is stored as an optional `split` on the keyframe; the loader still outputs 9 sticker positions.
@@ -47,11 +52,93 @@ When a layer is part-way through a turn, each side face splits into a 1×3 strip
 - Planned for after the review queue, which will find the frames that need it.
 - Until then: fit the grid to the part that didn't move and mark the turned row's stickers as covered, or leave the stretch unlabelled.
 
-### Moves on the timeline
-Each recording currently has one cube state. A completed turn changes 20 stickers for the rest of the video. Mark moves on the timeline (e.g. "U, frames 120–135") and work out the state after each one with the scramble move logic. Until then, label recordings without completed turns, or only up to the first one. Needed to label solve videos (e.g. clips added from YouTube):
-- Moves as timeline events with a start and end frame; the cube state on any frame follows from the start state and the moves before it. Whole-cube rotations (x, y, z) need no move: tracks follow faces by their center.
-- During a turn, faces next to the turning layer are split (two rows rigid, one sliding): hide them for those frames by default (see Split face); the turning face itself stays a rigid square and can be tracked.
-- Help: suggest move boundaries from the tracker (it loses side faces when a turn starts), and check each move against the colours seen afterwards.
+### Solves: turning layers and the cube state
+Each recording has one cube state today, so a solve can only be labeled up to its first move. The plan: model the cube
+as a pose plus one turning layer, and use the fact that from a known state only a few moves are possible, so the
+stickers the camera sees can tell which one happened.
+
+**Why the state constrains the moves.** From a known state the next move is one of 18 face turns (U, U', U2, … B2;
+slice and wide moves are face turns plus a whole-cube rotation, and smart cubes report them that way). Each candidate
+predicts a different arrangement of 20 stickers, and with 2–3 faces in view about 6–9 of them can be seen, so usually
+only one candidate matches. When the deciding stickers are hidden (a D turn while D faces away), several candidates
+stay open until a later frame shows them. A solve also ends solved, which constrains the whole sequence from the end.
+
+**Model.** The cube is the pose of its rigid part (centers and the two layers not turning) plus, during a move, which
+layer turns (axis x/y/z, outer layer ±1) and by what angle θ (0–90°, or 180° for a half turn). The pose fit already
+exists; the turning layer is a rotation of 9 cubies about the axis through the cube center. From pose + state + move
++ θ, every sticker's 3D position, visibility and expected color on every frame follows, including the split side
+faces (so the planned manual "split face" labels become unnecessary: they are derived).
+
+Steps, each useful on its own:
+1. **Moves on the timeline (data and UI).** `labels.json` gains `moves: [{ move: "R'", f0, f1, src, reviewed }]`;
+   the state on any frame follows from the start state and the moves completed before it (cube.js already applies
+   moves). The timeline shows moves as blocks; add, drag, delete, change with keys. The 3D view, the sticker overlay,
+   the color check and the Python loader use each frame's own state, and frames inside a move use the turning layer
+   at θ interpolated from f0 to f1. Face tracks stay per center, so whole-cube rotations need no moves.
+2. **Articulated overlay and 3D view.** Draw the turning layer turned by θ over the video and in the 3D view; the side
+   faces' stickers move with it. A wrong move or timing is then visible at a glance.
+3. **Color evidence per frame.** For every visible sticker (pose → projected sticker center, not covered) sample its
+   color, and turn it into probabilities for the 6 colors with a per-recording calibration (learned from the labeled
+   frames: the cube state says which color each labeled sticker is). Skin, glare and blur give flat probabilities.
+4. **Move suggestions after a turn.** When the cube settles after motion, score every candidate move (and "no move")
+   by how well its predicted stickers match the color evidence; show the best ones to accept with a click. Fast
+   sequences get a short search (2–4 moves deep, 18 branches, pruning same-face repeats and cancelling pairs, with
+   the timing taken from where faces stopped tracking).
+5. **Pose tracking through turns.** While a layer turns, fit the pose only to the rigid part: the face opposite the
+   turning layer, the two rigid rows of each side face, the centers. The turning face itself is still a rigid square
+   (it rotates about its normal), and its rotation measures θ. Needs trackers on parts of faces instead of whole
+   faces (corner points of the 2×3 blocks, or feature points assigned to cubies by the pose).
+6. **Whole-solve decoding.** A beam search (or HMM / Viterbi) over hidden states per frame: (cube state, move in
+   progress, θ). Transitions: stay settled, start one of the 18 moves, advance θ, finish the move. Emissions: color
+   evidence of the visible stickers for the predicted arrangement, plus motion cues (side faces lost, the turning face
+   rotating in the image). Start from the labeled start state; optionally require the end state (solved). Keep the
+   best few hundred hypotheses, so a move whose deciding stickers are hidden is decided later. The result is a
+   proposed move list with frames, added unreviewed, and a review mode that steps through the moves showing predicted
+   against observed stickers.
+7. **Benchmark** on recordings with known moves (cubed-data-v1 below): move error rate (edit distance to the true move
+   list), timing error per move, the fraction of solves decoded exactly, and how often the beam kept the right
+   answer. Like the tracker test, it runs locally and reports numbers only.
+
+### Real solve data: cubed-data-v1
+[cubed-data-v1](https://huggingface.co/datasets/cubed-core/cubed-data-v1) (CC BY-SA 4.0, attribution: Manas): 35 phone
+videos (1080×1920, ~120 fps, H.264) of a GAN 12 ui smart cube being solved, each with the cube's Bluetooth move log
+(`moves[].t_ms`, verified to replay from the scramble to solved), the cube's orientation quaternions (~10 per
+second), phone IMU for most, and the scrambled start state as 54 facelets in the same URFDLB row-major layout as
+cube.js (U white, F green: the app's default orientation).
+- **Importer** (`tools/import_cubed.py <capture folder or id> --dataset …`): converts the video like add_video.py
+  (VP9, exact frames.json; keep 120 fps or halve it), sets the cube state to the scrambled start state, records the
+  source, licence and attribution in meta.json, and keeps the move log and orientations as reference data
+  (`reference/ble_moves.json`), not as labels.
+- **Aligning the move log to the video**: the log's times are relative to the session start, not to the video. Find
+  the offset by matching a per-frame motion signal (face trackers lost, image change around the cube) to the move
+  times (cross-correlation), check it against the frame-indexed ground truth that ships for gtD1, then store it.
+- **Uses**: ground truth for steps 1–7 above (true moves and their frames); ground truth for the pose tracker's
+  rotation (the cube's quaternions, up to one fixed rotation between the cube's sensor frame and the camera, fitted
+  once per capture); and real-world test videos for the face and cube trackers (fast hands, motion blur, 120 fps).
+- **Licence**: CC BY-SA. Labels made on these videos are adapted material: if shared, share them under CC BY-SA with
+  attribution. The videos and anything derived from them stay in the local dataset folder, not in this repository.
+
+### Detection trained on the annotations
+The labels describe every labeled frame completely: face corners, sticker positions and colors, visibility, and now
+the cube's pose (8 cube corners, 6 face centers). That is enough to train a detector that finds the cube on any frame
+without a starting keyframe, which is what the trackers, Fit cube and solve decoding need to start and to recover.
+- **What to predict**: keypoints with visibility: the 8 cube corners and the 6 face centers (and optionally the 54
+  sticker centers), each identified by which corner or face it is. Identity comes from colors: a center's color names
+  its face. The existing pose fit (fitPoints) turns 4 or more keypoints into the full cube pose, so the detector only
+  has to find points, and the pose fit checks that they make one cube.
+- **Training data**: `tools/cubecam_labels.py` gains an export of frames and keypoints (from the pose on keyframes and
+  from the 3D interpolation in between), weighted by how trustworthy each frame is (reviewed keyframes highest,
+  interpolated frames near keyframes next, color-check disagreements dropped). Split by recording, never by frame.
+  Pretrain on synthetic renders (tests/render.py extended: random states, poses, backgrounds, lighting, hands, blur),
+  then fine-tune on real labeled recordings, the cubed-data-v1 videos once labeled, and the user's own.
+- **Model**: a small keypoint network (heatmaps, MobileNet-class backbone, or a YOLO-pose-nano-class model) trained
+  in Python, exported to ONNX and run in the browser with ONNX Runtime Web (WebGPU, WASM fallback), so detection stays
+  local like everything else. Target: real time at 640 px.
+- **In the app**: S uses the model (the classic detector stays as a fallback); "detect every Nth frame" proposes cube
+  keyframes for a whole video; the cube tracker re-detects lost faces instead of only predicting them; the review queue
+  (Training loop above) shows the frames where the model is unsure or disagrees with the labels.
+- **Benchmark**: keypoint error (px), face identity accuracy, pose angle error and the fraction of frames found, on
+  held-out recordings; reported like the tracker test.
 
 ### Anonymized export
 Export the dataset with the person in the video hidden, for example by blurring faces and the background outside the cube.
