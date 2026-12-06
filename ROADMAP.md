@@ -81,6 +81,12 @@ Steps, each useful on its own:
 3. **Color evidence per frame.** For every visible sticker (pose → projected sticker center, not covered) sample its
    color, and turn it into probabilities for the 6 colors with a per-recording calibration (learned from the labeled
    frames: the cube state says which color each labeled sticker is). Skin, glare and blur give flat probabilities.
+   Baseline on cubes styled like popular models (`tests/brands_test.mjs`, `tests/synth.py`; MoYu RS3M 2020 / V5 /
+   Super RS3M, GAN V100, Swift Block 355S, plain): with one calibrated colour per sticker colour, 90–100% of visible
+   non-centre stickers read right; the misses are orange read as red on a shaded side face, so calibration must allow
+   for lighting per face (or compare stickers on the same face). The fixed reference colours fail on the Super RS3M's
+   pink-red (69%). Face detection finds 34–75% of facing faces; it is weakest on the V5 and Swift Block, whose
+   dark-shaded, low-contrast tiles have narrow gaps.
 4. **Move suggestions after a turn.** When the cube settles after motion, score every candidate move (and "no move")
    by how well its predicted stickers match the color evidence; show the best ones to accept with a click. Fast
    sequences get a short search (2–4 moves deep, 18 branches, pruning same-face repeats and cancelling pairs, with
