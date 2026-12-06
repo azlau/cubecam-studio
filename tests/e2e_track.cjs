@@ -110,6 +110,19 @@ const key = (f, face) => ({ f, corners: truth[f][face].corners, occluded: [], sr
   check(/already a keyframe/.test(await lastToast()), 'T on a keyframe explains what to do');
   await sel('U'); await go(10); await p.keyboard.press('t'); await p.waitForTimeout(200);
   check(/no keyframe before this frame/.test(await lastToast()), 'T with no keyframe before explains Shift+T');
+  // 6. tracked keyframes carry no covers; covers an older tracker set can be cleared in one step (a person's are kept)
+  const tk = (await A(() => window.__ann.labels.tracks.flatMap(t => t.keyframes.filter(k => k.src === 'track')).map(k => k.occluded.length)));
+  check(tk.length >= 2 && tk.every(n => n === 0), `tracked keyframes have no covered stickers (${tk.length} keys)`);
+  await A(() => { const ks = window.__ann.labels.tracks.flatMap(t => t.keyframes.filter(k => k.src === 'track'));
+    ks[0].occluded = [0, 4]; delete ks[0].proposal.occluded; // as the old tracker left it
+    ks[1].occluded = [2]; ks[1].proposal.occluded = []; }); // a person marked this one
+  await sel('U'); await p.click('[data-tab="faces"]').catch(() => {}); await go(61); await go(60);
+  const warn = await p.locator('#coverWarn').textContent().catch(() => '');
+  check(/1 tracked keyframe has/.test(warn), `panel offers to clear tracker covers: "${warn.slice(0, 60)}"`);
+  await p.click('[data-act="clearCovers"]');
+  const after = await A(() => window.__ann.labels.tracks.flatMap(t => t.keyframes.filter(k => k.src === 'track')).slice(0, 2).map(k => k.occluded));
+  check(after[0].length === 0 && after[1].join() === '2' && /Cleared the covered stickers on 1 tracked keyframe/.test(await lastToast()), `tracker covers cleared, the person's kept (${JSON.stringify(after)})`);
+  check(!(await p.locator('#coverWarn').count()), 'the warning goes away');
   await p.screenshot({ path: SP + '/t1_tracked.png' });
   check(!errs.length, `no page errors${errs.length ? ': ' + errs.join(' | ') : ''}`);
   await b.close();

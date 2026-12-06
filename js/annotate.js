@@ -842,6 +842,23 @@ function trackHint(t) {
   }
   return best;
 }
+// Covers the tracker set by itself (earlier versions marked stickers that looked different as covered): tracked
+// keyframes whose covered stickers are still exactly what the tracker proposed. Covers a person changed are kept.
+function trackerCovers() {
+  const out = [];
+  for (const t of A.labels.tracks) for (const k of t.keyframes) {
+    if (k.src !== 'track' || !k.occluded?.length) continue;
+    const now = canonPose(k, t.face, t.rot).occluded, was = k.proposal?.occluded || now;
+    if (JSON.stringify(now) === JSON.stringify(was)) out.push(k);
+  }
+  return out;
+}
+function clearTrackerCovers() {
+  const ks = trackerCovers(); if (!ks.length) return;
+  snap('Clear covers set by the tracker');
+  for (const k of ks) k.occluded = []; // the tracker's proposal keeps what it had marked
+  changed(); toast(`Cleared the covered stickers on ${ks.length} tracked keyframe${ks.length > 1 ? 's' : ''}. Ctrl+Z brings them back.`, 'ok');
+}
 function gotoHint() {
   const t0 = A && selTrack(); if (t0) A.trackHint = trackHint(t0); // the selected face, with its keyframes as they are now
   const h = A?.trackHint; if (!h) return toast('No suggestion right now. After T, H goes to where interpolation is furthest from the tracked path.');
@@ -1324,6 +1341,7 @@ function renderFaces() {
           <button class="btn sm danger" data-act="delTrack"><svg><use href="#i-trash"/></svg>Delete track</button>
         </div>
       </div>
+      ${(() => { const n = trackerCovers().length; return n ? `<p class="ccheck warn" id="coverWarn"><b>Covers from the tracker</b> · ${n} tracked keyframe${n > 1 ? 's have' : ' has'} stickers marked covered by an earlier version of the tracker, often wrongly (a cover also holds until the next keyframe). <button class="btn sm" data-act="clearCovers">Clear them</button></p>` : ''; })()}
       ${(() => { const tw = twists(segmentKeys(t, A.cur)); return tw.length ? `<p class="ccheck bad" id="twistWarn"><b>Corners turned</b> · ${tw.length === 1 ? `The keyframes before and at frame ${tw[0]} list` : `${tw.length} pairs of keyframes (at frames ${tw.join(', ')}) list`} their corners from different corners of the face, so the stickers of one are drawn turned (red on the timeline). <button class="btn sm" data-act="lineup">Line up corners</button></p>` : ''; })()}
       ${sum ? `<p class="ccheck ${sum.cls}" id="colorCheck"><b>Color check</b> · ${esc(sum.text)}</p>` : ''}
       <p class="mut sm" style="margin:10px 0 0">${status}. Click a sticker to mark it covered by a finger.${checkOn ? ' Outer rings show the color the camera sees (V hides them).' : ''}</p>
@@ -1425,6 +1443,7 @@ $('.ann-side').addEventListener('click', e => {
     const a = b.dataset.act;
     if (a === 'help') { e.preventDefault(); showHelp(); }
     if (a === 'rotL') rotate(-1); if (a === 'rotR') rotate(1); if (a === 'fill') fillFromImage();
+    if (a === 'clearCovers') clearTrackerCovers();
     if (a === 'bench') runBench(); if (a === 'benchShow') showBench();
     if (a === 'addKey') addKey(); if (a === 'delKey') delKey(); if (a === 'delTrack') delTrack(); if (a === 'detect') detect(); if (a === 'lineup') lineUp();
     const o = A.orientDraft || A.labels.cube.orientation;

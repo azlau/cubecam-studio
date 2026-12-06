@@ -6,21 +6,22 @@ import { pyramid, FaceTracker } from './tracker.js';
 // A point is { f, corners, occ, diag } with diag = tracker diagnostics for that frame. Resolves with
 // { path, reason } where reason says why it stopped early (null when it reached `end`, 'stopped' when stop() said so).
 export async function followFace(src, { f0, corners, occ = [], dir = 1, end, maxWidth = 960, tracker: topts = {} }, { onFrame = () => {}, stop = () => false } = {}) {
-  const path = [], cov = new Set(occ), cov0 = new Set(occ); // covered at the start: the template shows the cover, so these stay as they are
+  // covered stickers are not guessed: a sticker that looks different from the start (glare, shadow, blur, turning) is
+  // usually not covered, so tracked points carry no covers (the per-sticker mismatch stays in diag.cells)
+  const path = [];
   let tr = null, reason = null;
   for await (const fr of src.frames(f0, dir, { end, maxWidth })) {
     if (stop()) { fr.bmp.close(); reason = 'stopped'; break; }
     const P = pyramid(fr.gray, fr.w, fr.h);
     if (!tr) { // labels use pixel edges (0..1 spans the image), the tracker pixel centers
       tr = new FaceTracker(P, corners.map(([x, y]) => [x * fr.w - 0.5, y * fr.h - 0.5]), topts);
-      const p = { f: fr.i, corners: corners.map(q => q.slice()), occ: [...cov], diag: { start: true, w: fr.w, h: fr.h } };
+      const p = { f: fr.i, corners: corners.map(q => q.slice()), occ: occ.slice(), diag: { start: true, w: fr.w, h: fr.h } };
       path.push(p); fr.bmp.close(); await onFrame(p, null); continue;
     }
     const t0 = performance.now(), r = tr.step(P), ms = performance.now() - t0;
     const edge = r.q && r.q.some(([x, y]) => x < -0.5 || y < -0.5 || x > fr.w - 0.5 || y > fr.h - 0.5);
     if (!r.q || edge) { reason = edge ? 'the face reached the edge of the image' : r.lost; fr.bmp.close(); break; }
-    for (let k = 0; k < 9; k++) if (!cov0.has(k)) { if (r.cells[k] > 0.9) cov.add(k); else if (r.cells[k] < 0.6) cov.delete(k); } // hysteresis
-    const p = { f: fr.i, corners: r.q.map(([x, y]) => [(x + 0.5) / fr.w, (y + 0.5) / fr.h]), occ: [...cov].sort((a, b) => a - b),
+    const p = { f: fr.i, corners: r.q.map(([x, y]) => [(x + 0.5) / fr.w, (y + 0.5) / fr.h]), occ: [],
       diag: { ncc: +r.ncc.toFixed(4), visible: +(r.visible ?? 1).toFixed(3), flow: r.klt.q ? `${r.klt.inliers}/${r.klt.tracked}` : r.klt.lost, refreshed: tr.refreshed, ms: +ms.toFixed(1), cells: r.cells.map(c => +c.toFixed(2)) } };
     path.push(p);
     await onFrame(p, fr.bmp);
