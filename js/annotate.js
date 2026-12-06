@@ -1764,9 +1764,13 @@ function mountOrient() {
   $('#scr').oninput = e => { A.scrDraft = e.target.value; };
 }
 const fmtClock = s => s == null ? '' : `${Math.floor(s / 60)}:${(s % 60).toFixed(s % 1 ? 1 : 0).padStart(s % 1 ? 4 : 2, '0')}`;
-function sourceSection(s) { // where an added clip came from (tools/add_video.py)
+function sourceSection(s) { // where an added clip came from (tools/add_video.py, tools/import_cubed.py)
   const range = s.start_s != null || s.end_s != null ? `${fmtClock(s.start_s ?? 0) || '0:00'} – ${s.end_s != null ? fmtClock(s.end_s) : 'end'}` : 'whole video';
   const link = s.url && /^https?:\/\//.test(s.url) ? `<a href="${esc(s.url + (s.start_s && /youtube\.com|youtu\.be/.test(s.url) ? `${s.url.includes('?') ? '&' : '?'}t=${Math.floor(s.start_s)}` : ''))}" target="_blank" rel="noopener">${esc(s.title || s.url)}</a>` : esc(s.title || '–');
+  if (s.kind === 'dataset') return `<div class="sec"><h3>Source</h3><dl class="kv">
+    <dt>Dataset</dt><dd>${link}</dd><dt>Capture</dt><dd>${esc(s.tag || '')} <span class="mut sm">${esc(s.capture_id || '')}</span></dd>
+    <dt>By</dt><dd>${esc(s.attribution || s.channel || '–')}</dd><dt>Licence</dt><dd>${esc(s.license || 'not recorded')}</dd>${s.original?.width ? `<dt>Original</dt><dd>${s.original.width}×${s.original.height}${s.original.fps ? ` @ ${s.original.fps} fps` : ''}</dd>` : ''}</dl>
+    ${/BY-SA/.test(s.license || '') ? '<p class="mut sm">Labels made on this video are adapted material: share them under the same licence, with the attribution.</p>' : ''}</div>`;
   return `<div class="sec"><h3>Source</h3><dl class="kv">
     <dt>Video</dt><dd>${link}</dd>${s.channel ? `<dt>Channel</dt><dd>${esc(s.channel)}</dd>` : ''}<dt>Part</dt><dd>${range}</dd>
     <dt>Licence</dt><dd>${esc(s.license || 'not recorded')}</dd>${s.original?.width ? `<dt>Original</dt><dd>${s.original.width}×${s.original.height}${s.original.fps ? ` @ ${s.original.fps} fps` : ''}</dd>` : ''}</dl></div>`;
@@ -1778,7 +1782,7 @@ function renderDetails() {
   $('#tab-details').innerHTML = `
     <div class="sec"><h3>Recording</h3><dl class="kv">
       <dt>${m.source ? 'Added' : 'Recorded'}</dt><dd>${m.created ? fmtDate(m.created) : '–'}</dd><dt>Duration</dt><dd>${fmtDur(v.duration_s)}</dd><dt>Frames</dt><dd>${A.frames.length}${A.approx ? ' (estimated)' : ''}</dd>
-      <dt>Resolution</dt><dd>${v.width || '–'}×${v.height || '–'} @ ${v.fps_nominal || '–'} fps</dd><dt>Codec</dt><dd>${esc(v.encoder?.codec || '–')}</dd><dt>Bitrate</dt><dd>${v.encoder ? (v.encoder.bitrate / 1000) + ' kbps' : '–'}</dd>
+      <dt>Resolution</dt><dd>${v.width || '–'}×${v.height || '–'} @ ${v.fps_nominal || '–'} fps</dd><dt>Codec</dt><dd>${esc(v.encoder?.codec || '–')}</dd><dt>Bitrate</dt><dd>${v.encoder ? Math.round(v.encoder.bitrate / 1000) + ' kbps' : '–'}</dd>
       <dt>Size</dt><dd>${fmtBytes(v.size_bytes)}</dd><dt>Dropped frames</dt><dd>${v.dropped_frames ?? '–'}</dd><dt>Audio</dt><dd>${v.encoder?.audio ? 'Opus' : 'None'}</dd>
       <dt>Camera</dt><dd>${esc(m.camera?.label || '–')}</dd><dt>Auto adjust</dt><dd>${esc(m.camera?.auto_adjust || '–')}</dd><dt>Folder</dt><dd>${esc(A.id)}</dd></dl></div>
     ${m.source ? sourceSection(m.source) : ''}

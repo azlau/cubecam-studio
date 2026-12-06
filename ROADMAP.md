@@ -4,7 +4,7 @@ Ideas that have been discussed but not built yet, roughly in the planned order.
 
 ## Next
 
-Suggested order from here: import and align cubed-data-v1 (real solves with known moves), then moves on the timeline
+Suggested order from here (the cubed-data-v1 importer is done): moves on the timeline
 and the articulated overlay (Solves, steps 1–2), color evidence and move suggestions (steps 3–4), then detection,
 tracking through turns and whole-solve decoding (steps 5–6), each measured on the real data.
 
@@ -105,13 +105,11 @@ videos (1080×1920, ~120 fps, H.264) of a GAN 12 ui smart cube being solved, eac
 (`moves[].t_ms`, verified to replay from the scramble to solved), the cube's orientation quaternions (~10 per
 second), phone IMU for most, and the scrambled start state as 54 facelets in the same URFDLB row-major layout as
 cube.js (U white, F green: the app's default orientation).
-- **Importer** (`tools/import_cubed.py <capture folder or id> --dataset …`): converts the video like add_video.py
-  (VP9, exact frames.json; keep 120 fps or halve it), sets the cube state to the scrambled start state, records the
-  source, licence and attribution in meta.json, and keeps the move log and orientations as reference data
-  (`reference/ble_moves.json`), not as labels.
-- **Aligning the move log to the video**: the log's times are relative to the session start, not to the video. Find
-  the offset by matching a per-frame motion signal (face trackers lost, image change around the cube) to the move
-  times (cross-correlation), check it against the frame-indexed ground truth that ships for gtD1, then store it.
+- **Done**: `tools/import_cubed.py` imports a capture (video converted like add_video.py, start state, source and
+  licence, true moves and orientations in `reference/moves.json`), and `--align` finds the move log's offset in the
+  video from the video's motion (gtD1: within a median 4 frames of its frame-indexed ground truth).
+- **Next for the data**: align on the cube's region only (hands moving without turning add noise), check `--align`
+  on more captures by eye, and fit the fixed rotation between the cube's quaternions and the camera.
 - **Uses**: ground truth for steps 1–7 above (true moves and their frames); ground truth for the pose tracker's
   rotation (the cube's quaternions, up to one fixed rotation between the cube's sensor frame and the camera, fitted
   once per capture); and real-world test videos for the face and cube trackers (fast hands, motion blur, 120 fps).

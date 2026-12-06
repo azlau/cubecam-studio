@@ -78,6 +78,27 @@ Clips added with `tools/add_video.py` have no `camera` details or `clock`, `app`
 
 `kind` is `url` or `file` (then `url`, `site`, `video_id` and `channel` are null and `title` is the file name). Clips captured in the app (Add video → Capture here) have `"method": "capture"`, `app` `"CubeCam Studio (clip capture)"`, and their `frames.json` also has `source_time_s`: for every frame, the time it showed in the original video (YouTube reports this coarsely, so treat it as approximate there). `start_s`/`end_s` are the clip's range in the original video (null: from the start / to the end). Frame 0 of the clip is the frame at `start_s`.
 
+Recordings imported from the cubed-data-v1 dataset with `tools/import_cubed.py` have `app` `"import_cubed.py"` and a source of kind `dataset`:
+
+```json
+"source": { "kind": "dataset", "site": "Hugging Face", "dataset": "cubed-core/cubed-data-v1", "capture_id": "bef12b32…",
+            "tag": "gtD1s", "url": "https://huggingface.co/datasets/cubed-core/cubed-data-v1/tree/main/captures/…",
+            "title": "cubed-core/cubed-data-v1 · gtD1s", "license": "CC BY-SA 4.0", "attribution": "Manas (https://github.com/KingBobJoeIV)",
+            "original": { "width": 1080, "height": 1920, "fps": 120 }, "added": "…" }
+```
+
+Their `labels.json` starts with the cube state set to the capture's scrambled start state (`cube.source` `scramble`), and the folder has `reference/moves.json`: the true moves from the smart cube's Bluetooth log. These are reference data for testing tools, not labels:
+
+```json
+{ "format": "cubecam-reference-moves", "version": 1, "license": "CC BY-SA 4.0", "attribution": "…",
+  "start_state": "OYYGWOBWY…", "scramble": "R' L2 F …", "fps": 120, "frame_step": 1, "offset_ms": -30730.7,
+  "moves": [ { "move": "U", "t_ms": 31681, "frame": 120, "frame_source": "…" }, … ],
+  "orientations": [ { "t_ms": 31600, "quat": [0.81, -0.20, -0.21, 0.51] }, … ],
+  "align": { "offset_ms": -30701.7, "score": 0.77, "runner_up": 0.33, "median_frame_error": 4 } }
+```
+
+`t_ms` is the cube's time (ms from its session start); `frame` is the move's frame in this recording, where known (capture gtD1 ships frame-indexed moves, estimated from the video by the dataset's author) or estimated with `--align`; video time = `t_ms + offset_ms`. `frame_step` is 2 when every second frame was kept. `align` (with `--align`) is the estimate from the video's motion: `score` is the mean motion z-score at the move times and `runner_up` the best offset more than 0.3 s away; `median_frame_error` compares with known frames. `orientations` are the cube's own orientation quaternions as the dataset gives them (component order not documented there), in the cube's sensor frame, not the camera's. Moves use the same notation and directions as the app; replayed from `start_state` they end solved.
+
 `clock` holds the offsets used to put camera and microphone timestamps on one clock (`performance.now()`). They are recorded so audio/video alignment can be corrected later if needed.
 
 ## labels.json

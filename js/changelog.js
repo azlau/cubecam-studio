@@ -3,6 +3,11 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 28, date: '2026-12-06', title: 'Real solves with known moves', items: [
+    '<b>tools/import_cubed.py</b> imports a real solve from the cubed-data-v1 dataset (phone videos of a smart cube, 120 fps, CC BY-SA 4.0): the cube state is set to the scrambled start, and the cube’s true moves are kept in <code>reference/moves.json</code> for testing.',
+    'With <code>--align</code> it finds where the move log sits in the video from the video’s motion (within about 4 frames on the capture with known frames).',
+    'The Library marks these recordings as Dataset; Details shows the capture, attribution and licence.',
+  ] },
   { id: 27, date: '2026-12-06', title: 'Track the whole cube', items: [
     '<b>B / Shift+B</b> follows the whole cube forward or back from the last cube pose on a keyframe: every visible face is tracked, one 3D pose holds them together, and faces turning into view are picked up.',
     'Afterwards it adds unreviewed keyframes for every face facing the camera, only where the 3D interpolation needs them, and marks where faces leave view. Esc stops and keeps what was tracked; Ctrl+Z removes it all.',

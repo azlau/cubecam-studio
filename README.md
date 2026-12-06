@@ -67,6 +67,18 @@ python3 tools/add_video.py "https://www.youtube.com/watch?v=..." --start 1:23 --
 
 It downloads only that part, converts it to the format the app records in (VP9 WebM, a keyframe every second, no audio, at most 1080p), writes `frames.json` with the exact frame times, an empty `labels.json`, a thumbnail and `meta.json` with the source (link, title, channel, licence, time range), and the clip appears in the Library after a refresh. The Details tab shows the source with a link to that moment of the video. Needs Python 3, ffmpeg and `pip install yt-dlp`. Run `python3 tools/add_video.py --help` for all options (`--name`, `--license`, `--max-height`, `--crf`, `--create`).
 
+**Real solves with known moves**: `tools/import_cubed.py` imports a capture of the [cubed-data-v1](https://huggingface.co/datasets/cubed-core/cubed-data-v1) dataset (35 phone videos of a smart cube being solved, 120 fps, CC BY-SA 4.0, by Manas) as a recording, with the cube state set to the scrambled start state and the cube's true moves in `reference/moves.json`:
+
+```bash
+python3 tools/import_cubed.py --list
+```
+
+```bash
+python3 tools/import_cubed.py bef12b32179b4409bbb45a032f2fec7a --dataset ~/CubeCam --align
+```
+
+It downloads the capture (or takes a downloaded capture folder), converts the video (at most 1280 high by default, `--half-fps` for 60 fps), and with `--align` finds where the cube's move log sits in the video from the video's motion (on the capture with known move frames it lands within about 4 frames, 33 ms). Labels made on these videos are adapted material: share them under CC BY-SA 4.0 with the attribution.
+
 Only add videos you may use: your own, videos whose licence allows it (e.g. Creative Commons, shown as such on YouTube), or with the owner's permission. YouTube's terms don't allow downloading other people's videos without permission, and keep that in mind before sharing a dataset that contains such clips.
 
 ## Labeling workflow
@@ -107,6 +119,7 @@ js/recorder.js              camera → WebCodecs → WebM muxer → disk
 js/annotate.js              player, face tracks, timeline, cube state editor
 js/import.js                Import recordings from another dataset folder
 tools/add_video.py          add a clip from YouTube or a video file as a recording
+tools/import_cubed.py       import a real solve from cubed-data-v1 (tools/align_moves.py: find its moves in the video)
 tools/bench_tracker.cjs     run the tracker test on a dataset folder
 js/addvideo.js, js/clip.js  Add video dialog; capturing a clip played in the page
 js/bench.js, js/trackrun.js tracker test; the tracking loop shared with T

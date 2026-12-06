@@ -191,7 +191,7 @@ function drawCards() {
       <div class="rbody">
         <div class="rtitle" title="${esc(r.id)}">${esc(m.name || r.id)}</div>
         <div class="rmeta"><span>${fmtDate(m.created)}</span><span>${fmtBytes(m.video?.size_bytes)}</span><span>${m.video ? `${m.video.width}×${m.video.height}` : ''}</span></div>
-        <div class="rtags">${m.source ? `<span class="tag src" title="${esc([m.source.title, m.source.channel].filter(Boolean).join(' · '))}">${m.source.kind === 'url' ? esc(m.source.site || 'Web') : 'Video file'}</span>` : ''}${[c.lighting, c.location, c.cube].filter(Boolean).map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+        <div class="rtags">${m.source ? `<span class="tag src" title="${esc([m.source.title, m.source.channel].filter(Boolean).join(' · '))}">${m.source.kind === 'url' ? esc(m.source.site || 'Web') : m.source.kind === 'dataset' ? 'Dataset' : 'Video file'}</span>` : ''}${[c.lighting, c.location, c.cube].filter(Boolean).map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
         <div class="rtags">${st}<span class="tag"><span class="faces6">${faces}</span>${r.sum.keys} keyframes</span>${m.video?.dropped_frames ? `<span class="tag warn">${m.video.dropped_frames} dropped</span>` : ''}</div>
         <div class="ractions"><button class="btn sm primary" data-open="${esc(r.id)}">Annotate</button><button class="btn sm" data-del="${esc(r.id)}" aria-label="Delete ${esc(r.id)}"><svg><use href="#i-trash"/></svg></button></div>
       </div></article>`;
