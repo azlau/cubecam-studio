@@ -262,3 +262,4 @@ dialog h3 { font-size: 17px; }
 .keys { display: grid; grid-template-columns: auto 1fr; gap: 7px 16px; font-size: 13px; align-items: center; }
 .keys dt { text-align: right; white-space: nowrap; }
 .keys dd { margin: 0; color: var(--mut); }
+.det-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 10px; }

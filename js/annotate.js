@@ -3,6 +3,7 @@ import { $, $$, esc, fmtBytes, fmtDur, fmtDate, toast, confirmDialog, debounce, 
 import { store, LABELS_FORMAT } from './store.js';
 import { FACES, COLORS, COLOR_KEYS, FACE_NAMES, faceStickers, setFaceFromLocal, localToCanon, validate, solved, centersOnly, applyAlg, remapAlg, orientationText, DEFAULT_ORIENTATION, rgb2lab, dE, REF_LAB } from './cube.js';
 import { orientPicker } from './orient-ui.js';
+import { detectFaces } from './detect.js';
 
 let opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
 const video = $('#annVideo'), cv = $('#annCanvas'), ctx = cv.getContext('2d'), stage = $('#annStage');
@@ -67,7 +68,7 @@ function normalize(l, id) {
   const legacy = l.cube?.source === 'scramble' ? { top: 'W', front: 'G' } : DEFAULT_ORIENTATION;
   try { if (!out.cube.orientation) throw 0; solved(out.cube.orientation); } catch { out.cube.orientation = legacy; }
   if (!out.cube.state || out.cube.state.length !== 54) out.cube.state = centersOnly(out.cube.orientation);
-  const tracks = (l.tracks || []).map(t => ({ id: t.id || uid(), face: FACES.includes(t.face) ? t.face : 'F', rot: t.rot & 3, keyframes: (t.keyframes || []).map(k => ({ f: k.f, corners: k.corners, occluded: k.occluded || [], ...(k.gap ? { gap: true } : {}) })).sort((a, b) => a.f - b.f) }));
+  const tracks = (l.tracks || []).map(t => ({ id: t.id || uid(), face: FACES.includes(t.face) ? t.face : 'F', rot: t.rot & 3, keyframes: (t.keyframes || []).map(k => ({ f: k.f, corners: k.corners, occluded: k.occluded || [], ...(k.gap ? { gap: true } : {}), ...(k.auto ? { auto: true } : {}) })).sort((a, b) => a.f - b.f) }));
   // one track per face: older files could hold several tracks for the same face
   out.tracks = [];
   for (const t of tracks) { const ex = out.tracks.find(x => x.face === t.face); if (ex) mergeInto(ex, t); else out.tracks.push(t); }
@@ -81,7 +82,7 @@ function serialize(a) {
   const st = a.labels.cube.state, r5 = v => Math.round(v * 1e5) / 1e5;
   const tracks = a.labels.tracks.filter(t => t.keyframes.length).map(t => ({
     id: t.id, face: t.face, rot: t.rot, colors: faceStickers(st, t.face, t.rot).join(''),
-    keyframes: t.keyframes.map(k => ({ f: k.f, t_us: a.frames[k.f], corners: k.corners.map(p => [r5(p[0]), r5(p[1])]), occluded: [...k.occluded].sort((x, y) => x - y), ...(k.gap ? { gap: true } : {}) })),
+    keyframes: t.keyframes.map(k => ({ f: k.f, t_us: a.frames[k.f], corners: k.corners.map(p => [r5(p[0]), r5(p[1])]), occluded: [...k.occluded].sort((x, y) => x - y), ...(k.gap ? { gap: true } : {}), ...(k.auto ? { auto: true } : {}) })),
   }));
   const v = validate(st);
   return {
@@ -177,7 +178,7 @@ function trackAt(t, f) {
 }
 function setKey(t, f, corners, occ) {
   let k = t.keyframes.find(x => x.f === f);
-  if (k) { k.corners = corners; if (occ) k.occluded = occ; }
+  if (k) { k.corners = corners; if (occ) k.occluded = occ; delete k.auto; } // an edited keyframe counts as reviewed
   else { k = { f, corners, occluded: (occ || []).slice() }; t.keyframes.push(k); t.keyframes.sort((a, b) => a.f - b.f); }
   return k;
 }
@@ -324,6 +325,17 @@ function render() {
       if (j === 0) { ctx.fillStyle = '#5b8cff'; ctx.beginPath(); ctx.arc(p[0], p[1], 2.2, 0, 7); ctx.fill(); }
     });
   }
+  for (const pr of props() || []) {
+    const S = pr.corners.map(toScreen), hov = A.mouse && inPoly(A.mouse, S);
+    ctx.beginPath(); S.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath();
+    ctx.fillStyle = hov ? 'rgba(255,176,32,.22)' : 'rgba(255,176,32,.08)'; ctx.fill();
+    ctx.setLineDash([7, 5]); ctx.lineWidth = hov ? 2.4 : 1.8; ctx.strokeStyle = '#ffb020'; ctx.stroke(); ctx.setLineDash([]);
+    const label = `${pr.face} · ${COLORS[centerOf(pr.face)].name}? · click to accept`;
+    ctx.font = '600 12px system-ui'; const tw = ctx.measureText(label).width, top = S.reduce((m, p) => p[1] < m[1] ? p : m, S[0]);
+    const lx = clamp(top[0] - tw / 2 - 8, 4, W - tw - 20), ly = clamp(top[1] - 30, 4, H - 24);
+    ctx.fillStyle = '#ffb020'; roundRect(lx, ly, tw + 16, 22, 11); ctx.fill();
+    ctx.fillStyle = '#1a1300'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(label, lx + 8, ly + 11.5);
+  }
   if (A.mode === 'new') {
     const P = A.pending.map(toScreen);
     if (A.mouse && P.length < 4) P.push(A.mouse);
@@ -333,8 +345,10 @@ function render() {
   }
   drawLoupe(W, H);
   const mp = $('#modePill');
-  mp.hidden = A.mode !== 'new';
+  const np = props()?.length || 0;
+  mp.hidden = A.mode !== 'new' && !np;
   if (A.mode === 'new') mp.textContent = `Click the 4 corners of one face (${A.pending.length}/4) · Esc cancels`;
+  else if (np) mp.textContent = `${np} face${np > 1 ? 's' : ''} found · click to accept${np > 1 ? ' · Enter: all' : ''} · Esc: dismiss`;
 }
 // Magnifier: shows the video around the corner being placed or dragged, drawn from the full-resolution frame.
 function drawLoupe(W, H) {
@@ -395,6 +409,8 @@ function bindStage() {
       const S = at.corners.map(toScreen), j = S.findIndex(q => dist(q, p) < 10);
       if (j >= 0) { snap('Move corner'); drag = { kind: 'corner', t, j, cur: S[j].slice(), last: p }; cv.setPointerCapture(e.pointerId); requestRender(); return; }
     }
+    const pr = (props() || []).find(q => inPoly(p, q.corners.map(toScreen)));
+    if (pr) { accept([pr]); return; }
     const hit = visibleTracks().reverse().find(({ at }) => inPoly(p, at.corners.map(toScreen)));
     if (hit) {
       if (A.sel !== hit.t.id) { A.sel = hit.t.id; renderSide(); drawTimeline(); }
@@ -410,7 +426,9 @@ function bindStage() {
       if (A.mode === 'new') return requestRender();
       const t = selTrack(), at = t && trackAt(t, A.cur);
       const onHandle = !!at && at.corners.map(toScreen).some(q => dist(q, p) < 10);
-      cv.style.cursor = onHandle ? 'grab' : visibleTracks().some(({ at }) => inPoly(p, at.corners.map(toScreen))) ? 'move' : A.view.z > 1 ? 'grab' : 'crosshair';
+      const onProp = !onHandle && (props() || []).some(q => inPoly(p, q.corners.map(toScreen)));
+      if (props()) requestRender(); // hover highlight
+      cv.style.cursor = onHandle ? 'grab' : onProp ? 'pointer' : visibleTracks().some(({ at }) => inPoly(p, at.corners.map(toScreen))) ? 'move' : A.view.z > 1 ? 'grab' : 'crosshair';
       if (onHandle || onHandle !== A.hoverHandle) { A.hoverHandle = onHandle; requestRender(); }
       return;
     }
@@ -492,11 +510,60 @@ function finishNew() {
   const used = new Set(visibleTracks().map(x => x.t.face));
   const s = suggest(corners, used);
   snap(`Label ${FACE_NAMES[s.face]} face`);
-  const t = { id: uid(), face: s.face, rot: s.rot, keyframes: [{ f: A.cur, corners, occluded: [] }] };
-  const ex = A.labels.tracks.find(x => x.face === s.face);
-  if (ex) { mergeInto(ex, t); A.sel = ex.id; toast(`Added to the ${FACE_NAMES[s.face]} face track. Check the colors; R rotates, 1–6 changes the face.`); }
-  else { A.labels.tracks.push(t); sortTracks(A.labels.tracks); A.sel = t.id; toast(`Added ${FACE_NAMES[s.face]} face. Check the colors; R rotates.`); }
+  toast(addFace(corners, s.face, s.rot) ? `Added to the ${FACE_NAMES[s.face]} face track. Check the colors; R rotates, 1–6 changes the face.` : `Added ${FACE_NAMES[s.face]} face. Check the colors; R rotates.`);
   setTab('faces'); changed();
+}
+// Adds a keyframe for `face` on the current frame, into that face's track (made if needed). True if the track existed.
+function addFace(corners, face, rot, extra) {
+  const t = { id: uid(), face, rot, keyframes: [{ f: A.cur, corners, occluded: [], ...extra }] };
+  const ex = A.labels.tracks.find(x => x.face === face);
+  if (ex) { mergeInto(ex, t); A.sel = ex.id; return true; }
+  A.labels.tracks.push(t); sortTracks(A.labels.tracks); A.sel = t.id; return false;
+}
+
+/* ================= automatic face detection ================= */
+// S finds faces on the displayed frame and shows them as proposals; clicking one accepts it (Enter: all).
+// With "accept automatically" on, confident proposals become keyframes at once, flagged auto (not reviewed by a person).
+let autoAccept = prefs.get('autoAccept', false);
+const dgrab = document.createElement('canvas'), dctx = dgrab.getContext('2d', { willReadFrequently: true });
+const centroid = q => [q.reduce((s, p) => s + p[0], 0) / q.length, q.reduce((s, p) => s + p[1], 0) / q.length];
+const props = () => A.props?.f === A.cur ? A.props.list : null;
+function detect() {
+  if (!A) return;
+  video.pause(); if (A.mode === 'new') cancelNew();
+  if (!video.videoWidth || video.readyState < 2) return toast('The video frame is not ready yet. Try again in a moment.');
+  const vw = video.videoWidth, vh = video.videoHeight, sc = Math.min(1, 640 / vw), w = Math.round(vw * sc), h = Math.round(vh * sc);
+  dgrab.width = w; dgrab.height = h; dctx.drawImage(video, 0, 0, w, h);
+  const found = detectFaces(dctx.getImageData(0, 0, w, h).data, w, h);
+  const vis = visibleTracks(), used = new Set(vis.map(x => x.t.face)), list = [];
+  for (const d of found) {
+    const corners = orderCorners(d.corners.map(([x, y]) => [clamp(x / w, 0, 1), clamp(y / h, 0, 1)])), c = centroid(corners);
+    // skip faces that are already labeled on this frame
+    if (vis.some(({ at }) => inPoly(c, at.corners) || inPoly(centroid(at.corners), corners)) || list.some(p => inPoly(c, p.corners))) continue;
+    const g = suggest(corners, used); used.add(g.face);
+    list.push({ corners, face: g.face, rot: g.rot, stickers: d.stickers, confident: d.stickers >= 7 && d.fit > 0.75 && d.cells[4] === centerOf(g.face) });
+  }
+  A.props = { f: A.cur, list };
+  const auto = autoAccept ? list.filter(p => p.confident) : [];
+  if (auto.length) accept(auto, true);
+  const rest = props()?.length || 0;
+  if (!list.length) toast(vis.length ? 'No other faces found on this frame.' : 'No faces found on this frame. Try another frame, or label one with N.');
+  else if (auto.length) toast(`Added ${auto.map(p => FACE_NAMES[p.face]).join(', ')} automatically (marked not reviewed; K marks a keyframe reviewed).${rest ? ` ${rest} more found: click to accept.` : ''}`, 'ok');
+  else toast(`Found ${list.length} face${list.length > 1 ? 's' : ''}. Click one to accept it${list.length > 1 ? ', Enter accepts all' : ''}; Esc dismisses.`);
+  requestRender();
+}
+function accept(list, auto = false) {
+  if (!list?.length) return;
+  snap(list.length === 1 ? `Accept detected ${FACE_NAMES[list[0].face]} face` : `Accept ${list.length} detected faces`);
+  for (const p of list) addFace(p.corners, p.face, p.rot, auto ? { auto: true } : undefined);
+  A.props.list = A.props.list.filter(p => !list.includes(p));
+  if (!auto) toast(list.length === 1 ? `Added ${FACE_NAMES[list[0].face]} face. Check the colors; R rotates, 1–6 changes the face.` : `Added ${list.map(p => FACE_NAMES[p.face]).join(', ')}.`);
+  setTab('faces'); changed();
+}
+function dismissProps() { A.props = null; requestRender(); }
+function toggleAuto(on = !autoAccept) {
+  autoAccept = on; prefs.set('autoAccept', on);
+  toast(on ? 'Confident detections will be added without a click (marked not reviewed).' : 'Detected faces wait for your click.'); renderSide();
 }
 function rotate(d) {
   const t = selTrack(); if (!t) return; snap('Rotate stickers');
@@ -544,7 +611,11 @@ function moveKeys(src, keys, face) {
 function addKey() {
   const t = selTrack(); if (!t) return toast('Select a face first.');
   const at = trackAt(t, A.cur);
-  if (at?.key) return toast('There is already a keyframe here.');
+  if (at?.key) {
+    const k = t.keyframes.find(x => x.f === A.cur);
+    if (!k.auto) return toast('There is already a keyframe here.');
+    snap('Mark keyframe reviewed'); delete k.auto; changed(); return toast('Marked reviewed.');
+  }
   snap('Add keyframe'); const src = at || nearestKey(t, A.cur);
   setKey(t, A.cur, src.corners.map(q => q.slice()), (at ? at.occ : src.occluded).slice()); changed();
 }
@@ -617,7 +688,7 @@ function nearestFrame(sec) {
 }
 function seek(i) {
   if (!A) return;
-  i = clamp(Math.round(i), 0, A.frames.length - 1); A.cur = i;
+  i = clamp(Math.round(i), 0, A.frames.length - 1); if (A.props && A.props.f !== i) A.props = null; A.cur = i;
   video.currentTime = Math.round(A.frames[i] / 1000) / 1000 + 0.0005;
   updateTransport(); requestRender(); drawTimeline(); renderSideSoon();
 }
@@ -646,7 +717,7 @@ function bindTransport() {
   $('#tFrame').onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') { if (e.key === 'Enter') seek(+$('#tFrame').value); e.target.blur(); } };
   $('#tRate').onchange = () => { video.playbackRate = +$('#tRate').value; };
   $('#tFit').onclick = fit; $('#tZoomFace').onclick = zoomToFace; $('#tLoupe').onclick = toggleLoupe;
-  $('#tNew').onclick = startNew;
+  $('#tNew').onclick = startNew; $('#tDetect').onclick = detect;
 }
 
 /* ================= timeline ================= */
@@ -697,7 +768,7 @@ function drawTimeline() {
     c.globalAlpha = 1;
     const ksel = A.ksel?.id === t.id ? A.ksel : null;
     if (ksel) { c.fillStyle = 'rgba(91,140,255,.22)'; c.fillRect(X(ksel.a), y, Math.max(2, X(ksel.b) - X(ksel.a)), rowH - 2); }
-    ks.forEach(k => { const x = X(k.f), m = y + rowH / 2, s = Math.min(5, rowH / 2 - 1); if (x < x0 - 8 || x > x1 + 8) return; c.beginPath(); c.moveTo(x, m - s); c.lineTo(x + s, m); c.lineTo(x, m + s); c.lineTo(x - s, m); c.closePath(); c.fillStyle = ksel?.fs.includes(k.f) ? '#5b8cff' : '#fff'; c.fill(); c.strokeStyle = '#000'; c.lineWidth = 1; c.stroke(); });
+    ks.forEach(k => { const x = X(k.f), m = y + rowH / 2, s = Math.min(5, rowH / 2 - 1); if (x < x0 - 8 || x > x1 + 8) return; c.beginPath(); c.moveTo(x, m - s); c.lineTo(x + s, m); c.lineTo(x, m + s); c.lineTo(x - s, m); c.closePath(); c.fillStyle = ksel?.fs.includes(k.f) ? '#5b8cff' : k.auto ? '#ffb020' : '#fff'; c.fill(); c.strokeStyle = '#000'; c.lineWidth = 1; c.stroke(); });
   });
   if (tlDrag?.kind === 'move' && tlDrag.target) { // where the dragged keyframes will land
     const r = tlDrag.target, same = r.face === tlDrag.t.face, m = r.y + rowH / 2, s = Math.min(5, rowH / 2 - 1);
@@ -786,7 +857,8 @@ function bindKeys() {
       Home: () => seek(0), End: () => seek(A.frames.length - 1),
       '+': () => zoomKey(1.4), '=': () => zoomKey(1.4), '-': () => zoomKey(1 / 1.4), '_': () => zoomKey(1 / 1.4),
       z: zoomToFace, Z: zoomToFace, l: toggleLoupe, L: toggleLoupe, v: toggleCheck, V: toggleCheck,
-      n: startNew, N: startNew, Escape: () => A.mode === 'new' ? cancelNew() : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
+      n: startNew, N: startNew, s: detect, S: detect, Enter: () => props()?.length && accept(props().slice()),
+      Escape: () => A.mode === 'new' ? cancelNew() : props()?.length ? dismissProps() : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
       r: () => rotate(1), R: () => rotate(-1), k: addKey, K: addKey, g: toggleGap, G: toggleGap,
       Delete: () => e.shiftKey ? delTrack() : delKey(), Backspace: () => e.shiftKey ? delTrack() : delKey(),
       '[': () => jumpKey(-1), ']': () => jumpKey(1), Tab: cycleTrack, f: fit, F: fit, c: fillFromImage, '?': showHelp,
@@ -801,8 +873,8 @@ function bindKeys() {
 }
 function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
-  const rows = [['N', 'Label a new face: click its 4 corners'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
-    ['R / Shift R', 'Rotate sticker layout'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['K', 'Add keyframe here'], ['Delete', 'Delete keyframe here (Shift: whole track)'],
+  const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
+    ['R / Shift R', 'Rotate sticker layout'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['Delete', 'Delete keyframe here (Shift: whole track)'],
     ['G', 'Toggle gap before this keyframe (face hidden in between)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],
@@ -834,10 +906,11 @@ function renderFaces() {
   let ed = '';
   if (t) {
     const cols = faceStickers(st, t.face, t.rot), occ = new Set(at?.occ || []), ks = t.keyframes;
-    const status = at ? (at.key ? 'Keyframe on this frame' : 'Interpolated on this frame') : 'Not labeled on this frame';
+    const kHere = ks.find(k => k.f === A.cur), nAuto = ks.filter(k => k.auto).length;
+    const status = at ? (at.key ? kHere.auto ? 'Detected automatically on this frame, not reviewed yet (K or any edit marks it reviewed)' : 'Keyframe on this frame' : 'Interpolated on this frame') : 'Not labeled on this frame';
     const chk = checkOn && at ? colorCheck(t, at) : null, sum = chk && checkSummary(chk);
     ed = `<div class="sec editor">
-      <h3>${esc(FACE_NAMES[t.face])} face · ${esc(COLORS[centerOf(t.face)].name)} center <span class="mut sm">${ks.length} key${ks.length === 1 ? '' : 's'} · ${ks[0].f}–${ks.at(-1).f}</span></h3>
+      <h3>${esc(FACE_NAMES[t.face])} face · ${esc(COLORS[centerOf(t.face)].name)} center <span class="mut sm">${ks.length} key${ks.length === 1 ? '' : 's'}${nAuto ? ` (${nAuto} not reviewed)` : ''} · ${ks[0].f}–${ks.at(-1).f}</span></h3>
       <div class="face-pick" role="group" aria-label="Which face is this">${FACES.split('').map((f, i) => { const c = COLORS[centerOf(f)]; return `<button data-face="${f}" aria-pressed="${f === t.face}" class="${used.has(f) ? 'used' : ''}" style="background:${c.hex};color:${c.ink}" title="${FACE_NAMES[f]} (${i + 1})">${f}<br>${i + 1}</button>`; }).join('')}</div>
       <p class="mut sm" style="margin:-4px 0 10px">${(() => { const sk = selectedKeys(t), seg = sk || segmentKeys(t, A.cur); return sk ? `Moves the ${sk.length} selected keyframe${sk.length === 1 ? '' : 's'}` : seg.length === ks.length ? 'Changes the whole track' : `Moves this appearance only (frames ${seg[0].f}–${seg.at(-1).f})`; })()}. Drag keyframes on the timeline to move them too.</p>
       <div class="ed-row">
@@ -856,13 +929,15 @@ function renderFaces() {
   }
   $('#tab-faces').innerHTML = `
     <div class="sec"><h3>Face coverage <span class="mut sm">${covered.size}/6 labeled</span></h3>
-      <div class="cover6">${FACES.split('').map(f => `<div class="${covered.has(f) ? 'on' : ''}"><i style="background:${COLORS[centerOf(f)].hex}"></i>${f}</div>`).join('')}</div></div>
+      <div class="cover6">${FACES.split('').map(f => `<div class="${covered.has(f) ? 'on' : ''}"><i style="background:${COLORS[centerOf(f)].hex}"></i>${f}</div>`).join('')}</div>
+      <div class="det-row"><button class="btn sm" data-act="detect" title="Find faces on this frame (S)">Detect faces <kbd>S</kbd></button>
+      <label class="switch" title="Faces found with a clear 3x3 grid and a matching center are added without a click, marked not reviewed"><input type="checkbox" data-act="autoAccept" ${autoAccept ? 'checked' : ''}><span></span>Accept automatically</label></div></div>
     ${ed}
     <div class="sec"><h3>Face tracks <span class="mut sm">${tracks.length}</span></h3>
       <div class="tlist" role="listbox" aria-label="Face tracks">${tracks.map(x => `<button class="titem" role="option" data-sel="${x.id}" aria-selected="${x.id === A.sel}">
         <i style="background:${COLORS[centerOf(x.face)].hex}"></i><span><b>${x.face}</b> · ${esc(COLORS[centerOf(x.face)].name)}<br><span class="mut sm">${x.keyframes.length} keyframe${x.keyframes.length === 1 ? "" : "s"} · frames ${x.keyframes[0].f}–${x.keyframes.at(-1).f}</span></span>
         <span class="vis ${vis.has(x.id) ? '' : 'no'}">${vis.has(x.id) ? 'in view' : '–'}</span></button>`).join('') || '<p class="mut sm">None yet.</p>'}</div></div>
-    <div class="hint"><b>How to label:</b> press <kbd>N</kbd> and click the four corners of a face. The app guesses which face it is from the colors. Check the overlay, then step through frames and drag the corners when they drift; each drag makes a keyframe and frames in between are interpolated. <a href="#" data-act="help">All shortcuts</a></div>`;
+    <div class="hint"><b>How to label:</b> press <kbd>S</kbd> to detect faces and click one to accept it, or press <kbd>N</kbd> and click the four corners of a face. The app guesses which face it is from the colors. Check the overlay, then step through frames and drag the corners when they drift; each drag makes a keyframe and frames in between are interpolated. <a href="#" data-act="help">All shortcuts</a></div>`;
 }
 function renderCube() {
   const st = A.labels.cube.state, v = validate(st), t = selTrack();
@@ -930,7 +1005,7 @@ $('.ann-side').addEventListener('click', e => {
     const a = b.dataset.act;
     if (a === 'help') { e.preventDefault(); showHelp(); }
     if (a === 'rotL') rotate(-1); if (a === 'rotR') rotate(1); if (a === 'fill') fillFromImage();
-    if (a === 'addKey') addKey(); if (a === 'delKey') delKey(); if (a === 'delTrack') delTrack();
+    if (a === 'addKey') addKey(); if (a === 'delKey') delKey(); if (a === 'delTrack') delTrack(); if (a === 'detect') detect();
     const o = A.orientDraft || A.labels.cube.orientation;
     if (a === 'solved') { snap('Set cube to solved'); A.labels.cube = { ...A.labels.cube, state: solved(o), source: 'solved', scramble: null, orientation: o }; changed(); }
     if (a === 'clear') { snap('Reset to centers only'); A.labels.cube = { ...A.labels.cube, state: centersOnly(o), source: 'manual', scramble: null, orientation: o }; changed(); }
@@ -944,6 +1019,7 @@ $('.ann-side').addEventListener('click', e => {
 $('.ann-side').addEventListener('change', e => {
   if (!A) return;
   if (e.target.dataset.act === 'gap') toggleGap();
+  if (e.target.dataset.act === 'autoAccept') toggleAuto(e.target.checked);
   const k = e.target.dataset.cond, m = e.target.dataset.meta;
   if (k) { (A.meta.conditions = A.meta.conditions || {})[k] = e.target.value || null; saveMeta(); }
   if (m) { A.meta[m] = e.target.value || null; $('#annTitle').textContent = A.meta.name || A.id; saveMeta(); }

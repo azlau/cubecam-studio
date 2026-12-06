@@ -108,6 +108,7 @@ A **track** follows one physical face of the cube through time. There is at most
 - `keyframes[].corners`: the face's outer corners as `[TL, TR, BR, BL]`, in the face's image-local order. When the face reappears turned differently in the image, its keyframes list the corners starting from a different image corner, so `rot` stays valid for the whole track.
 - `keyframes[].occluded`: image-local sticker indices (0..8) that are covered (fingers, glare) from this keyframe until the next one.
 - `keyframes[].gap`: the face is not labeled between the previous keyframe and this one (it left the view or was hidden).
+- `keyframes[].auto`: present (`true`) on keyframes the face detector added without anyone checking them. It disappears when a person accepts, edits or marks the keyframe reviewed. Treat these as lower-confidence labels, or drop them.
 
 **Interpolation:** a track is labeled on every frame from its first to its last keyframe, except inside gaps. Between two keyframes, the corners are interpolated linearly and `occluded` is taken from the earlier keyframe. Sticker centers are found by mapping cell centers `((c + 0.5) / 3, (r + 0.5) / 3)` of the unit square through the homography defined by the four corners.
 
@@ -123,8 +124,10 @@ python3 tools/cubecam_labels.py /path/to/my-cube-dataset --frames frames.jsonl
 
 ```json
 {"recording": "20261205_193012_desk-lamp", "frame": 75, "t_us": 2500000, "cube_state": "OOB…", "state_valid": true,
- "faces": [{"face": "U", "track": "byxef02r", "keyframe": false, "corners": [[...], ...],
+ "faces": [{"face": "U", "track": "byxef02r", "keyframe": false, "reviewed": true, "corners": [[...], ...],
             "stickers": [{"x": 0.40, "y": 0.22, "color": "O", "occluded": false}, ...]}]}
 ```
+
+`reviewed` is false when the frame comes from a keyframe the detector added automatically (or lies between two keyframes, either of which was added automatically).
 
 To get the image for a frame, decode `video.webm` and pick the frame whose timestamp equals `t_us` (e.g. with PyAV or `ffmpeg -ss`). Seeking is cheap because of the 1 s keyframe interval.

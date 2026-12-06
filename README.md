@@ -39,7 +39,8 @@ Vary one or two conditions per recording (lighting, room, background, distance, 
 
 ## Labeling workflow
 
-1. Open a recording. Press **N** and click the 4 corners of one visible face, in any order.
+1. Open a recording. Press **S** (or **Detect**) to find the faces on the current frame: each one is outlined in amber with the face it looks like. Click a face to accept it, press Enter to accept all, or Esc to dismiss them. Faces that are already labeled on the frame are skipped. For a face the detector misses (seen at a steep angle, covered, in glare), press **N** and click its 4 corners, in any order.
+   With **Accept automatically** on (Faces panel), faces found with a clear 3×3 grid and a matching center colour become keyframes without a click. They are marked *not reviewed* (amber diamond on the timeline) until you press **K** on them or adjust them.
 2. The overlay shows the expected sticker colours. If they don't match the video, press **R** to rotate or pick the right face (1–6). Both change only the current appearance of the face (the stretch between gaps), not its other appearances.
    To move other keyframes to a different face, drag a keyframe or a bar on the timeline onto that face's row, or Shift-drag along a row to select a range of keyframes, then drag them or press 1–6.
 3. Step through frames: ←/→ or A/D (Shift for 10), the mouse wheel over the timeline, or Shift+wheel / a sideways trackpad swipe over the video. Ctrl+wheel (or pinch) over the timeline zooms it down to single frames. When the overlay drifts, drag a corner or the whole face: this creates a keyframe, and frames in between are interpolated. Every 10–20 frames is typical for slow motion.
@@ -62,6 +63,8 @@ index.html, css/app.css     interface
 js/app.js                   folder gate, library, recording screen
 js/recorder.js              camera → WebCodecs → WebM muxer → disk
 js/annotate.js              player, face tracks, timeline, cube state editor
+js/detect.js                face detector (sticker colours → 3×3 grid → corners)
+js/tracker.js               face tracker (work in progress)
 js/cube.js                  cube model: moves, scrambles, validation, colours
 js/store.js                 dataset folder access
 vendor/webm-muxer.mjs       webm-muxer 5.1.4 (MIT)

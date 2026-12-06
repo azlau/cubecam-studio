@@ -60,13 +60,14 @@ def track_at(track, f):
         return None
     a = ks[prev]
     if a["f"] == f:
-        return a["corners"], a["occluded"], True
+        return a["corners"], a["occluded"], True, not a.get("auto")
     if prev + 1 >= len(ks) or ks[prev + 1].get("gap"):
         return None
     b = ks[prev + 1]
     u = (f - a["f"]) / (b["f"] - a["f"])
     corners = [[p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u] for p, q in zip(a["corners"], b["corners"])]
-    return corners, a["occluded"], False
+    # interpolated frames count as reviewed only if both keyframes around them were
+    return corners, a["occluded"], False, not a.get("auto") and not b.get("auto")
 
 
 def expand(rec_dir):
@@ -85,14 +86,14 @@ def expand(rec_dir):
             at = track_at(t, f)
             if not at:
                 continue
-            corners, occluded, is_key = at
+            corners, occluded, is_key, reviewed = at
             H = homography(corners)
             stickers = []
             for k in range(9):
                 x, y = H((k % 3 + 0.5) / 3, (k // 3 + 0.5) / 3)
                 stickers.append({"x": round(x, 5), "y": round(y, 5), "color": colors[k], "occluded": k in occluded})
             out.setdefault(f, []).append({
-                "face": t["face"], "track": t["id"], "keyframe": is_key,
+                "face": t["face"], "track": t["id"], "keyframe": is_key, "reviewed": reviewed,
                 "corners": [[round(p[0], 5), round(p[1], 5)] for p in corners], "stickers": stickers,
             })
     return [{"recording": labels.get("recording", rec_dir.name), "frame": f, "t_us": times[f] if times else None,
