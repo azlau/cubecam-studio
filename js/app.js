@@ -100,6 +100,18 @@ if ('serviceWorker' in navigator && !$('#appVer').textContent.includes('local'))
     signedIn();
     setInterval(() => { reg.update().catch(() => {}); signedIn(); }, 30 * 60 * 1000);
     window.__swReg = reg; // for automated tests
+    const btn = $('#appCheck'); btn.hidden = false;
+    btn.onclick = async () => {
+      if (!navigator.onLine) return toast("You're offline. Connect to the internet to check for updates.");
+      btn.disabled = true; btn.textContent = 'Checking…';
+      try {
+        await reg.update();
+        if (reg.installing) { toast('Downloading the new version…'); await new Promise(r => { const w = reg.installing; w.addEventListener('statechange', () => { if (w.state !== 'installing') r(); }); }); }
+        if (reg.waiting) { offer(reg.waiting); toast('A new version is ready: click Reload.', 'ok'); }
+        else toast(`You have the latest version (${$('#appVer').textContent.replace('Version ', '')}).`, 'ok');
+      } catch { toast('Could not reach the update server. Try again in a moment.', 'error'); }
+      btn.disabled = false; btn.textContent = 'Check for updates';
+    };
   }).catch(e => console.warn('Offline mode unavailable:', e));
 }
 let installEvt = null;

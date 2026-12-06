@@ -33,6 +33,7 @@ const srv = http.createServer((q, r) => {
   const man = await cdp.send('Page.getAppManifest');
   check(!man.errors.length, `manifest has no errors ${JSON.stringify(man.errors)}`);
   check(await p.isHidden('#appUpdate'), 'no update banner on first install');
+  check(await p.isVisible('#appCheck'), 'Check for updates button shown');
 
   check(await p.isHidden('#appSignin'), 'no sign-in prompt while signed in');
   // ---- sign-in expired ----
@@ -55,8 +56,10 @@ const srv = http.createServer((q, r) => {
 
   // ---- update ----
   await p.goto('http://127.0.0.1:8766/?storage=opfs'); await p.waitForSelector('#v-library:not([hidden])');
+  await p.click('#appCheck'); await p.waitForTimeout(800);
+  check(/latest version \(aaa1111\)/.test(await p.textContent('#toasts')) && await p.isHidden('#appUpdate'), 'Check for updates: says when the app is up to date');
   build('bbb2222');
-  await p.evaluate(() => window.__swReg.update());
+  await p.click('#appCheck');
   await p.waitForSelector('#appUpdate:not([hidden])', { timeout: 15000 });
   check((await p.textContent('#appVer')).includes('aaa1111'), 'new version waits: the running page keeps its version');
   await Promise.all([p.waitForNavigation({ timeout: 15000 }), p.click('#appReload')]);
