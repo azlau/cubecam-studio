@@ -6,6 +6,7 @@ import { orientPicker } from './orient-ui.js';
 
 { const v = $('#appVer'); v.textContent = v.textContent.startsWith('__') ? 'Version: local copy' : `Version ${v.textContent}`; }
 import { initAnnotator, openAnnotator, closeAnnotator } from './annotate.js';
+import { importFrom, importSummary } from './import.js';
 
 export const LIGHTING = ['Daylight (window)', 'Overhead room light', 'Desk lamp', 'Mixed', 'Dim / evening', 'Backlit (window behind)'];
 export const DIRECTION = ['Front', 'Side', 'Above', 'Behind', 'Even / diffuse'];
@@ -57,6 +58,49 @@ $('#switchDs').onclick = async () => {
   if (recorder.rec) return toast('Stop the recording first.', 'error');
   try { await store.pick(); $('#dsName').textContent = store.name; view = null; show('library'); toast(`Opened ${store.name}`, 'ok'); } catch (e) { if (e.name !== 'AbortError') toast(e.message, 'error'); }
 };
+
+/* ---------------- import ---------------- */
+async function runImportFrom(src) {
+  try {
+    const r = await importFrom(src);
+    if (!r) return null;
+    toast(importSummary(r), r.errors.length ? 'error' : 'ok');
+    if (view === 'library') renderLibrary();
+    return r;
+  } catch (e) { toast(e.message, 'error'); return null; }
+}
+window.__importFrom = runImportFrom; // for automated tests
+$('#libImport').onclick = async () => {
+  let src; try { src = await window.showDirectoryPicker({ id: 'cubecam-import', mode: 'read' }); } catch (e) { if (e.name !== 'AbortError') toast(e.message, 'error'); return; }
+  runImportFrom(src);
+};
+
+/* ---------------- offline app: service worker, updates, install ---------------- */
+// The hosted app caches itself so it opens without internet. A local copy (start scripts) is not cached:
+// it is already offline, and caching would hide code changes.
+if ('serviceWorker' in navigator && !$('#appVer').textContent.includes('local')) {
+  let reloading = false;
+  const offer = w => {
+    if (!navigator.serviceWorker.controller) return; // first install: nothing old is running
+    $('#appUpdate').hidden = false;
+    $('#appReload').onclick = async () => {
+      if (recorder.rec) return toast('Stop the recording first.', 'error');
+      if (view === 'annotate') await closeAnnotator(); // saves pending label edits
+      reloading = true; w.postMessage('skipWaiting');
+    };
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloading) location.reload(); });
+  navigator.serviceWorker.register('./sw.js').then(reg => {
+    if (reg.waiting) offer(reg.waiting);
+    reg.addEventListener('updatefound', () => { const w = reg.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed') offer(w); }); });
+    setInterval(() => reg.update().catch(() => {}), 30 * 60 * 1000);
+    window.__swReg = reg; // for automated tests
+  }).catch(e => console.warn('Offline mode unavailable:', e));
+}
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('#appInstall').hidden = false; });
+window.addEventListener('appinstalled', () => { $('#appInstall').hidden = true; toast('Installed. CubeCam Studio now opens from your apps, also without internet.', 'ok'); });
+$('#appInstall').onclick = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; $('#appInstall').hidden = true; };
 
 /* ---------------- library ---------------- */
 let library = [], thumbs = [];

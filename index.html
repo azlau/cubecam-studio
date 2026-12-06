@@ -55,6 +55,8 @@
     <div class="rail-foot">
       <div class="ds"><svg><use href="#i-folder"/></svg><div><div class="ds-label">Dataset folder</div><div class="ds-name" id="dsName"></div></div></div>
       <button class="btn sm ghost" id="switchDs">Change folder</button>
+      <div class="app-update" id="appUpdate" hidden><span>A new version is ready.</span><button class="btn sm primary" id="appReload">Reload</button></div>
+      <button class="btn sm ghost" id="appInstall" hidden title="Install CubeCam Studio as an app that also opens without internet">Install app</button>
       <div class="app-ver" id="appVer" title="App version (commit)">__VERSION__</div>
     </div>
   </nav>
@@ -64,7 +66,8 @@
     <section id="v-library" class="view" hidden>
       <header class="vhead">
         <div><h1>Library</h1><p class="mut" id="libSummary">Loading…</p></div>
-        <button class="btn primary" data-go="record"><svg><use href="#i-rec"/></svg>New recording</button>
+        <div class="row"><button class="btn" id="libImport" title="Copy recordings from another dataset folder, e.g. one labeled on another computer"><svg><use href="#i-folder"/></svg>Import recordings…</button>
+        <button class="btn primary" data-go="record"><svg><use href="#i-rec"/></svg>New recording</button></div>
       </header>
       <div class="stats" id="libStats"></div>
       <div class="cov card" id="libCoverage"></div>
@@ -218,6 +221,7 @@
     "./js/app.js": "./js/app.js?v=__VERSION__",
     "./js/cube.js": "./js/cube.js?v=__VERSION__",
     "./js/detect.js": "./js/detect.js?v=__VERSION__",
+    "./js/import.js": "./js/import.js?v=__VERSION__",
     "./js/orient-ui.js": "./js/orient-ui.js?v=__VERSION__",
     "./js/recorder.js": "./js/recorder.js?v=__VERSION__",
     "./js/store.js": "./js/store.js?v=__VERSION__",

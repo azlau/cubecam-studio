@@ -263,3 +263,11 @@ dialog h3 { font-size: 17px; }
 .keys dt { text-align: right; white-space: nowrap; }
 .keys dd { margin: 0; color: var(--mut); }
 .det-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 10px; }
+.app-update { display: flex; flex-direction: column; gap: 6px; font-size: 12px; padding: 8px 10px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--acc); }
+.imp h4 { margin: 16px 0 4px; font-size: 13px; }
+.imp-sum { margin: 8px 0; padding-left: 18px; font-size: 13px; line-height: 1.5; }
+.imp-sum .bad { color: var(--bad, #ff4757); }
+.imp-ch { display: flex; flex-direction: column; gap: 8px; max-height: 40vh; overflow: auto; margin-top: 8px; }
+.imp-ch fieldset { border: 1px solid var(--line-2); border-radius: var(--r-sm); padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.imp-ch legend { padding: 0 4px; font-weight: 600; }
+.imp-prog { margin-top: 12px; }

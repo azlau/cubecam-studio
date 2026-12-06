@@ -1,0 +1,59 @@
+// Installable, offline app: built site (as deployed) is cached by the service worker, opens without network,
+// and offers a reload when a new version is deployed. Serves the build itself on port 8766.
+const { chromium } = require('playwright');
+const { execFileSync } = require('child_process');
+const http = require('http'), fs = require('fs'), path = require('path'), os = require('os');
+let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m}`); if (!c) fails++; };
+const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'cubecam-site-'));
+const build = v => execFileSync(path.join(__dirname, 'build_site.sh'), [OUT, v]);
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+let requests = 0;
+const srv = http.createServer((q, r) => {
+  requests++;
+  let f = path.join(OUT, decodeURIComponent(new URL(q.url, 'http://x').pathname)); if (f.endsWith('/')) f += 'index.html';
+  fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'max-age=600' }); r.end(d); });
+});
+(async () => {
+  build('aaa1111'); await new Promise(r => srv.listen(8766, '127.0.0.1', r));
+  const b = await chromium.launch(), ctx = await b.newContext({ viewport: { width: 1280, height: 800 } }), p = await ctx.newPage();
+  const errs = []; p.on('pageerror', e => errs.push(e.message));
+  await p.goto('http://127.0.0.1:8766/?storage=opfs'); await p.waitForSelector('#v-library:not([hidden])');
+  check((await p.textContent('#appVer')).includes('aaa1111'), 'built version shown');
+  await p.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 10000 });
+  const cached = await p.evaluate(async () => { const c = await caches.open('cubecam-aaa1111'); return (await c.keys()).map(r => new URL(r.url).pathname + new URL(r.url).search); });
+  check(cached.length >= 16 && cached.some(u => u.includes('detect.js?v=aaa1111')) && cached.some(u => u.includes('import.js?v=aaa1111')), `app cached for offline use (${cached.length} files)`);
+  const mods = fs.readdirSync(path.join(__dirname, '../js')).filter(f => f.endsWith('.js'));
+  const missing = mods.filter(m => !cached.some(u => u.startsWith('/js/' + m + '?v=')));
+  check(!missing.length, `every module is in the offline cache (missing: ${missing.join(', ') || 'none'})`);
+  const cdp = await ctx.newCDPSession(p);
+  const inst = await cdp.send('Page.getInstallabilityErrors');
+  check(!inst.installabilityErrors.length, `installable: ${JSON.stringify(inst.installabilityErrors)}`);
+  const man = await cdp.send('Page.getAppManifest');
+  check(!man.errors.length, `manifest has no errors ${JSON.stringify(man.errors)}`);
+  check(await p.isHidden('#appUpdate'), 'no update banner on first install');
+
+  // ---- offline ----
+  await ctx.setOffline(true);
+  await p.reload(); await p.waitForSelector('#v-library:not([hidden])', { timeout: 10000 });
+  check((await p.textContent('#appVer')).includes('aaa1111') && !errs.length, `opens offline (errors: ${JSON.stringify(errs)})`);
+  await p.goto('http://127.0.0.1:8766/?storage=opfs&view=record').catch(() => {});
+  await p.waitForSelector('#app:not([hidden])', { timeout: 10000 });
+  check(!errs.length, 'other app URLs open offline too');
+  await ctx.setOffline(false);
+
+  // ---- update ----
+  await p.goto('http://127.0.0.1:8766/?storage=opfs'); await p.waitForSelector('#v-library:not([hidden])');
+  build('bbb2222');
+  await p.evaluate(() => window.__swReg.update());
+  await p.waitForSelector('#appUpdate:not([hidden])', { timeout: 15000 });
+  check((await p.textContent('#appVer')).includes('aaa1111'), 'new version waits: the running page keeps its version');
+  await Promise.all([p.waitForNavigation({ timeout: 15000 }), p.click('#appReload')]);
+  await p.waitForSelector('#v-library:not([hidden])');
+  check((await p.textContent('#appVer')).includes('bbb2222'), 'Reload switches to the new version');
+  const keys = await p.evaluate(() => caches.keys());
+  check(keys.length === 1 && keys[0] === 'cubecam-bbb2222', `old version's cache removed: ${keys}`);
+  check(!errs.length, `no page errors ${JSON.stringify(errs)}`);
+  await b.close(); srv.close(); fs.rmSync(OUT, { recursive: true, force: true });
+  console.log(fails ? `${fails} FAILED` : 'ALL CHECKS PASSED');
+  process.exit(fails ? 1 : 0);
+})();

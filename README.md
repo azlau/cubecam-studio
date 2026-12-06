@@ -25,7 +25,24 @@ Your browser opens `http://localhost:8765`. Choose a **dataset folder** (an empt
 
 **Hosted version:** every push to `main` deploys the app to GitHub Pages (`.github/workflows/pages.yml`), at `https://<user>.github.io/cubecam-studio/`. Only the app code is published; videos and labels stay in the folder you choose on your computer.
 
-To use it like a desktop app, click the install icon in Chrome's address bar (or menu → *Cast, save and share* → *Install page as app*). CubeCam Studio then opens in its own window. It still needs the local server running, unless you host the folder on an HTTPS site such as GitHub Pages.
+### Install it and use it offline
+
+Open the hosted version once in Chrome or Edge, then click **Install app** at the bottom left (or the install icon in the address bar). CubeCam Studio then opens from your apps in its own window, **also without internet**: the whole app is kept on your computer after the first visit. Recording and labeling work offline as usual, because your data is in your folder anyway.
+
+When a new version has been deployed and you're online, the app says *A new version is ready*. Click **Reload** to switch (label edits are saved first). Until then you keep working in the version you have.
+
+The local copy started with the start scripts is not cached this way; it runs from your disk and is already offline.
+
+### Combine datasets: Import recordings
+
+To bring recordings from another dataset folder into this one, for example ones recorded or labeled on a laptop, click **Import recordings…** in the Library and choose that folder (a dataset folder, its `recordings` folder, or one recording folder). Copy it over on a USB stick or synced drive first if it is on another computer. The app shows what it will do before copying anything:
+
+- **New** recordings are copied in.
+- Recordings that are **already here and identical** are skipped; files missing here (e.g. labels made on the laptop) are added.
+- Recordings **changed in both places** (labels or details differ) are listed with each copy's face count, keyframe count and save time; you choose which copy to keep, and the newer one is preselected. A replaced labels file is kept as `labels.before-import-<time>.json` in the recording folder.
+- A folder with the same name as a recording here but a **different video** is skipped; rename it to import it.
+
+Import never merges two sets of labels for the same recording keyframe by keyframe; it keeps one copy or the other. To avoid choosing, label each recording on one computer at a time.
 
 ## Recording workflow
 
@@ -63,6 +80,8 @@ index.html, css/app.css     interface
 js/app.js                   folder gate, library, recording screen
 js/recorder.js              camera → WebCodecs → WebM muxer → disk
 js/annotate.js              player, face tracks, timeline, cube state editor
+js/import.js                Import recordings from another dataset folder
+sw.js                       offline cache of the hosted app (service worker)
 js/detect.js                face detector (sticker colours → 3×3 grid → corners)
 js/tracker.js               face tracker (work in progress)
 js/cube.js                  cube model: moves, scrambles, validation, colours
