@@ -272,3 +272,8 @@ dialog h3 { font-size: 17px; }
 .imp-ch legend { padding: 0 4px; font-weight: 600; }
 .imp-prog { margin-top: 12px; }
 .mode-pill.bottom { top: auto; bottom: 14px; }
+
+/* add video dialog */
+.addv .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.addv-cmd { background: var(--bg, #0f1115); border: 1px solid rgba(255,255,255,.12); border-radius: 8px; padding: 10px 12px; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; word-break: break-all; user-select: all; margin: 6px 0 10px; }
+.tag.src { border-color: rgba(255,80,80,.5); }

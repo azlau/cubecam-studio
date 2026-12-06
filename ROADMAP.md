@@ -35,7 +35,10 @@ When a layer is part-way through a turn, each side face splits into a 1×3 strip
 - Until then: fit the grid to the part that didn't move and mark the turned row's stickers as covered, or leave the stretch unlabelled.
 
 ### Moves on the timeline
-Each recording currently has one cube state. A completed turn changes 20 stickers for the rest of the video. Mark moves on the timeline (e.g. "U, frames 120–135") and work out the state after each one with the scramble move logic. Until then, label recordings without completed turns, or only up to the first one.
+Each recording currently has one cube state. A completed turn changes 20 stickers for the rest of the video. Mark moves on the timeline (e.g. "U, frames 120–135") and work out the state after each one with the scramble move logic. Until then, label recordings without completed turns, or only up to the first one. Needed to label solve videos (e.g. clips added from YouTube):
+- Moves as timeline events with a start and end frame; the cube state on any frame follows from the start state and the moves before it. Whole-cube rotations (x, y, z) need no move: tracks follow faces by their center.
+- During a turn, faces next to the turning layer are split (two rows rigid, one sliding): hide them for those frames by default (see Split face); the turning face itself stays a rigid square and can be tracked.
+- Help: suggest move boundaries from the tracker (it loses side faces when a turn starts), and check each move against the colours seen afterwards.
 
 ### Anonymized export
 Export the dataset with the person in the video hidden, for example by blurring faces and the background outside the cube.

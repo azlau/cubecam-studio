@@ -67,6 +67,17 @@ The exact presentation time of every encoded frame. Webcams deliver a slightly v
 }
 ```
 
+Clips added with `tools/add_video.py` have no `camera` details or `clock`, `app` is `"add_video.py"`, and they carry a `source`:
+
+```json
+"source": { "kind": "url", "url": "https://www.youtube.com/watch?v=…", "site": "Youtube", "video_id": "…",
+            "title": "…", "channel": "…", "license": "Creative Commons Attribution license (reuse allowed)",
+            "start_s": 83.0, "end_s": 105.0, "original": { "width": 1920, "height": 1080, "fps": 60 },
+            "added": "2026-12-06T15:04:05+00:00" }
+```
+
+`kind` is `url` or `file` (then `url`, `site`, `video_id` and `channel` are null and `title` is the file name). `start_s`/`end_s` are the clip's range in the original video (null: from the start / to the end). Frame 0 of the clip is the frame at `start_s`.
+
 `clock` holds the offsets used to put camera and microphone timestamps on one clock (`performance.now()`). They are recorded so audio/video alignment can be corrected later if needed.
 
 ## labels.json

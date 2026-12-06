@@ -54,6 +54,18 @@ Import never merges two sets of labels for the same recording keyframe by keyfra
 
 Vary one or two conditions per recording (lighting, room, background, distance, cube) rather than recording long videos. The Library shows which conditions are under-represented.
 
+### Adding clips from YouTube or video files
+
+**Add video…** in the Library adds part of a YouTube video (or any site yt-dlp supports, or a video file on your computer) as a recording, to annotate it or to test the app on footage you didn't record. A web page can't download videos, so `tools/add_video.py` does it (the dialog links to it and writes the command for you):
+
+```bash
+python3 tools/add_video.py "https://www.youtube.com/watch?v=..." --start 1:23 --end 1:45 --dataset ~/CubeCam
+```
+
+It downloads only that part, converts it to the format the app records in (VP9 WebM, a keyframe every second, no audio, at most 1080p), writes `frames.json` with the exact frame times, an empty `labels.json`, a thumbnail and `meta.json` with the source (link, title, channel, licence, time range), and the clip appears in the Library after a refresh. The Details tab shows the source with a link to that moment of the video. Needs Python 3, ffmpeg and `pip install yt-dlp`. Run `python3 tools/add_video.py --help` for all options (`--name`, `--license`, `--max-height`, `--crf`, `--create`).
+
+Only add videos you may use: your own, videos whose licence allows it (e.g. Creative Commons, shown as such on YouTube), or with the owner's permission. YouTube's terms don't allow downloading other people's videos without permission, and keep that in mind before sharing a dataset that contains such clips.
+
 ## Labeling workflow
 
 1. Open a recording. Press **S** (or **Detect**) to find the faces on the current frame: each one is outlined in amber with the face it looks like. Click a face to accept it, press Enter to accept all, or Esc to dismiss them. Faces that are already labeled on the frame are skipped. For a face the detector misses (seen at a steep angle, covered, in glare), press **N** and click its 4 corners, in any order.
@@ -84,6 +96,7 @@ js/app.js                   folder gate, library, recording screen
 js/recorder.js              camera → WebCodecs → WebM muxer → disk
 js/annotate.js              player, face tracks, timeline, cube state editor
 js/import.js                Import recordings from another dataset folder
+tools/add_video.py          add a clip from YouTube or a video file as a recording
 sw.js                       offline cache of the hosted app (service worker)
 js/detect.js                face detector (sticker colours → 3×3 grid → corners)
 js/tracker.js               face tracker (feature flow + alignment to the face's appearance)

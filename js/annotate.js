@@ -1327,16 +1327,25 @@ function mountOrient() {
   });
   $('#scr').oninput = e => { A.scrDraft = e.target.value; };
 }
+const fmtClock = s => s == null ? '' : `${Math.floor(s / 60)}:${(s % 60).toFixed(s % 1 ? 1 : 0).padStart(s % 1 ? 4 : 2, '0')}`;
+function sourceSection(s) { // where an added clip came from (tools/add_video.py)
+  const range = s.start_s != null || s.end_s != null ? `${fmtClock(s.start_s ?? 0) || '0:00'} – ${s.end_s != null ? fmtClock(s.end_s) : 'end'}` : 'whole video';
+  const link = s.url && /^https?:\/\//.test(s.url) ? `<a href="${esc(s.url + (s.start_s && /youtube\.com|youtu\.be/.test(s.url) ? `${s.url.includes('?') ? '&' : '?'}t=${Math.floor(s.start_s)}` : ''))}" target="_blank" rel="noopener">${esc(s.title || s.url)}</a>` : esc(s.title || '–');
+  return `<div class="sec"><h3>Source</h3><dl class="kv">
+    <dt>Video</dt><dd>${link}</dd>${s.channel ? `<dt>Channel</dt><dd>${esc(s.channel)}</dd>` : ''}<dt>Part</dt><dd>${range}</dd>
+    <dt>Licence</dt><dd>${esc(s.license || 'not recorded')}</dd>${s.original?.width ? `<dt>Original</dt><dd>${s.original.width}×${s.original.height}${s.original.fps ? ` @ ${s.original.fps} fps` : ''}</dd>` : ''}</dl></div>`;
+}
 const fmtActive = s => s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min`;
 function renderDetails() {
   const m = A.meta, v = m.video || {}, c = m.conditions || {}, L = opts.lists || {};
   const sel = (id, list, val) => `<select data-cond="${id}">${list.map(x => `<option ${x === val ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
   $('#tab-details').innerHTML = `
     <div class="sec"><h3>Recording</h3><dl class="kv">
-      <dt>Recorded</dt><dd>${m.created ? fmtDate(m.created) : '–'}</dd><dt>Duration</dt><dd>${fmtDur(v.duration_s)}</dd><dt>Frames</dt><dd>${A.frames.length}${A.approx ? ' (estimated)' : ''}</dd>
+      <dt>${m.source ? 'Added' : 'Recorded'}</dt><dd>${m.created ? fmtDate(m.created) : '–'}</dd><dt>Duration</dt><dd>${fmtDur(v.duration_s)}</dd><dt>Frames</dt><dd>${A.frames.length}${A.approx ? ' (estimated)' : ''}</dd>
       <dt>Resolution</dt><dd>${v.width || '–'}×${v.height || '–'} @ ${v.fps_nominal || '–'} fps</dd><dt>Codec</dt><dd>${esc(v.encoder?.codec || '–')}</dd><dt>Bitrate</dt><dd>${v.encoder ? (v.encoder.bitrate / 1000) + ' kbps' : '–'}</dd>
       <dt>Size</dt><dd>${fmtBytes(v.size_bytes)}</dd><dt>Dropped frames</dt><dd>${v.dropped_frames ?? '–'}</dd><dt>Audio</dt><dd>${v.encoder?.audio ? 'Opus' : 'None'}</dd>
       <dt>Camera</dt><dd>${esc(m.camera?.label || '–')}</dd><dt>Auto adjust</dt><dd>${esc(m.camera?.auto_adjust || '–')}</dd><dt>Folder</dt><dd>${esc(A.id)}</dd></dl></div>
+    ${m.source ? sourceSection(m.source) : ''}
     <div class="sec"><h3>Labeling time</h3><p id="annTime">${fmtActive(A.time.active_s)}</p>
       <p class="mut sm" style="margin:-4px 0 0">Active time spent labeling this recording, all sessions together. Pauses longer than ${IDLE_CAP} seconds count as ${IDLE_CAP} seconds, so breaks barely count.${Object.keys(A.time.by).length > 1 ? ` By person: ${Object.entries(A.time.by).map(([k, s]) => `${esc(k)} ${fmtActive(s)}`).join(', ')}.` : ''}</p></div>
     <div class="sec"><h3>Annotator</h3>
