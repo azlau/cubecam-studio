@@ -40,3 +40,8 @@ A phone or tablet layout for labeling:
 
 ### Combining labels from two computers
 Import currently keeps one copy of a recording's labels or the other. Instead, combine two sets of labels for the same recording keyframe by keyframe, and show a short review list for real conflicts. Each copy has to remember which version it started from for this to be reliable.
+
+### Restrict who can open the hosted app
+The GitHub Pages site is public to anyone with the address. Search engines are already asked not to index it.
+- **Rename the repository** to something random, e.g. `cc-n42odjfc97`, so the address can't be guessed from the username. This is done in GitHub under Settings → General. The installed app and the dataset folder choice then have to be redone once.
+- **Cloudflare Pages + Access:** an email login (one-time code) in front of the app, free for up to 50 users. The step-by-step setup is in [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md). The app already handles an expired sign-in. After switching, unpublish GitHub Pages and delete `.github/workflows/pages.yml`.
