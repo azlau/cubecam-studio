@@ -1,7 +1,7 @@
 // Annotation workspace: frame-accurate player, face tracks with keyframes, cube state editor.
 import { $, $$, esc, fmtBytes, fmtDur, fmtDate, toast, confirmDialog, debounce, uid, prefs } from './util.js';
 import { store, LABELS_FORMAT } from './store.js';
-import { FACES, COLORS, COLOR_KEYS, FACE_NAMES, faceStickers, setFaceFromLocal, localToCanon, validate, solved, centersOnly, applyAlg, remapAlg, orientationText, DEFAULT_ORIENTATION, rgb2lab, dE, REF_LAB } from './cube.js';
+import { FACES, COLORS, COLOR_KEYS, FACE_NAMES, faceStickers, setFaceFromLocal, localToCanon, validate, solved, centersOnly, applyAlg, invertAlg, remapAlg, orientationText, DEFAULT_ORIENTATION, rgb2lab, dE, REF_LAB } from './cube.js';
 import { orientPicker } from './orient-ui.js';
 import { detectFaces } from './detect.js';
 import { FrameSource } from './framesrc.js';
@@ -50,6 +50,7 @@ export async function openAnnotator({ id, dir }) {
     id, dir, meta: meta || {}, labels: normalize(labels, id), frames: fr?.timestamps_us || null, file, url: URL.createObjectURL(file),
     cur: 0, sel: null, mode: 'select', pending: [], mouse: null, undo: [], redo: [], view: { z: 1, tx: 0, ty: 0 }, ksel: null, tlv: { z: 1, v0: 0 }, hoverHandle: false, paint: 'W', tab: A?.tab || 'faces', dirty: false,
   };
+  try { A.ref = await store.readJSON(await dir.getDirectoryHandle('reference'), 'moves.json'); } catch { A.ref = null; }
   A.time = { active_s: +labels?.annotation_time?.active_s || 0, by: { ...(labels?.annotation_time?.by || {}) } }; A.timeSaved = A.time.active_s;
   video.src = A.url;
   await new Promise((res, rej) => { video.onloadedmetadata = res; video.onerror = () => rej(new Error('This browser cannot play the video file.')); });
@@ -67,7 +68,7 @@ export async function openAnnotator({ id, dir }) {
   video.requestVideoFrameCallback(onVideoFrame);
   seek(0);
   updateTimer(); $('#annTimer').onclick = () => setTab('details');
-  window.__ann = A; window.__quadTiles = () => quadTiles(A.L.W, A.L.H); window.__trackAt = trackAt; window.__posePreds = posePreds; window.__twists = () => A.labels.tracks.flatMap(t => twists(t.keyframes).map(f => t.face + f)); // for automated tests
+  window.__ann = A; window.__stateAt = f => stateAt(f); window.__quadTiles = () => quadTiles(A.L.W, A.L.H); window.__trackAt = trackAt; window.__posePreds = posePreds; window.__twists = () => A.labels.tracks.flatMap(t => twists(t.keyframes).map(f => t.face + f)); // for automated tests
 }
 
 export async function closeAnnotator() {
@@ -92,6 +93,9 @@ function normalize(l, id) {
   out.tracks = [];
   for (const t of tracks) { const ex = out.tracks.find(x => x.face === t.face); if (ex) mergeInto(ex, t); else out.tracks.push(t); }
   sortTracks(out.tracks);
+  out.moves = (Array.isArray(l.moves) ? l.moves : []).filter(m => MOVE_RE.test(m?.move) && Number.isInteger(m.f0) && Number.isInteger(m.f1) && m.f1 > m.f0)
+    .map(m => ({ id: m.id || uid(), move: m.move, f0: m.f0, f1: m.f1, src: m.src || 'human', ...(m.src && m.src !== 'human' ? { reviewed: m.reviewed !== false } : {}), ...(m.updated ? { updated: m.updated } : {}), ...(m.by ? { by: m.by } : {}) }))
+    .sort((a, b) => a.f0 - b.f0);
   return out;
 }
 
@@ -181,9 +185,112 @@ function serialize(a) {
     cube: { ...a.labels.cube, valid: v.ok, unknown_stickers: v.unknown },
     ...(a.time.active_s ? { annotation_time: { active_s: Math.round(a.time.active_s), ...(Object.keys(a.time.by).length ? { by: Object.fromEntries(Object.entries(a.time.by).map(([k, s]) => [k, Math.round(s)])) } : {}) } } : {}),
     ...(() => { const p = poseExport(a); return p ? { pose: p } : {}; })(),
+    ...(a.labels.moves.length ? { moves: a.labels.moves.map(m => ({ move: m.move, f0: m.f0, f1: m.f1, t0_us: a.frames[m.f0], t1_us: a.frames[Math.min(m.f1, a.frames.length - 1)], src: m.src, ...(m.src !== 'human' ? { reviewed: m.reviewed !== false } : {}), ...(m.updated ? { updated: m.updated } : {}), ...(m.by ? { by: m.by } : {}) })) } : {}),
     tracks,
   };
 }
+/* ================= moves ================= */
+// labels.cube.state is the start state, before the first move. labels.moves lists the layer turns in the video, each
+// from frame f0 (the layer starts turning) to f1 (it is done), sorted and not overlapping. The state on frame f is the
+// start state with every move done by then (f1 <= f) applied; during a move the state before it is used. Face tracks
+// follow the centers, which face turns never move, so they need no change.
+const MOVE_RE = /^[URFDLB](2|')?$/;
+const stateCache = new WeakMap();
+function stateSteps(a = A) { // the state after each move (cached until the next edit)
+  const l = a.labels, key = `${a.ver}|${l.cube.state}|${l.moves.length}`, hit = stateCache.get(l);
+  if (hit?.key === key) return hit.steps;
+  let s = l.cube.state; const steps = [];
+  for (const m of [...l.moves].sort((x, y) => x.f1 - y.f1)) { s = applyAlg(s, m.move); steps.push({ f: m.f1, s }); }
+  stateCache.set(l, { key, steps }); return steps;
+}
+function stateAt(f, a = A) {
+  const st = stateSteps(a); let lo = 0, hi = st.length; // lo: moves done by frame f
+  while (lo < hi) { const m = (lo + hi) >> 1; if (st[m].f <= f) lo = m + 1; else hi = m; }
+  return lo ? st[lo - 1].s : a.labels.cube.state;
+}
+const movesDone = f => A.labels.moves.filter(m => m.f1 <= f);
+const moveAt = f => A.labels.moves.find(m => m.f0 <= f && f < m.f1);
+const selMove = () => A.msel && A.labels.moves.find(m => m.id === A.msel);
+const unreviewedMove = m => m.src !== 'human' && m.reviewed === false;
+const isSolved = s => !s.includes('?') && [...FACES].every((_, i) => s.slice(i * 9, i * 9 + 9) === s[i * 9 + 4].repeat(9));
+function touchMove(m) { m.updated = new Date().toISOString(); const by = annotator(); if (by) m.by = by; else delete m.by; if (m.src !== 'human') m.reviewed = true; }
+function moveCaption() {
+  const n = A.labels.moves.length; if (!n) return '';
+  const m = moveAt(A.cur);
+  return ` · after ${movesDone(A.cur).length} of ${n} moves${m ? ` · ${m.move} turning` : ''}`;
+}
+function moveDur() { return Math.max(2, Math.round((A.meta.video?.fps_nominal || 30) * 0.12)); }
+// X: add a move starting on this frame, or change the selected move when this frame is inside it
+function movePicker() {
+  const cur = selMove(), edit = cur && A.cur >= cur.f0 && A.cur <= cur.f1 ? cur : null;
+  if (!edit) {
+    const busy = moveAt(A.cur); if (busy) return toast(`${busy.move} is already turning on this frame. Click it on the timeline to select it, then press X to change it.`);
+    if (A.cur >= A.frames.length - 1) return toast('No room for a move on the last frame.');
+  }
+  const d = $('#dlg'), names = [...FACES].flatMap(f => [f, f + "'", f + '2']);
+  d.innerHTML = `<form method="dialog"><h3>${edit ? `Change move ${esc(edit.move)}` : `Add a move at frame ${A.cur}`}</h3>
+    <div class="mvpick">${names.map(n => `<button class="btn${edit?.move === n ? ' primary' : ''}" value="${n}" type="submit">${n}</button>`).join('')}</div>
+    <p class="mut sm">Type the face (U R F D L B), then <kbd>'</kbd> or <kbd>2</kbd>, or Enter for a clockwise quarter turn. A move means the layer with that center color turns, seen from that face.</p>
+    <div class="dlg-actions"><button class="btn" value="">Cancel</button></div></form>`;
+  let face = null;
+  const done = v => { d.onkeydown = null; d.close(v); };
+  d.onkeydown = e => {
+    const k = e.key.toUpperCase();
+    if ('URFDLB'.includes(k) && k.length === 1) { e.preventDefault(); face = k; d.querySelectorAll('.mvpick button').forEach(b => b.classList.toggle('primary', b.value === face)); }
+    else if (face && (e.key === "'" || e.key === '2')) { e.preventDefault(); done(face + e.key); }
+    else if (e.key === 'Enter' && !e.target.closest?.('button')) { e.preventDefault(); if (face) done(face); }
+  };
+  d.onclose = () => {
+    d.onkeydown = null; const v = d.returnValue; if (!MOVE_RE.test(v)) return;
+    if (edit) { if (v === edit.move && !unreviewedMove(edit)) return; snap(`Change move to ${v}`); edit.move = v; touchMove(edit); }
+    else {
+      const next = A.labels.moves.find(m => m.f0 > A.cur), f1 = Math.min(A.cur + moveDur(), next ? next.f0 : A.frames.length - 1);
+      if (f1 <= A.cur) return toast('No room here: the next move starts on the next frame.');
+      snap(`Add move ${v}`); const m = { id: uid(), move: v, f0: A.cur, f1, src: 'human' }; touchMove(m);
+      A.labels.moves.push(m); A.labels.moves.sort((a, b) => a.f0 - b.f0); A.msel = m.id;
+    }
+    changed();
+  };
+  d.returnValue = ''; d.showModal();
+}
+function delMove() {
+  const m = selMove(); if (!m) return false;
+  snap(`Delete move ${m.move}`); A.labels.moves = A.labels.moves.filter(x => x !== m); A.msel = null; changed(); return true;
+}
+function jumpMove(dir) {
+  const ms = A.labels.moves; if (!ms.length) return toast('No moves yet. Press X to add one at this frame.');
+  const m = dir > 0 ? ms.find(x => x.f0 > A.cur) : [...ms].reverse().find(x => x.f0 < A.cur);
+  if (!m) return toast(dir > 0 ? 'No later move.' : 'No earlier move.');
+  A.msel = m.id; video.pause(); seek(m.f0); renderSide();
+}
+// The true moves of a recording imported from a dataset (reference/moves.json), as unreviewed moves around their frames
+function loadRefMoves() {
+  const r = A.ref, fs = r?.moves?.filter(m => Number.isInteger(m.frame) && MOVE_RE.test(m.move)) || [];
+  if (!fs.length) return toast('The reference moves have no video frames. Import the recording again with --align.');
+  const go = () => {
+    const fps = r.fps || A.meta.video?.fps_nominal || 30, pre = Math.round(fps * 0.03), post = Math.max(1, Math.round(fps * 0.07)), N = A.frames.length, out = [];
+    for (const m of [...fs].sort((a, b) => a.frame - b.frame)) {
+      const f0 = clamp(Math.max(m.frame - pre, out.at(-1)?.f1 ?? 0), 0, N - 2), f1 = clamp(Math.max(f0 + 1, m.frame + post), f0 + 1, N - 1);
+      out.push({ id: uid(), move: m.move, f0, f1, src: 'reference', reviewed: false });
+    }
+    for (let i = 0; i + 1 < out.length; i++) if (out[i].f1 > out[i + 1].f0) out[i].f1 = Math.max(out[i].f0 + 1, out[i + 1].f0);
+    snap('Load the true moves'); A.labels.moves = out; A.msel = null; changed();
+    const end = stateAt(N - 1);
+    toast(`Loaded ${out.length} moves (unreviewed: dragging or changing one marks it reviewed).${r.start_state && r.start_state !== A.labels.cube.state ? ' The start state differs from the dataset’s: check the Cube state.' : isSolved(end) ? ' They end solved.' : ''}`, 'ok');
+  };
+  if (A.labels.moves.length) confirmDialog({ title: 'Replace the moves?', body: `This replaces the ${A.labels.moves.length} moves labeled here with the ${fs.length} true moves (undo brings them back).`, ok: 'Replace' }).then(y => y && go());
+  else go();
+}
+function movesSection() {
+  const ms = A.labels.moves, n = ms.length; if (!n && !A.ref) return '';
+  const end = n ? stateAt(A.frames.length - 1) : null, m = moveAt(A.cur), sel = A.msel, nu = ms.filter(unreviewedMove).length;
+  return `<div class="sec"><h3>Moves <span class="mut">${n}</span></h3>
+    ${n ? `<p class="mut sm">On this frame: after ${movesDone(A.cur).length} of ${n}${m ? `, <b>${esc(m.move)}</b> turning` : ''}.${end ? isSolved(end) ? ' After the last move the cube is solved.' : validate(end).unknown ? '' : ' After the last move the cube is not solved: a move may be missing or wrong.' : ''}${nu ? ` ${nu} not reviewed.` : ''}</p>
+    <div class="mvlist">${ms.map(x => `<button data-mv="${x.id}" class="${x.id === sel ? 'sel' : ''}${unreviewedMove(x) ? ' unrev' : ''}${m === x ? ' now' : ''}" title="frames ${x.f0}–${x.f1}${unreviewedMove(x) ? ', not reviewed' : ''}">${esc(x.move)}</button>`).join('')}</div>` : ''}
+    ${A.ref ? `<button class="btn sm" data-act="loadRef">${n ? 'Replace with' : 'Load'} the true moves (${A.ref.moves?.length || 0})</button>` : ''}
+    <p class="mut sm">The net below is the start state, before the first move. <kbd>X</kbd> adds a move at this frame (or changes the selected one); drag a move or its ends on the timeline; <kbd>Delete</kbd> removes the selected move; <kbd>,</kbd> / <kbd>.</kbd> go to the previous / next move.</p></div>`;
+}
+
 /* ================= 3D pose ================= */
 // The cube's 3D pose on a frame is fitted to the outlines of the faces labeled there (2 or more): rotation,
 // translation and the camera's focal length (js/pose.js). The focal length is shared by the whole recording: the
@@ -294,9 +401,9 @@ function draw3D() {
   if (ok) A.lastPose = { R: p.R, t: p.t, f: A.cur };
   const q = ok ? p : A.lastPose;
   if (!q) { g.fillStyle = '#8a91a0'; g.font = '13px system-ui'; g.textAlign = 'center'; g.fillText('No pose yet', w / 2, h / 2); return; }
-  drawCube3D(g, w, h, viewRot(q), A.labels.cube.state, { dim: !ok, mark: new Set(visibleTracks().map(x => x.t.face)) });
+  drawCube3D(g, w, h, viewRot(q), stateAt(A.cur), { dim: !ok, mark: new Set(visibleTracks().map(x => x.t.face)) });
   const cap = document.getElementById('cube3dCap');
-  if (cap) cap.textContent = (ok ? (v3.yaw || v3.pitch ? 'Turned by dragging · double-click: back to the camera view' : 'As the camera sees it · drag to look around') : `No pose on this frame · showing frame ${q.f}`);
+  if (cap) cap.textContent = (ok ? (v3.yaw || v3.pitch ? 'Turned by dragging · double-click: back to the camera view' : 'As the camera sees it · drag to look around') : `No pose on this frame · showing frame ${q.f}`) + moveCaption();
 }
 function bind3D() {
   const side = $('.ann-side');
@@ -386,6 +493,7 @@ function undo(redo) {
   to.push({ s: JSON.stringify(A.labels), label: e.label, f: e.f, sel: A.sel });
   A.labels = JSON.parse(e.s); A.sel = e.sel; A.ksel = null;
   if (!A.labels.tracks.some(t => t.id === A.sel)) A.sel = null;
+  if (!A.labels.moves.some(m => m.id === A.msel)) A.msel = null;
   if (A.mode === 'new') cancelNew();
   if (e.f !== A.cur) { video.pause(); seek(e.f); } // show the frame where the change was made
   changed(); updateUndo();
@@ -572,9 +680,9 @@ const POS = ['top left', 'top', 'top right', 'left', 'center', 'right', 'bottom 
 const ccache = new Map();
 function colorCheck(t, at) {
   if (!video.videoWidth || video.readyState < 2) return null;
-  const key = `${frameSeq}|${t.rot}|${A.labels.cube.state}|${JSON.stringify(at.corners)}|${at.occ.join()}`, hit = ccache.get(t.id);
+  const st = stateAt(A.cur), key = `${frameSeq}|${t.rot}|${st}|${JSON.stringify(at.corners)}|${at.occ.join()}`, hit = ccache.get(t.id);
   if (hit?.key === key) return hit.res;
-  const labs = sampleCells(at.corners), cols = faceStickers(A.labels.cube.state, t.face, t.rot), occ = new Set(at.occ);
+  const labs = sampleCells(at.corners), cols = faceStickers(st, t.face, t.rot), occ = new Set(at.occ);
   const res = labs.map((lab, k) => {
     if (occ.has(k)) return { status: 'covered' };
     if (!lab) return { status: 'glare' };
@@ -596,7 +704,7 @@ function checkSummary(res) {
 function toggleCheck() { checkOn = !checkOn; prefs.set('colorCheck', checkOn); toast(checkOn ? 'Live color check on.' : 'Live color check off.'); requestRender(); renderSide(); }
 const nearestColor = lab => COLOR_KEYS.reduce((b, k) => dE(lab, REF_LAB[k]) < dE(lab, REF_LAB[b]) ? k : b, 'W');
 function suggest(corners, excludeFaces) {
-  const labs = sampleCells(corners), st = A.labels.cube.state;
+  const labs = sampleCells(corners), st = stateAt(A.cur);
   let best = { face: 'F', rot: 0, cost: Infinity };
   for (const face of FACES) for (let rot = 0; rot < 4; rot++) {
     const s = faceStickers(st, face, rot); let cost = excludeFaces.has(face) ? 400 : 0;
@@ -613,7 +721,7 @@ function render() {
   const dpr = devicePixelRatio || 1, W = stage.clientWidth, H = stage.clientHeight;
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
-  const st = A.labels.cube.state;
+  const st = stateAt(A.cur);
   if (A.trk?.bmp) { const [x0, y0] = toScreen([0, 0]), [x1, y1] = toScreen([1, 1]); ctx.drawImage(A.trk.bmp, x0, y0, x1 - x0, y1 - y0); }
   for (const { t, at } of visibleTracks()) {
     if (A.trk && (t === A.trk.t || A.trk.kind === 'cube')) continue;
@@ -1335,7 +1443,7 @@ const selectedKeys = t => A.ksel && A.ksel.id === t.id && A.ksel.fs.length ? t.k
 function bestRot(keys, face, fallback) {
   const at = trackAt({ keyframes: keys }, A.cur);
   if (!at || video.readyState < 2) return fallback;
-  const labs = sampleCells(at.corners), st = A.labels.cube.state;
+  const labs = sampleCells(at.corners), st = stateAt(A.cur);
   const cost = rot => faceStickers(st, face, rot).reduce((s, c, k) => s + (!labs[k] ? 0 : c === '?' ? 22 : dE(labs[k], REF_LAB[c])), 0);
   let best = fallback, bc = cost(fallback);
   for (let r = 0; r < 4; r++) { const c = cost(r); if (c < bc - 1e-6) { best = r; bc = c; } }
@@ -1412,7 +1520,8 @@ function toggleOcc(k) {
 // and only stickers that are still unknown are filled in. Known colors are never changed here (paint them instead).
 async function fillFromImage() {
   const t = selTrack(), at = t && trackAt(t, A.cur); if (!at) return toast('The selected face is not labeled on this frame.');
-  const labs = sampleCells(at.corners), occ = new Set(at.occ), st = A.labels.cube.state;
+  const turning = moveAt(A.cur); if (turning) return toast(`A layer is turning on this frame (${turning.move}). Read colors on a frame between moves.`);
+  const labs = sampleCells(at.corners), occ = new Set(at.occ), st = stateAt(A.cur);
   const guess = labs.map((l, k) => k === 4 || occ.has(k) || !l ? null : nearestColor(l));
   const seg = segmentKeys(t, A.cur), whole = seg.length === t.keyframes.length;
   // which rotation of this appearance agrees best with the face's known colors?
@@ -1427,7 +1536,10 @@ async function fillFromImage() {
   snap(rot !== t.rot ? 'Turn appearance to match colors' : 'Read colors from image');
   const d = (rot - t.rot + 4) % 4;
   if (d) { if (whole) t.rot = rot; else seg.forEach(k => Object.assign(k, reexpress(k, rot, t.rot))); seg.forEach(touch); }
-  if (n) { A.labels.cube.state = setFaceFromLocal(st, t.face, t.rot, write.map((g, k) => g)); A.labels.cube.source = 'manual'; }
+  if (n) { // the colors seen on this frame, taken back through the moves before it to the start state
+    const now = setFaceFromLocal(st, t.face, t.rot, write.map((g, k) => g)), done = movesDone(A.cur).map(m => m.move).join(' ');
+    A.labels.cube.state = done ? applyAlg(now, invertAlg(done)) : now; A.labels.cube.source = 'manual';
+  }
   changed();
   const range = whole ? '' : ` (frames ${seg[0].f}–${seg.at(-1).f})`;
   toast([d ? `Turned this appearance${range} ${d === 2 ? 'a half turn' : 'a quarter turn'} to match the known colors.` : '', n ? `Filled ${n} unknown sticker${n > 1 ? 's' : ''} from the image.` : '', note.trim()].filter(Boolean).join(' '), 'ok');
@@ -1497,7 +1609,7 @@ function drawTimeline() {
   if (A.cur < tv.v0) tv.v0 = A.cur - span * 0.05; else if (A.cur > tv.v0 + span) tv.v0 = A.cur - span * 0.95;
   tv.v0 = clamp(tv.v0, 0, Math.max(0, N - 1 - span));
   const X = f => x0 + (x1 - x0) * (f - tv.v0) / span, ppf = (x1 - x0) / span;
-  const st = A.labels.cube.state, rowH = clamp((H - 34) / 6, 10, 22), tracks = A.labels.tracks;
+  const st = A.labels.cube.state, rowH = clamp((H - 34) / 7, 10, 22), tracks = A.labels.tracks;
   const lanes = [...FACES].map(face => ({ face, t: tracks.find(x => x.face === face) }));
   c.fillStyle = '#12151b'; c.fillRect(0, 0, W, 22);
   c.fillStyle = '#98a1b0'; c.font = '600 11px system-ui'; c.textBaseline = 'middle'; c.textAlign = 'left';
@@ -1512,6 +1624,13 @@ function drawTimeline() {
     c.globalAlpha = 1;
     rows.push({ id: t?.id, t, face, y0: y - 1, y1: y + rowH - 1, y, col });
   });
+  { // moves lane
+    const y = 28 + 6 * rowH, n = A.labels.moves.length;
+    c.strokeStyle = '#2a303b'; c.beginPath(); c.moveTo(0, y - 1.5); c.lineTo(W, y - 1.5); c.stroke();
+    if (rowH >= 14) { c.fillStyle = '#98a1b0'; c.font = '500 11.5px system-ui'; c.fillText(n ? `Moves · ${n}` : 'Moves', 28, y + rowH / 2); }
+    c.fillStyle = '#98a1b0'; c.font = '700 10px system-ui'; c.textAlign = 'center'; c.fillText('⟳', 17, y + rowH / 2); c.textAlign = 'left';
+    rows.push({ moves: true, y0: y - 1, y1: y + rowH - 1, y });
+  }
   c.save(); c.beginPath(); c.rect(x0 - 7, 0, x1 - x0 + 14, H); c.clip();
   c.font = '11px ui-monospace, Menlo, monospace'; c.fillStyle = '#6b7383'; c.strokeStyle = '#2a303b'; c.lineWidth = 1;
   const f0 = Math.max(0, Math.floor(tv.v0)), f1 = Math.min(N - 1, Math.ceil(tv.v0 + span));
@@ -1535,6 +1654,20 @@ function drawTimeline() {
     if (ksel) { c.fillStyle = 'rgba(91,140,255,.22)'; c.fillRect(X(ksel.a), y, Math.max(2, X(ksel.b) - X(ksel.a)), rowH - 2); }
     ks.forEach(k => { const x = X(k.f), m = y + rowH / 2, s = Math.min(5, rowH / 2 - 1); if (x < x0 - 8 || x > x1 + 8) return; c.beginPath(); c.moveTo(x, m - s); c.lineTo(x + s, m); c.lineTo(x, m + s); c.lineTo(x - s, m); c.closePath(); c.fillStyle = ksel?.fs.includes(k.f) ? '#5b8cff' : unreviewed(k) ? '#ffb020' : '#fff'; c.fill(); c.strokeStyle = '#000'; c.lineWidth = 1; c.stroke(); });
   });
+  { // moves: a block from f0 to f1 each, labeled with the move
+    const r = rows.find(x => x.moves), m0 = moveAt(A.cur);
+    c.font = '600 10.5px ui-monospace, Menlo, monospace'; c.textBaseline = 'middle';
+    for (const m of A.labels.moves) {
+      const xa = X(m.f0), xb = Math.max(X(m.f1), xa + 3); if (xb < x0 - 8 || xa > x1 + 8) continue;
+      const sel = m.id === A.msel, un = unreviewedMove(m);
+      c.fillStyle = sel ? '#5b8cff' : un ? 'rgba(255,176,32,.28)' : m === m0 ? '#4a5263' : '#353c4a'; c.fillRect(xa, r.y + 1, xb - xa, rowH - 4);
+      c.strokeStyle = sel ? '#cfdcff' : un ? '#ffb020' : '#6b7383'; c.lineWidth = 1; c.strokeRect(xa + 0.5, r.y + 1.5, xb - xa - 1, rowH - 5);
+      const w = c.measureText(m.move).width;
+      if (xb - xa >= w + 4) { c.fillStyle = sel ? '#fff' : '#e8eaef'; c.textAlign = 'center'; c.fillText(m.move, (xa + xb) / 2, r.y + rowH / 2 - 0.5); c.textAlign = 'left'; }
+      else if (ppf * 2 > 1 || sel) { c.fillStyle = sel ? '#cfdcff' : '#98a1b0'; c.fillText(m.move, xb + 2, r.y + rowH / 2 - 0.5); }
+    }
+    c.textBaseline = 'middle';
+  }
   if (tlDrag?.kind === 'move' && tlDrag.target) { // where the dragged keyframes will land
     const r = tlDrag.target, same = r.face === tlDrag.t.face, m = r.y + rowH / 2, s = Math.min(5, rowH / 2 - 1);
     c.strokeStyle = same ? '#6b7383' : '#5b8cff'; c.lineWidth = 1.5; c.setLineDash([4, 3]); c.strokeRect(x0 - 6, r.y - 1, x1 - x0 + 12, rowH); c.setLineDash([]);
@@ -1553,7 +1686,14 @@ function bindTimeline() {
   const at = e => { const r = tl.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   const rowAt = y => tlGeo.rows.find(r => y >= r.y0 && y < r.y1);
   const hit = (x, y) => { // lane, keyframe diamond or segment bar under the pointer
-    const row = rowAt(y); if (!row?.t || x < tlGeo.x0 - 6) return { row };
+    const row = rowAt(y);
+    if (row?.moves && x >= tlGeo.x0 - 6) { // a move block, or one of its ends
+      const X = tlGeo.X, ms = A.labels.moves;
+      for (const m of ms) { const xa = X(m.f0), xb = Math.max(X(m.f1), xa + 3); if (Math.abs(x - xb) <= 4 && xb - xa > 6) return { row, mv: m, edge: 'f1' }; if (Math.abs(x - xa) <= 4 && xb - xa > 6) return { row, mv: m, edge: 'f0' }; }
+      const m = ms.find(m => x >= X(m.f0) - 2 && x <= Math.max(X(m.f1), X(m.f0) + 3) + 2);
+      return m ? { row, mv: m, edge: null } : { row };
+    }
+    if (!row?.t || x < tlGeo.x0 - 6) return { row };
     const ks = row.t.keyframes, X = tlGeo.X, key = ks.find(k => Math.abs(X(k.f) - x) <= 6);
     if (key) return { row, key };
     for (let i = 0; i + 1 < ks.length; i++) if (!ks[i + 1].gap && x > X(ks[i].f) && x < X(ks[i + 1].f)) return { row, seg: segmentKeys(row.t, ks[i].f) };
@@ -1566,6 +1706,12 @@ function bindTimeline() {
     if (h.row?.id && A.sel !== h.row.id) { A.sel = h.row.id; renderSide(); requestRender(); }
     if (x < tlGeo.LBL - 4) return drawTimeline();
     video.pause(); tl.setPointerCapture(e.pointerId);
+    if (h.row?.moves) {
+      if (!h.mv) { if (A.msel) { A.msel = null; renderSide(); } tlDrag = { kind: 'scrub', x, y }; return seek(tlGeo.inv(x)); }
+      A.msel = h.mv.id; A.ksel = null; renderSide();
+      tlDrag = { kind: 'mvpick', mv: h.mv, edge: h.edge, x, f: tlGeo.inv(x), o: { f0: h.mv.f0, f1: h.mv.f1 } };
+      return seek(h.edge === 'f1' ? h.mv.f1 : h.mv.f0);
+    }
     if (e.shiftKey && h.row?.t) { tlDrag = { kind: 'range', t: h.row.t, f0: tlGeo.inv(x), f1: tlGeo.inv(x) }; setRange(); return drawTimeline(); }
     const sel = h.row?.t && selectedKeys(h.row.t);
     let keys = null;
@@ -1578,7 +1724,17 @@ function bindTimeline() {
   tl.addEventListener('pointermove', e => {
     if (!A || !tlGeo) return;
     const [x, y] = at(e);
-    if (!tlDrag) { const h = hit(x, y); tl.style.cursor = h.key || h.seg ? 'grab' : ''; return; }
+    if (!tlDrag) { const h = hit(x, y); tl.style.cursor = h.edge ? 'ew-resize' : h.key || h.seg || h.mv ? 'grab' : ''; return; }
+    if (tlDrag.kind === 'mvpick' && Math.abs(x - tlDrag.x) > 3) { snap(tlDrag.edge ? `Change the timing of ${tlDrag.mv.move}` : `Move ${tlDrag.mv.move}`); tlDrag.kind = 'mvdrag'; }
+    if (tlDrag.kind === 'mvdrag') { // keep moves in order, not overlapping, at least one frame long
+      const d = tlDrag, m = d.mv, ms = A.labels.moves, i = ms.indexOf(m), lo = i > 0 ? ms[i - 1].f1 : 0, hi = i + 1 < ms.length ? ms[i + 1].f0 : A.frames.length - 1;
+      const df = Math.round(tlGeo.inv(x) - d.f);
+      if (d.edge === 'f0') m.f0 = clamp(d.o.f0 + df, lo, m.f1 - 1);
+      else if (d.edge === 'f1') m.f1 = clamp(d.o.f1 + df, m.f0 + 1, hi);
+      else { const len = d.o.f1 - d.o.f0; m.f0 = clamp(d.o.f0 + df, lo, hi - len); m.f1 = m.f0 + len; }
+      tl.style.cursor = d.edge ? 'ew-resize' : 'grabbing';
+      A.ver++; seek(d.edge === 'f1' ? m.f1 : m.f0); return;
+    }
     if (tlDrag.kind === 'range') { tlDrag.f1 = tlGeo.inv(x); setRange(); return drawTimeline(); }
     if (tlDrag.kind === 'pick') {
       if (Math.abs(y - tlDrag.y) > tlGeo.rowH * 0.6) tlDrag.kind = 'move';
@@ -1589,6 +1745,7 @@ function bindTimeline() {
   });
   const tlEnd = () => {
     const d = tlDrag; tlDrag = null; tl.style.cursor = ''; if (!d || !A) return;
+    if (d.kind === 'mvdrag') { if (d.mv.f0 !== d.o.f0 || d.mv.f1 !== d.o.f1) { touchMove(d.mv); changed(); } else { A.undo.pop(); updateUndo(); } return; }
     if (d.kind === 'range') {
       if (!A.ksel?.fs.length) A.ksel = null;
       else toast(`${A.ksel.fs.length} keyframe${A.ksel.fs.length === 1 ? '' : 's'} selected. Drag ${A.ksel.fs.length === 1 ? 'it' : 'them'} to another face's row, or press 1–6. Esc clears.`);
@@ -1625,10 +1782,10 @@ function bindKeys() {
       z: zoomToFace, Z: zoomToFace, l: toggleLoupe, L: toggleLoupe, v: toggleCheck, V: toggleCheck,
       n: startNew, N: startNew, s: detect, S: detect, Enter: () => props()?.length && accept(props().slice()),
       q: toggleQuad, Q: toggleQuad, i: toggleInner, I: toggleInner,
-      Escape: () => A.cube ? toggleCube() : A.ghost ? (A.ghost = null, requestRender()) : A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
+      Escape: () => A.cube ? toggleCube() : A.ghost ? (A.ghost = null, requestRender()) : A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.msel ? (A.msel = null, drawTimeline(), renderSide()) : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
       r: () => rotate(1), R: () => rotate(-1), t: () => runTrack(1), T: () => runTrack(-1), h: gotoHint, H: gotoHint, k: addKey, K: addKey, g: toggleGap, G: toggleGap,
-      Delete: () => e.shiftKey ? delTrack() : delKey(), Backspace: () => e.shiftKey ? delTrack() : delKey(),
-      '[': () => jumpKey(-1), ']': () => jumpKey(1), Tab: cycleTrack, f: fit, F: fit, p: togglePose, P: togglePose, m: toggleCube, M: toggleCube, b: () => runCube(1), B: () => runCube(-1), c: fillFromImage, '?': showHelp,
+      Delete: () => e.shiftKey ? delTrack() : delMove() || delKey(), Backspace: () => e.shiftKey ? delTrack() : delMove() || delKey(),
+      '[': () => jumpKey(-1), ']': () => jumpKey(1), x: movePicker, X: movePicker, ',': () => jumpMove(-1), '.': () => jumpMove(1), Tab: cycleTrack, f: fit, F: fit, p: togglePose, P: togglePose, m: toggleCube, M: toggleCube, b: () => runCube(1), B: () => runCube(-1), c: fillFromImage, '?': showHelp,
     };
     if (mod && (k === 'z' || k === 'Z')) { e.preventDefault(); return undo(e.shiftKey); }
     if (mod && k === 'y') { e.preventDefault(); return undo(true); }
@@ -1641,7 +1798,7 @@ function bindKeys() {
 function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
   const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
-    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['B / Shift B', 'Track the whole cube forward / back from the last cube pose on a keyframe to the next one (or the end) and add unreviewed keyframes for every face where needed (Esc stops, keeping what was tracked)'], ['M', 'Fit cube: place the whole cube by dragging its corners (or inside it to move it); writes keyframes for every face facing the camera'], ['P', '3D pose: show / hide the cube outline and the faces it predicts (with 2 or more faces labeled); click a predicted face to add it'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['Delete', 'Delete keyframe here (Shift: whole track)'],
+    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['B / Shift B', 'Track the whole cube forward / back from the last cube pose on a keyframe to the next one (or the end) and add unreviewed keyframes for every face where needed (Esc stops, keeping what was tracked)'], ['M', 'Fit cube: place the whole cube by dragging its corners (or inside it to move it); writes keyframes for every face facing the camera'], ['P', '3D pose: show / hide the cube outline and the faces it predicts (with 2 or more faces labeled); click a predicted face to add it'], ['X', 'Add a move (layer turn) starting on this frame, or change the selected move'], [', / .', 'Previous / next move'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['Delete', 'Delete the selected move, or the keyframe here (Shift: whole track)'],
     ['G', 'Hide / show the selected face between the two keyframes around this frame (on a keyframe: the stretch before it)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],
@@ -1667,7 +1824,7 @@ function renderSide() {
 }
 const centerOf = f => A.labels.cube.state[FACES.indexOf(f) * 9 + 4];
 function renderFaces() {
-  const st = A.labels.cube.state, tracks = A.labels.tracks, covered = new Set(tracks.map(t => t.face)), vis = new Set(visibleTracks().map(x => x.t.id));
+  const st = stateAt(A.cur), tracks = A.labels.tracks, covered = new Set(tracks.map(t => t.face)), vis = new Set(visibleTracks().map(x => x.t.id));
   const t = selTrack(), at = t && trackAt(t, A.cur);
   const used = new Set(visibleTracks().filter(x => x.t !== t).map(x => x.t.face));
   let ed = '';
@@ -1743,7 +1900,7 @@ function renderCube() {
   }
   const status = v.ok ? `<div class="valid ok"><b>Valid cube state.</b> All 54 stickers are consistent; every sticker in a labeled face is known.</div>`
     : `<div class="valid ${v.errors.length ? 'bad' : ''}"><b>${v.errors.length ? 'Impossible state' : `${v.unknown} sticker${v.unknown === 1 ? '' : 's'} unknown`}</b>${v.errors.length ? `<ul>${v.errors.slice(0, 6).map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : '<br><span class="mut sm">Fill them with the palette, or select a face in the video and press <kbd>C</kbd> to read its colors from the image.</span>'}</div>`;
-  $('#tab-cube').innerHTML = `${status}
+  $('#tab-cube').innerHTML = `${movesSection()}${status}
     <div class="counts">${COLOR_KEYS.map(k => `<div><i style="background:${COLORS[k].hex};opacity:${v.counts[k] === 9 ? 1 : .45}"></i>${v.counts[k]}/9</div>`).join('')}</div>
     <div class="net" id="net">${cells}</div>
     <div class="palette" role="group" aria-label="Paint color">${[...COLOR_KEYS, '?'].map(k => `<button data-paint="${k}" aria-pressed="${A.paint === k}" style="background:${COLORS[k].hex};color:${COLORS[k].ink}" title="${COLORS[k].name}">${k}</button>`).join('')}</div>
@@ -1810,8 +1967,9 @@ const saveMeta = debounce(async () => { if (!A) return; try { await store.writeJ
 let painting = false;
 $('.ann-side').addEventListener('click', e => {
   if (!A) return;
-  const b = e.target.closest('[data-sel],[data-face],[data-occ],[data-act],[data-paint],[data-bg]'); if (!b) return;
-  if (b.dataset.sel) { A.sel = b.dataset.sel; const t = selTrack(); if (!trackAt(t, A.cur)) seek(nearestKey(t, A.cur).f); renderSide(); drawTimeline(); requestRender(); }
+  const b = e.target.closest('[data-sel],[data-face],[data-occ],[data-act],[data-paint],[data-bg],[data-mv]'); if (!b) return;
+  if (b.dataset.mv) { const m = A.labels.moves.find(x => x.id === b.dataset.mv); if (m) { A.msel = m.id; video.pause(); seek(m.f0); renderSide(); } }
+  else if (b.dataset.sel) { A.sel = b.dataset.sel; const t = selTrack(); if (!trackAt(t, A.cur)) seek(nearestKey(t, A.cur).f); renderSide(); drawTimeline(); requestRender(); }
   else if (b.dataset.face) setFace(b.dataset.face);
   else if (b.dataset.occ) toggleOcc(+b.dataset.occ);
   else if (b.dataset.paint) { A.paint = b.dataset.paint; renderCube(); mountOrient(); }
@@ -1824,6 +1982,7 @@ $('.ann-side').addEventListener('click', e => {
     if (a === 'cubeMode') toggleCube();
     if (a === 'cubeFwd') runCube(1);
     if (a === 'cubeBack') runCube(-1);
+    if (a === 'loadRef') loadRefMoves();
     if (a === 'bench') runBench(); if (a === 'benchShow') showBench();
     if (a === 'addKey') addKey(); if (a === 'delKey') delKey(); if (a === 'delTrack') delTrack(); if (a === 'detect') detect(); if (a === 'lineup') lineUp();
     const o = A.orientDraft || A.labels.cube.orientation;

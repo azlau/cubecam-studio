@@ -113,6 +113,10 @@ Their `labels.json` starts with the cube state set to the capture's scrambled st
     "orientation": { "top": "W", "front": "G" },
     "valid": true, "unknown_stickers": 0
   },
+  "moves": [
+    { "move": "R'", "f0": 312, "f1": 326, "t0_us": 10400000, "t1_us": 10866667, "src": "human", "updated": "…" },
+    { "move": "U", "f0": 340, "f1": 352, "t0_us": 11333333, "t1_us": 11733333, "src": "reference", "reviewed": false }
+  ],
   "tracks": [
     {
       "id": "byxef02r", "face": "U", "rot": 0, "colors": "OOBOWWOYB",
@@ -129,6 +133,10 @@ Their `labels.json` starts with the cube state set to the capture's scrambled st
 ### Cube state
 
 `cube.source` is `solved`, `scramble` (applied to a solved cube) or `manual` (painted or read from the video). `cube.orientation` gives the center colors on top and in front for `solved` and the scramble; the app's default is white top, green front (`{"top": "W", "front": "G"}`), the csTimer/WCA convention, which is also what label files written before this field existed used. To compare scrambles across recordings held differently, rewrite the moves so each one turns the face with the same center color. `valid` is true only when all 54 stickers are known and the state is reachable: every color appears 9 times, all pieces are real and unique, and the corner twist, edge flip and permutation parity are consistent.
+
+### Moves
+
+`cube.state` is the start state: the cube before the first move. `moves` (optional) lists the layer turns in the video, sorted and not overlapping: `move` is a face turn (`U R F D L B`, with `'` for counterclockwise and `2` for a half turn, seen from that face; slice and wide moves are written as face turns, since face tracks follow the centers), `f0` the first frame where the layer turns and `f1` the frame where it is done. The cube state on frame `f` is the start state with every move whose `f1 <= f` applied; during a move (`f0 <= f < f1`) it is the state before it, with that layer turning. Track `colors` are the start state's. `src` is `human` or `reference` (loaded from `reference/moves.json`); moves not made by a person carry `reviewed`, false until someone changes or confirms them.
 
 ### Labeling time
 
@@ -176,6 +184,8 @@ python3 tools/cubecam_labels.py /path/to/my-cube-dataset --frames frames.jsonl
  "faces": [{"face": "U", "track": "byxef02r", "keyframe": false, "reviewed": true, "corners": [[...], ...],
             "stickers": [{"x": 0.40, "y": 0.22, "color": "O", "occluded": false}, ...]}]}
 ```
+
+`cube_state` is the state on that frame (the start state with the moves finished by then applied), and frames inside a move have `"turning": "R'"`. In Python, `state_at(labels, f)`, `move_at(labels, f)` and `apply_moves(state, moves)` do the same.
 
 `reviewed` is false when the frame comes from a keyframe a tool added that nobody has checked yet (or lies between two keyframes, either of which is unchecked). Keyframe rows also carry `src`.
 

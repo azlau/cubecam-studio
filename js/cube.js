@@ -96,6 +96,8 @@ export function applyAlg(state, alg) {
   for (const { f, n } of parseAlg(alg)) for (let k = 0; k < n; k++) s = turn(s, f);
   return s;
 }
+// the moves that undo alg: reversed, each turned the other way
+export const invertAlg = alg => parseAlg(alg).reverse().map(({ f, n }) => f + ['', "'", '2', ''][n]).join(' ');
 export function randomScramble(len = 25) {
   const axis = { U: 0, D: 0, R: 1, L: 1, F: 2, B: 2 }, out = [];
   let last = null, prev = null;

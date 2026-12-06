@@ -4,8 +4,8 @@ Ideas that have been discussed but not built yet, roughly in the planned order.
 
 ## Next
 
-Suggested order from here (the cubed-data-v1 importer is done): moves on the timeline
-and the articulated overlay (Solves, steps 1–2), color evidence and move suggestions (steps 3–4), then detection,
+Suggested order from here (the cubed-data-v1 importer and moves on the timeline are done): the articulated overlay
+(Solves, step 2), color evidence and move suggestions (steps 3–4), then detection,
 tracking through turns and whole-solve decoding (steps 5–6), each measured on the real data.
 
 ### Face tracker
@@ -70,7 +70,7 @@ exists; the turning layer is a rotation of 9 cubies about the axis through the c
 faces (so the planned manual "split face" labels become unnecessary: they are derived).
 
 Steps, each useful on its own:
-1. **Moves on the timeline (data and UI).** `labels.json` gains `moves: [{ move: "R'", f0, f1, src, reviewed }]`;
+1. **Moves on the timeline (data and UI).** *Done*, except the turning layer at θ inside a move (step 2). `labels.json` gains `moves: [{ move: "R'", f0, f1, src, reviewed }]`;
    the state on any frame follows from the start state and the moves completed before it (cube.js already applies
    moves). The timeline shows moves as blocks; add, drag, delete, change with keys. The 3D view, the sticker overlay,
    the color check and the Python loader use each frame's own state, and frames inside a move use the turning layer

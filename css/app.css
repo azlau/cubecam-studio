@@ -173,7 +173,7 @@ main { overflow: hidden; position: relative; }
 .frame-box input { width: 82px; padding: 4px 6px; font-family: var(--mono); font-size: 12.5px; text-align: right; }
 .transport select { width: auto; padding: 4px 26px 4px 8px; margin-left: 8px; font-size: 12.5px; }
 .transport .tc { margin-left: 8px; }
-.timeline { display: block; width: 100%; height: 132px; background: var(--surface); border-top: 1px solid var(--line); flex: none; cursor: pointer; }
+.timeline { display: block; width: 100%; height: 152px; background: var(--surface); border-top: 1px solid var(--line); flex: none; cursor: pointer; }
 .ann-side { display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
 .tabs { display: flex; border-bottom: 1px solid var(--line); flex: none; padding: 0 8px; }
 .tabs button { font: inherit; font-weight: 550; background: transparent; border: 0; color: var(--mut); padding: 13px 12px 11px; cursor: pointer; border-bottom: 2px solid transparent; }
@@ -308,3 +308,12 @@ dialog.capturing { width: 100vw; height: 100vh; max-width: none; max-height: non
 dialog.capturing .addv > :not([data-pane="capture"]) { display: none; }
 dialog.capturing .addv > [data-pane="capture"]:not(:has(.av-stage)) { display: none; }
 dialog.capturing .av-stage { position: fixed; inset: 0; margin: auto; width: min(100vw, calc((100vh - 60px) * 16 / 9)); height: auto; border-radius: 0; }
+
+/* moves: picker dialog and list in the Cube state tab */
+.mvpick { display: grid; grid-template-columns: repeat(3, 64px); gap: 6px; margin: 4px 0 12px; }
+.mvpick .btn { justify-content: center; font-family: ui-monospace, Menlo, monospace; font-weight: 600; }
+.mvlist { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 10px; max-height: 168px; overflow: auto; }
+.mvlist button { font: 600 11.5px ui-monospace, Menlo, monospace; min-width: 30px; padding: 3px 5px; border-radius: 5px; border: 1px solid #3a4150; background: #232833; color: #e8eaef; cursor: pointer; }
+.mvlist button.unrev { border-color: #ffb020; background: rgba(255,176,32,.14); }
+.mvlist button.now { background: #4a5263; }
+.mvlist button.sel { background: #5b8cff; border-color: #cfdcff; color: #fff; }

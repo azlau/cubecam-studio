@@ -3,7 +3,8 @@
 
 Expands the keyframed face tracks in labels.json into per-frame labels:
 for every labeled frame, every visible face with its 4 image corners and the
-image position, color and visibility of each of its 9 stickers.
+image position, color and visibility of each of its 9 stickers. With moves labeled, every
+frame has its own cube state (the start state with the moves finished by then applied).
 
 Usage:
     python3 cubecam_labels.py <dataset folder or recording folder> [--frames out.jsonl]
@@ -93,6 +94,47 @@ FACE_DEF = {
     "L": ((-1, 0, 0), lambda r, c: (-1, 1 - r, c - 1)), "B": ((0, 0, -1), lambda r, c: (1 - c, 1 - r, -1)),
 }
 CORNERS3D = {f: [tuple(v * 0.5 for v in FACE_DEF[f][1](i // 3, i % 3)) for i in CORNER_CELLS] for f in FACES}
+
+
+# ---- moves (labels.json "moves"): the state on each frame ----
+# labels.cube.state is the start state; each move turns one face layer from frame f0 to f1. On frame f the state is the
+# start state with every move whose f1 <= f applied (during a move, the state before it). Same permutations as js/cube.js.
+def _turn_perm(face):
+    n = FACE_DEF[face][0]
+    geo = [(FACE_DEF[f][1](i // 3, i % 3), FACE_DEF[f][0]) for f in FACES for i in range(9)]
+    index = {g: i for i, g in enumerate(geo)}
+    def cw(v):  # clockwise quarter turn seen from outside the face: -90 degrees about n
+        d = sum(a * b for a, b in zip(n, v)); c = (n[1] * v[2] - n[2] * v[1], n[2] * v[0] - n[0] * v[2], n[0] * v[1] - n[1] * v[0])
+        return tuple(n[k] * d - c[k] for k in range(3))
+    return [index[(cw(p), cw(nv))] if sum(a * b for a, b in zip(p, n)) == 1 else i for i, (p, nv) in enumerate(geo)]
+
+
+_PERM = {}
+
+
+def apply_moves(state, moves):
+    """Apply face turns ("R", "U'", "F2" ...; a list or a space-separated string) to a 54-sticker state."""
+    if isinstance(moves, str):
+        moves = moves.split()
+    for m in moves:
+        f, n = m[0], {"": 1, "2": 2, "'": 3}[m[1:]]
+        perm = _PERM.get(f) or _PERM.setdefault(f, _turn_perm(f))
+        for _ in range(n):
+            out = [None] * 54
+            for i in range(54):
+                out[perm[i]] = state[i]
+            state = "".join(out)
+    return state
+
+
+def state_at(labels, f):
+    """Cube state on frame f: the start state with every move finished by then (f1 <= f) applied."""
+    return apply_moves(labels["cube"]["state"], [m["move"] for m in labels.get("moves", []) if m["f1"] <= f])
+
+
+def move_at(labels, f):
+    """The move turning on frame f (f0 <= f < f1), or None."""
+    return next((m for m in labels.get("moves", []) if m["f0"] <= f < m["f1"]), None)
 
 
 def rodrigues(w):
@@ -236,13 +278,21 @@ def expand(rec_dir):
     state = labels["cube"]["state"]
     size = video_size(rec_dir)
     nodes = pose_nodes(labels, size) if (labels.get("pose") or {}).get("interpolation") == "pose" else []
+    moves = sorted(labels.get("moves", []), key=lambda m: m["f1"])
+    cache = {}
+
+    def states(f):  # state on frame f, one apply per move boundary
+        k = sum(1 for m in moves if m["f1"] <= f)
+        if k not in cache:
+            cache[k] = apply_moves(state, [m["move"] for m in moves[:k]])
+        return cache[k]
     out = {}
     for t in labels.get("tracks", []):
         ks = t["keyframes"]
         if not ks:
             continue
-        colors = face_stickers(state, t["face"], t["rot"])
         for f in range(ks[0]["f"], ks[-1]["f"] + 1):
+            colors = face_stickers(states(f), t["face"], t["rot"])
             at = track_at(t, f, nodes, size)
             if not at:
                 continue
@@ -259,7 +309,8 @@ def expand(rec_dir):
                 "corners": [[round(p[0], 5), round(p[1], 5)] for p in corners], "stickers": stickers,
             })
     return [{"recording": labels.get("recording", rec_dir.name), "frame": f, "t_us": times[f] if times else None,
-             "cube_state": state, "state_valid": labels["cube"].get("valid"), "faces": out[f]} for f in sorted(out)]
+             "cube_state": states(f), "state_valid": labels["cube"].get("valid"),
+             **({"turning": move_at(labels, f)["move"]} if move_at(labels, f) else {}), "faces": out[f]} for f in sorted(out)]
 
 
 def main():

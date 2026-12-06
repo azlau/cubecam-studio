@@ -7,10 +7,18 @@ import { store } from './store.js';
 
 const COMPARED = ['labels.json', 'meta.json', 'frames.json', 'video.webm'];
 
-async function files(dir) {
+async function files(dir) { // the recording's files, and those in its reference/ folder as 'reference/<name>'
   const out = new Map();
-  for await (const [name, h] of dir.entries()) if (h.kind === 'file') out.set(name, h);
+  for await (const [name, h] of dir.entries()) {
+    if (h.kind === 'file') out.set(name, h);
+    else if (name === 'reference') for await (const [n, g] of h.entries()) if (g.kind === 'file') out.set(`reference/${n}`, g);
+  }
   return out;
+}
+async function at(dir, path, create = false) { // [folder, file name] for a path like 'reference/moves.json'
+  const parts = path.split('/'), name = parts.pop();
+  for (const p of parts) dir = await dir.getDirectoryHandle(p, { create });
+  return [dir, name];
 }
 const isRecording = async dir => { try { await dir.getFileHandle('meta.json'); return true; } catch { return false; } };
 
@@ -61,8 +69,9 @@ export async function scanImport(src) {
 }
 
 async function copyFile(fromDir, name, toDir, toName = name) {
-  const f = await (await fromDir.getFileHandle(name)).getFile();
-  const w = await (await toDir.getFileHandle(toName, { create: true })).createWritable();
+  const [fd, fn] = await at(fromDir, name), [td, tn] = await at(toDir, toName, true);
+  const f = await (await fd.getFileHandle(fn)).getFile();
+  const w = await (await td.getFileHandle(tn, { create: true })).createWritable();
   await f.stream().pipeTo(w); // closes (commits) the file
   return f.size;
 }

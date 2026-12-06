@@ -3,6 +3,11 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 29, date: '2026-12-06', title: 'Moves on the timeline', items: [
+    'A solve can be labeled past its first move: <b>X</b> adds a layer turn at the current frame (type the face, then <kbd>\'</kbd> or <kbd>2</kbd>), or changes the selected one. Moves appear in their own row on the timeline: drag one to shift it, drag its ends to set when it starts and finishes; <b>Delete</b> removes it, <b>,</b> / <b>.</b> go between moves.',
+    'Every frame now has its own cube state (the start state plus the moves done by then): the sticker overlay, the color check, face suggestions, the 3D view and <b>C</b> use it.',
+    'The Cube state tab lists the moves and says whether they end solved. Recordings imported from cubed-data-v1 can load their true moves, to review and fine-tune.',
+  ] },
   { id: 28, date: '2026-12-06', title: 'Real solves with known moves', items: [
     '<b>tools/import_cubed.py</b> imports a real solve from the cubed-data-v1 dataset (phone videos of a smart cube, 120 fps, CC BY-SA 4.0): the cube state is set to the scrambled start, and the cube’s true moves are kept in <code>reference/moves.json</code> for testing.',
     'With <code>--align</code> it finds where the move log sits in the video from the video’s motion (within about 4 frames on the capture with known frames).',
