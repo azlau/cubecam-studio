@@ -83,7 +83,7 @@ const CELL_PTS_LIGHT = [[0, 0], [-0.28, -0.28], [0.28, 0.28], [0.28, -0.28], [-0
 const LINE_T_LIGHT = [-1.2, -0.7, -0.2, 0.3, 0.8, 1.3];
 export function scorePose(pose, ev, { read = false, minFacing = 0.2, light = false } = {}) {
   const CP = light ? CELL_PTS_LIGHT : CELL_PTS, LT = light ? LINE_T_LIGHT : LINE_T, NEED = light ? 4 : 7;
-  const { cls, edge, w, h } = ev, cx = w / 2, cy = h / 2;
+  const { cls, edge, w, h } = ev, cx = ev.cx ?? w / 2, cy = ev.cy ?? h / 2;
   const at = X => { const q = project(pose, X, cx, cy); if (!q) return -3; const x = Math.round(q[0]), y = Math.round(q[1]); return x < 0 || y < 0 || x >= w || y >= h ? -3 : y * w + x; };
   let score = 0; const faces = [];
   for (const f of FACES) {
@@ -151,9 +151,9 @@ function hullArea(pts) {
   return Math.abs(a) / 2;
 }
 // place rotation R so that the cube's center projects to (x, y) and its silhouette covers `area` px
-function place(R, x, y, area, focal, w, h) {
-  let z = 4; const t = () => [(x - w / 2) / focal * z, (y - h / 2) / focal * z, z];
-  for (let it = 0; it < 3; it++) { const pose = { R, t: t(), focal }; const a = hullArea(CORNERS.map(X => project(pose, X, w / 2, h / 2))); z *= Math.sqrt(a / area); }
+function place(R, x, y, area, focal, cx, cy) {
+  let z = 4; const t = () => [(x - cx) / focal * z, (y - cy) / focal * z, z];
+  for (let it = 0; it < 3; it++) { const pose = { R, t: t(), focal }; const a = hullArea(CORNERS.map(X => project(pose, X, cx, cy))); z *= Math.sqrt(a / area); }
   return { R, t: t(), focal };
 }
 
@@ -206,15 +206,17 @@ export function stateAgreement(cells, state) {
 
 // Fits the cube on one frame. Returns { pose, score, faces: [{ corners (px, clockwise from the face's first corner),
 // cells (9 colors or null), stickers (cells read), facing, face (in the pose's arbitrary labeling) }] } or null.
-export function fitCube(rgba, w, h, { focal = 0.8 * Math.max(w, h), refs = REF_LAB, seams = DEFAULT_SEAMS, minScore = 0.35, keep = 6, state = null } = {}) {
+export function fitCube(rgba, w, h, { focal = 0.8 * Math.max(w, h), refs = REF_LAB, seams = DEFAULT_SEAMS, minScore = 0.35, keep = 6, state = null, center = null } = {}) {
+  // center: the camera's optical center in pixels (default the image's middle; differs when the image is a crop)
   const ev = evidence(rgba, w, h, { refs, seams }), reg = cubeRegion(ev);
+  [ev.cx, ev.cy] = center || [w / 2, h / 2];
   if (!reg) return null;
   // the cube is about as large as the colored region (hands cover some of it; another face may read white)
   // the visible colors often cover only part of the cube (one face, or fingers over the rest): also start off center
   const hyps = [], L = Math.sqrt(reg.area);
   const offs = [[0, 0], [0.25, 0], [-0.25, 0], [0, 0.25], [0, -0.25]];
   for (const s of [0.9, 1.3, 1.8]) for (const [ox, oy] of offs) for (const R of ORIENTS) {
-    const pose = place(R, reg.x + ox * L, reg.y + oy * L, reg.area * s, focal, w, h);
+    const pose = place(R, reg.x + ox * L, reg.y + oy * L, reg.area * s, focal, ev.cx, ev.cy);
     hyps.push({ pose, score: scorePose(pose, ev, { light: true }).score });
   }
   hyps.sort((a, b) => b.score - a.score);
@@ -252,7 +254,7 @@ export function cubeFaces(rgba, w, h, opts = {}) {
 // faces where the blob detector found none (on the real stickerless benchmark the blob detector finds a right face on
 // about a quarter of the frames; the cube fit with the known state on about 45%, and without a state is too often
 // wrong to use). Each face says where it came from (src 'blobs' or 'cube').
-export function detectAll(rgba, w, h, { state = null, refs, detect, focal } = {}) {
+export function detectAll(rgba, w, h, { state = null, refs, detect, focal, center, seams } = {}) {
   let out = detect(rgba, w, h, refs ? { refs } : {}).map(f => ({ ...f, src: 'blobs' }));
   if (!state || /\?/.test(state)) return out;
   // with the state known, a color-grid face that matches no face of the state (2 or more cells off in every rotation)
@@ -261,7 +263,7 @@ export function detectAll(rgba, w, h, { state = null, refs, detect, focal } = {}
   for (const f of out) if (minMismatch(f.cells, state) >= 2) f.offState = true;
   const ctr = q => [q.reduce((s, p) => s + p[0], 0) / 4, q.reduce((s, p) => s + p[1], 0) / 4];
   const size = q => Math.sqrt(Math.abs((q[2][0] - q[0][0]) * (q[3][1] - q[1][1]) - (q[3][0] - q[1][0]) * (q[2][1] - q[0][1])) / 2);
-  for (const f of cubeFaces(rgba, w, h, { state, ...(refs ? { refs } : {}), ...(focal ? { focal } : {}) })) {
+  for (const f of cubeFaces(rgba, w, h, { state, ...(refs ? { refs } : {}), ...(focal ? { focal } : {}), ...(center ? { center } : {}), ...(seams ? { seams } : {}) })) {
     const c = ctr(f.corners), s = size(f.corners);
     const near = o => { const d = ctr(o.corners); return Math.hypot(c[0] - d[0], c[1] - d[1]) < 0.5 * s; };
     if (out.some(o => near(o) && !o.offState)) continue;

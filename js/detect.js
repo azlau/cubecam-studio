@@ -67,9 +67,13 @@ const moments = (pix, n, w) => {
 const candOf = (m, n, color) => { const k = 1 / Math.sqrt(m.det); return { x: m.mx + 0.5, y: m.my + 0.5, area: n, size: Math.sqrt(n), color, S: [m.cxx * k, m.cyy * k, m.cxy * k] }; };
 export let SPLIT = false;
 export const setSplit = v => { SPLIT = v; }; // for tuning
+// AREA_REF: the image area (px²) the blob size limits refer to; null means the image's own area. A crop around the
+// cube sets it to the area the whole frame would have at the crop's scale, so the limits stay the same in cube terms.
+export let AREA_REF = null;
+export const setAreaRef = v => { AREA_REF = v; };
 export function stickerCandidates(cls, w, h) {
   const seen = new Uint8Array(w * h), out = [], stack = new Int32Array(w * h), pix = new Int32Array(w * h), part = new Int32Array(w * h);
-  const minA = Math.max(30, w * h * 0.00015), maxA = w * h * 0.03;
+  const A = AREA_REF || w * h, minA = Math.max(30, A * 0.00015), maxA = A * 0.03;
   for (let s = 0; s < w * h; s++) {
     if (seen[s] || cls[s] < 0) continue;
     const c = cls[s]; let top = 0, n = 0;
