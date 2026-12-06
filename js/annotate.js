@@ -5,7 +5,7 @@ import { FACES, COLORS, COLOR_KEYS, FACE_NAMES, faceStickers, setFaceFromLocal, 
 import { orientPicker } from './orient-ui.js';
 import { detectFaces } from './detect.js';
 
-let opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), quadZ = prefs.get('quadZoom', 1), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
+let opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), quadZ = prefs.get('quadZoom', 1), quadInner = prefs.get('quadInner', true), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
 const video = $('#annVideo'), cv = $('#annCanvas'), ctx = cv.getContext('2d'), stage = $('#annStage');
 const tl = $('#timeline'), tctx = tl.getContext('2d');
 const grab = document.createElement('canvas'), gctx = grab.getContext('2d', { willReadFrequently: true });
@@ -187,11 +187,42 @@ const sortTracks = ts => ts.sort((a, b) => FACES.indexOf(a.face) - FACES.indexOf
 // Shifting the corner order by s rotates the 3x3 grid: SHIFT_PERM[s][k2] = sticker cell under the original order.
 let SHIFT_PERM = null;
 const ltcK = (k, rot) => localToCanon(Math.floor(k / 3), k % 3, rot);
+const perms = () => SHIFT_PERM ||= [0, 1, 2, 3].map(s => {
+  const U = [[0, 0], [1, 0], [1, 1], [0, 1]], H = homog(U.map((_, i) => U[(i + s) % 4]));
+  return Array.from({ length: 9 }, (_, k) => { const [x, y] = H((k % 3 + 0.5) / 3, (Math.floor(k / 3) + 0.5) / 3); return Math.floor(y * 3) * 3 + Math.floor(x * 3); });
+});
+// Lists the corners starting s places later; covered stickers stay the same image cells.
+function shiftKey(key, s) {
+  s = ((s % 4) + 4) % 4; if (!s) return key;
+  const inv = new Map(perms()[s].map((k, k2) => [k, k2]));
+  return { ...key, corners: key.corners.map((_, i) => key.corners[(i + s) % 4].slice()), occluded: (key.occluded || []).map(k => inv.get(k)) };
+}
+// Corner order: the corners of neighboring keyframes must be listed from the same physical corner, or the stickers
+// of one of them are drawn turned and the corners are interpolated across the face. cornerShift finds the shift s
+// for which c[(i + s) % 4] lands nearest ref[i]. strict: 0 unless another order is clearly better (a turned keyframe).
+function cornerShift(ref, c, strict = true) {
+  const ar = (video.videoWidth || 16) / (video.videoHeight || 9);
+  const cost = s => ref.reduce((sum, p, i) => sum + Math.hypot((c[(i + s) % 4][0] - p[0]) * ar, c[(i + s) % 4][1] - p[1]), 0);
+  let best = 0; for (let s = 1; s < 4; s++) if (cost(s) < cost(best)) best = s;
+  return !strict || cost(best) < cost(0) * 0.6 ? best : 0;
+}
+// pairs of consecutive keyframes (no gap between them) whose corner orders disagree
+const twists = ks => ks.slice(1).map((k, i) => !k.gap && cornerShift(ks[i].corners, k.corners) ? k.f : null).filter(f => f != null);
+// Line up corners: turns the keyframes of the current appearance whose corner order disagrees with most of the others.
+function lineUp() {
+  const t = selTrack(); if (!t) return;
+  const seg = segmentKeys(t, A.cur), R = [0];
+  for (let i = 1; i < seg.length; i++) R.push((R[i - 1] + cornerShift(seg[i - 1].corners, seg[i].corners)) % 4);
+  const n = [0, 1, 2, 3].map(r => R.filter(x => x === r).length), ref = n.indexOf(Math.max(...n));
+  const fix = seg.filter((k, i) => R[i] !== ref);
+  if (!fix.length) return toast('The corners of this appearance already line up.');
+  snap('Line up corners');
+  seg.forEach((k, i) => { if (R[i] !== ref) Object.assign(k, shiftKey(k, R[i] - ref)); });
+  changed();
+  toast(`Turned ${fix.length} keyframe${fix.length > 1 ? 's' : ''} (frame${fix.length > 1 ? 's' : ''} ${fix.map(k => k.f).join(', ')}) to line up with the rest. If all stickers now look turned, press R.`, 'ok');
+}
 function reexpress(key, fromRot, toRot) { // same stickers in the same places, written for another track rotation
-  SHIFT_PERM ||= [0, 1, 2, 3].map(s => {
-    const U = [[0, 0], [1, 0], [1, 1], [0, 1]], H = homog(U.map((_, i) => U[(i + s) % 4]));
-    return Array.from({ length: 9 }, (_, k) => { const [x, y] = H((k % 3 + 0.5) / 3, (Math.floor(k / 3) + 0.5) / 3); return Math.floor(y * 3) * 3 + Math.floor(x * 3); });
-  });
+  perms();
   for (let s = 0; s < 4; s++) {
     const Pm = SHIFT_PERM[s];
     if (!Pm.every((k, k2) => ltcK(k2, toRot) === ltcK(k, fromRot))) continue;
@@ -322,7 +353,6 @@ function render() {
     if (sel) S.forEach((p, j) => {
       ctx.beginPath(); ctx.rect(p[0] - 5.5, p[1] - 5.5, 11, 11);
       ctx.fillStyle = at.key ? '#fff' : 'rgba(15,17,21,.9)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#5b8cff'; ctx.stroke();
-      if (j === 0) { ctx.fillStyle = '#5b8cff'; ctx.beginPath(); ctx.arc(p[0], p[1], 2.2, 0, 7); ctx.fill(); }
     });
   }
   for (const pr of props() || []) {
@@ -348,7 +378,7 @@ function render() {
   const np = props()?.length || 0;
   mp.hidden = A.mode !== 'new' && !np && !A.quad;
   mp.classList.toggle('bottom', !!A.quad);
-  if (A.quad) { const t = selTrack(), at = t && trackAt(t, A.cur); mp.textContent = `Corner view${at ? ` · ${FACE_NAMES[t.face]} face · ${at.key ? 'keyframe' : 'interpolated'}` : ''} · click or drag in a tile to place a corner · wheel zooms · Q returns`; }
+  if (A.quad) { const t = selTrack(), at = t && trackAt(t, A.cur); mp.textContent = `Corner view${at ? ` · ${FACE_NAMES[t.face]} face · ${at.key ? 'keyframe' : 'interpolated'}` : ''} · click or drag in a corner tile to place it · I ${quadInner ? 'hides' : 'shows'} grid crossings · Q returns`; }
   if (A.mode === 'new') mp.textContent = `Click the 4 corners of one face (${A.pending.length}/4) · Esc cancels`;
   else if (np) mp.textContent = `${np} face${np > 1 ? 's' : ''} found · click to accept${np > 1 ? ' · Enter: all' : ''} · Esc: dismiss`;
 }
@@ -394,15 +424,24 @@ function quadTiles(W, H) {
   const t = selTrack(), at = t && trackAt(t, A.cur);
   if (!at || !video.videoWidth) return { t, at, tiles: [] };
   const vw = video.videoWidth, vh = video.videoHeight, V = at.corners.map(([x, y]) => [x * vw, y * vh]);
-  const g = 6, tw = (W - 3 * g) / 2, th = (H - 3 * g) / 2;
+  // with the inner points: 4 columns (corner, inner, inner, corner) x 2 rows, so every tile sits where its point is
+  const cols = quadInner ? 4 : 2, g = 6, tw = (W - (cols + 1) * g) / cols, th = (H - 3 * g) / 2;
   const side = (dist(V[0], V[1]) + dist(V[1], V[2]) + dist(V[2], V[3]) + dist(V[3], V[0])) / 4;
-  // by default a tile spans about 40% of the face's side; the wheel scales that
-  const m = clamp(Math.min(tw, th) * 2.5 / Math.max(side, 1) * quadZ, 0.5, 40);
+  // by default a tile spans about a third of the face's side; the wheel scales that
+  const m = clamp(Math.sqrt(tw * th) * 3.2 / Math.max(side, 1) * quadZ, 0.5, 40);
   const s0 = V.reduce((b, p, i) => p[0] + p[1] < V[b][0] + V[b][1] ? i : b, 0); // top-left corner on screen
-  const tiles = [[g, g], [2 * g + tw, g], [2 * g + tw, 2 * g + th], [g, 2 * g + th]].map(([x, y], q) => {
+  const col = i => g + i * (tw + g), r0 = g, r1 = 2 * g + th, last = cols - 1;
+  const tiles = [[col(0), r0], [col(last), r0], [col(last), r1], [col(0), r1]].map(([x, y], q) => {
     const j = (s0 + q) % 4, live = drag?.kind === 'qcorner' && drag.j === j;
     return { x, y, w: tw, h: th, j, m, c: live ? drag.center : V[j], name: ['Top left', 'Top right', 'Bottom right', 'Bottom left'][q] };
   });
+  if (quadInner) { // where the sticker grid lines cross, next to each corner: on the dark gaps when the corners are right
+    const Hm = homog(V), U = [[0, 0], [1, 0], [1, 1], [0, 1]];
+    [[col(1), r0], [col(2), r0], [col(2), r1], [col(1), r1]].forEach(([x, y], q) => {
+      const j = (s0 + q) % 4, uv = [(1 + U[j][0]) / 3, (1 + U[j][1]) / 3];
+      tiles.push({ x, y, w: tw, h: th, j, m, inner: true, uv, c: Hm(...uv), name: 'Grid crossing' });
+    });
+  }
   return { t, at, tiles, V, vw, vh };
 }
 const tileMap = (T, v) => [T.x + T.w / 2 + (v[0] - T.c[0]) * T.m, T.y + T.h / 2 + (v[1] - T.c[1]) * T.m];
@@ -428,17 +467,21 @@ function drawQuad(W, H) {
     ctx.beginPath(); for (let i = 1; i < 3; i++) { ctx.moveTo(...Hm(i / 3, 0)); ctx.lineTo(...Hm(i / 3, 1)); ctx.moveTo(...Hm(0, i / 3)); ctx.lineTo(...Hm(1, i / 3)); }
     ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(91,140,255,.45)'; ctx.stroke();
     // the corner: crosshair with a gap, so the pixel under it stays visible
-    const [cx, cy] = S[T.j];
+    const [cx, cy] = T.inner ? Hm(...T.uv) : S[T.j];
     const arm = (w, col) => { ctx.lineWidth = w; ctx.strokeStyle = col; ctx.beginPath();
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { ctx.moveTo(cx + dx * 5, cy + dy * 5); ctx.lineTo(cx + dx * 18, cy + dy * 18); } ctx.stroke(); };
-    arm(3.2, 'rgba(0,0,0,.85)'); arm(1.4, at.key ? '#fff' : '#ffd500');
-    const label = `${T.name}${T.j === 0 ? ' · first corner' : ''} · ${Math.round(T.m / s0)}×`;
+    arm(3.2, 'rgba(0,0,0,.85)'); arm(1.4, T.inner ? '#3ee0ff' : at.key ? '#fff' : '#ffd500');
+    const label = T.inner ? T.name : `${T.name} · ${Math.round(T.m / s0)}×`;
     ctx.font = '600 11.5px system-ui'; const lw = ctx.measureText(label).width;
     ctx.fillStyle = 'rgba(10,12,16,.82)'; ctx.fillRect(T.x, T.y, lw + 16, 22);
     ctx.fillStyle = '#e8eaef'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(label, T.x + 8, T.y + 11.5);
     ctx.restore();
     roundRect(T.x, T.y, T.w, T.h, 8); ctx.lineWidth = drag?.kind === 'qcorner' && drag.j === T.j ? 2.2 : 1; ctx.strokeStyle = drag?.kind === 'qcorner' && drag.j === T.j ? '#5b8cff' : '#2a303b'; ctx.stroke();
   }
+}
+function toggleInner() {
+  if (!A?.quad) return;
+  quadInner = !quadInner; prefs.set('quadInner', quadInner); requestRender();
 }
 function toggleQuad() {
   if (!A) return;
@@ -465,6 +508,7 @@ function bindStage() {
     if (A.quad) {
       const q = quadTiles(A.L.W, A.L.H), T = q.tiles.find(T => p[0] >= T.x && p[0] < T.x + T.w && p[1] >= T.y && p[1] < T.y + T.h);
       if (!T) return;
+      if (T.inner) return toast('Grid crossings follow the corners: adjust a corner until the crosshairs sit on the gaps between stickers.');
       snap('Move corner');
       // click: the corner goes where you clicked; Shift: keep it and drag it at quarter speed
       drag = { kind: 'qcorner', t: q.t, j: T.j, center: T.c, m: T.m, last: p, cur: e.shiftKey ? q.V[T.j] : tileInv(T, p) };
@@ -591,7 +635,9 @@ function cancelNew() { A.mode = 'select'; A.pending = []; requestRender(); }
 function finishNew() {
   const corners = orderCorners(A.pending);
   A.mode = 'select'; A.pending = [];
-  const used = new Set(visibleTracks().map(x => x.t.face));
+  // faces already shown elsewhere on this frame are unlikely; one whose overlay this quad covers is being relabeled
+  const c = corners.reduce((m, q) => [m[0] + q[0] / 4, m[1] + q[1] / 4], [0, 0]);
+  const used = new Set(visibleTracks().filter(({ at }) => !inPoly(c, at.corners)).map(x => x.t.face));
   const s = suggest(corners, used);
   snap(`Label ${FACE_NAMES[s.face]} face`);
   toast(addFace(corners, s.face, s.rot) ? `Added to the ${FACE_NAMES[s.face]} face track. Check the colors; R rotates, 1–6 changes the face.` : `Added ${FACE_NAMES[s.face]} face. Check the colors; R rotates.`);
@@ -601,7 +647,14 @@ function finishNew() {
 function addFace(corners, face, rot, extra) {
   const t = { id: uid(), face, rot, keyframes: [{ f: A.cur, corners, occluded: [], ...extra }] };
   const ex = A.labels.tracks.find(x => x.face === face);
-  if (ex) { mergeInto(ex, t); A.sel = ex.id; return true; }
+  if (ex) {
+    mergeInto(ex, t); A.sel = ex.id;
+    // a new keyframe inside or next to a labeled stretch takes the corner order of its nearest connected neighbor
+    const ks = ex.keyframes, i = ks.findIndex(k => k.f === A.cur), k = ks[i];
+    const nb = [!k.gap && ks[i - 1], ks[i + 1] && !ks[i + 1].gap && ks[i + 1]].filter(Boolean).sort((a, b) => Math.abs(a.f - A.cur) - Math.abs(b.f - A.cur))[0];
+    if (nb) Object.assign(k, shiftKey(k, cornerShift(nb.corners, k.corners, false)));
+    return true;
+  }
   A.labels.tracks.push(t); sortTracks(A.labels.tracks); A.sel = t.id; return false;
 }
 
@@ -651,7 +704,7 @@ function toggleAuto(on = !autoAccept) {
 }
 function rotate(d) {
   const t = selTrack(); if (!t) return; snap('Rotate stickers');
-  const seg = segmentKeys(t, A.cur);
+  const seg = selectedKeys(t) || segmentKeys(t, A.cur);
   if (seg.length === t.keyframes.length) t.rot = (t.rot + d + 4) % 4;
   else seg.forEach(k => Object.assign(k, reexpress(k, t.rot + d, t.rot))); // each appearance can be turned differently in the image
   changed();
@@ -859,6 +912,8 @@ function drawTimeline() {
     c.fillStyle = col; c.globalAlpha = 0.75;
     ks.forEach((k, j) => { const n = ks[j + 1]; if (n && !n.gap) c.fillRect(X(k.f), y + rowH / 2 - bh / 2, Math.max(1, X(n.f) - X(k.f)), bh); });
     c.globalAlpha = 1;
+    c.fillStyle = '#ff4757'; // keyframes whose corners are listed a quarter or half turn apart
+    for (const f of twists(ks)) { const j = ks.findIndex(k => k.f === f); c.fillRect(X(ks[j - 1].f), y + rowH / 2 - bh / 2 - 1, Math.max(2, X(f) - X(ks[j - 1].f)), bh + 2); }
     const ksel = A.ksel?.id === t.id ? A.ksel : null;
     if (ksel) { c.fillStyle = 'rgba(91,140,255,.22)'; c.fillRect(X(ksel.a), y, Math.max(2, X(ksel.b) - X(ksel.a)), rowH - 2); }
     ks.forEach(k => { const x = X(k.f), m = y + rowH / 2, s = Math.min(5, rowH / 2 - 1); if (x < x0 - 8 || x > x1 + 8) return; c.beginPath(); c.moveTo(x, m - s); c.lineTo(x + s, m); c.lineTo(x, m + s); c.lineTo(x - s, m); c.closePath(); c.fillStyle = ksel?.fs.includes(k.f) ? '#5b8cff' : k.auto ? '#ffb020' : '#fff'; c.fill(); c.strokeStyle = '#000'; c.lineWidth = 1; c.stroke(); });
@@ -951,7 +1006,7 @@ function bindKeys() {
       '+': () => zoomKey(1.4), '=': () => zoomKey(1.4), '-': () => zoomKey(1 / 1.4), '_': () => zoomKey(1 / 1.4),
       z: zoomToFace, Z: zoomToFace, l: toggleLoupe, L: toggleLoupe, v: toggleCheck, V: toggleCheck,
       n: startNew, N: startNew, s: detect, S: detect, Enter: () => props()?.length && accept(props().slice()),
-      q: toggleQuad, Q: toggleQuad,
+      q: toggleQuad, Q: toggleQuad, i: toggleInner, I: toggleInner,
       Escape: () => A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
       r: () => rotate(1), R: () => rotate(-1), k: addKey, K: addKey, g: toggleGap, G: toggleGap,
       Delete: () => e.shiftKey ? delTrack() : delKey(), Backspace: () => e.shiftKey ? delTrack() : delKey(),
@@ -968,12 +1023,12 @@ function bindKeys() {
 function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
   const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
-    ['R / Shift R', 'Rotate sticker layout'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['Delete', 'Delete keyframe here (Shift: whole track)'],
+    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['Delete', 'Delete keyframe here (Shift: whole track)'],
     ['G', 'Hide / show the selected face between the two keyframes around this frame (on a keyframe: the stretch before it)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],
     ['Wheel / pinch on video', 'Zoom at the pointer (+ / − keys too)'], ['Drag empty area', 'Pan when zoomed (or right-drag)'], ['Z', 'Zoom to the selected face'], ['F', 'Fit the whole video'],
-    ['L', 'Corner magnifier on / off'], ['Q', 'Corner view: zoomed views of all 4 corners; click or drag in one to place it (wheel zooms)'], ['V', 'Live color check on / off (ring = color the camera sees)'], ['Ctrl Z / Ctrl Shift Z', 'Undo / redo']];
+    ['L', 'Corner magnifier on / off'], ['Q', 'Corner view: zoomed views of all 4 corners; click or drag in one to place it (wheel zooms)'], ['I', 'In corner view: show / hide the 4 grid crossings (they sit on the gaps between stickers when the corners are right)'], ['V', 'Live color check on / off (ring = color the camera sees)'], ['Ctrl Z / Ctrl Shift Z', 'Undo / redo']];
   d.innerHTML = `<form method="dialog"><h3>Labeling shortcuts</h3><dl class="keys">${rows.map(([a, b]) => `<dt>${a.split(' / ').map(x => `<kbd>${esc(x)}</kbd>`).join(' / ')}</dt><dd>${esc(b)}</dd>`).join('')}</dl>
     <p class="mut sm" style="margin-top:14px">Labels are interpolated between keyframes. Add a keyframe whenever the overlay drifts off the stickers; every 10–20 frames is typical for slow motion.</p>
     <div class="dlg-actions"><button class="btn primary" value="ok">Got it</button></div></form>`;
@@ -1006,7 +1061,7 @@ function renderFaces() {
     ed = `<div class="sec editor">
       <h3>${esc(FACE_NAMES[t.face])} face · ${esc(COLORS[centerOf(t.face)].name)} center <span class="mut sm">${ks.length} key${ks.length === 1 ? '' : 's'}${nAuto ? ` (${nAuto} not reviewed)` : ''} · ${ks[0].f}–${ks.at(-1).f}</span></h3>
       <div class="face-pick" role="group" aria-label="Which face is this">${FACES.split('').map((f, i) => { const c = COLORS[centerOf(f)]; return `<button data-face="${f}" aria-pressed="${f === t.face}" class="${used.has(f) ? 'used' : ''}" style="background:${c.hex};color:${c.ink}" title="${FACE_NAMES[f]} (${i + 1})">${f}<br>${i + 1}</button>`; }).join('')}</div>
-      <p class="mut sm" style="margin:-4px 0 10px">${(() => { const sk = selectedKeys(t), seg = sk || segmentKeys(t, A.cur); return sk ? `Moves the ${sk.length} selected keyframe${sk.length === 1 ? '' : 's'}` : seg.length === ks.length ? 'Changes the whole track' : `Moves this appearance only (frames ${seg[0].f}–${seg.at(-1).f})`; })()}. Drag keyframes on the timeline to move them too.</p>
+      <p class="mut sm" style="margin:-4px 0 10px">${(() => { const sk = selectedKeys(t), seg = sk || segmentKeys(t, A.cur); return sk ? `1–6 and R apply to the ${sk.length} selected keyframe${sk.length === 1 ? '' : 's'}` : seg.length === ks.length ? 'Changes the whole track' : `Moves this appearance only (frames ${seg[0].f}–${seg.at(-1).f})`; })()}. Drag keyframes on the timeline to move them too.</p>
       <div class="ed-row">
         <div class="mini" role="group" aria-label="Stickers as seen in the image; click to mark covered">${cols.map((c, k) => `<button data-occ="${k}" class="${occ.has(k) ? 'occ' : ''} ${chk?.[k] ? 'ck-' + chk[k].status : ''}" ${chk?.[k]?.det ? `data-det="${chk[k].det}"` : ''} style="background:${COLORS[c].hex};color:${COLORS[c].ink}" aria-pressed="${occ.has(k)}" title="${COLORS[c].name}${occ.has(k) ? ' (covered)' : ''}" ${at ? '' : 'disabled'}>${c}</button>`).join('')}</div>
         <div class="ed-actions">
@@ -1017,6 +1072,7 @@ function renderFaces() {
           <button class="btn sm danger" data-act="delTrack"><svg><use href="#i-trash"/></svg>Delete track</button>
         </div>
       </div>
+      ${(() => { const tw = twists(segmentKeys(t, A.cur)); return tw.length ? `<p class="ccheck bad" id="twistWarn"><b>Corners turned</b> · ${tw.length === 1 ? `The keyframes before and at frame ${tw[0]} list` : `${tw.length} pairs of keyframes (at frames ${tw.join(', ')}) list`} their corners from different corners of the face, so the stickers of one are drawn turned (red on the timeline). <button class="btn sm" data-act="lineup">Line up corners</button></p>` : ''; })()}
       ${sum ? `<p class="ccheck ${sum.cls}" id="colorCheck"><b>Color check</b> · ${esc(sum.text)}</p>` : ''}
       <p class="mut sm" style="margin:10px 0 0">${status}. Click a sticker to mark it covered by a finger.${checkOn ? ' Outer rings show the color the camera sees (V hides them).' : ''}</p>
     </div>`;
@@ -1099,7 +1155,7 @@ $('.ann-side').addEventListener('click', e => {
     const a = b.dataset.act;
     if (a === 'help') { e.preventDefault(); showHelp(); }
     if (a === 'rotL') rotate(-1); if (a === 'rotR') rotate(1); if (a === 'fill') fillFromImage();
-    if (a === 'addKey') addKey(); if (a === 'delKey') delKey(); if (a === 'delTrack') delTrack(); if (a === 'detect') detect();
+    if (a === 'addKey') addKey(); if (a === 'delKey') delKey(); if (a === 'delTrack') delTrack(); if (a === 'detect') detect(); if (a === 'lineup') lineUp();
     const o = A.orientDraft || A.labels.cube.orientation;
     if (a === 'solved') { snap('Set cube to solved'); A.labels.cube = { ...A.labels.cube, state: solved(o), source: 'solved', scramble: null, orientation: o }; changed(); }
     if (a === 'clear') { snap('Reset to centers only'); A.labels.cube = { ...A.labels.cube, state: centersOnly(o), source: 'manual', scramble: null, orientation: o }; changed(); }

@@ -14,7 +14,7 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   const face = Object.keys(truth[60]).find(k => [30, 60, 90].every(f => truth[f][k]?.nz > 0.5));
   const T60 = truth[60][face].corners, bad = T60.map((c, j) => j === 1 ? [c[0] + 0.02, c[1] - 0.015] : c);
   await p.evaluate(async ([st, face, keys]) => {
-    localStorage.removeItem('cubecam.quadZoom');
+    localStorage.removeItem('cubecam.quadZoom'); localStorage.removeItem('cubecam.quadInner');
     const recs = await (await navigator.storage.getDirectory()).getDirectoryHandle('recordings', { create: true });
     const d = await recs.getDirectoryHandle('quad', { create: true });
     const w = async (n, data) => { const x = await (await d.getFileHandle(n, { create: true })).createWritable(); await x.write(data); await x.close(); };
@@ -29,7 +29,7 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   const A = (fn, arg) => p.evaluate(fn, arg);
   const go = async f => { await p.fill('#tFrame', String(f)); await p.press('#tFrame', 'Enter'); await p.waitForTimeout(350); };
   const key = f => A(f => { const k = window.__ann.labels.tracks[0].keyframes.find(k => k.f === f); return k && { corners: k.corners, gap: !!k.gap }; }, f);
-  const tiles = () => A(() => { const q = window.__quadTiles(), r = document.querySelector('#annCanvas').getBoundingClientRect(); return { r: [r.left, r.top], vw: q.vw, vh: q.vh, tiles: q.tiles.map(T => ({ x: T.x, y: T.y, w: T.w, h: T.h, j: T.j, m: T.m, c: T.c, name: T.name })) }; });
+  const tiles = () => A(() => { const q = window.__quadTiles(), r = document.querySelector('#annCanvas').getBoundingClientRect(); return { r: [r.left, r.top], vw: q.vw, vh: q.vh, all: q.tiles.length, inner: q.tiles.filter(T => T.inner).map(T => ({ x: T.x, y: T.y, w: T.w, h: T.h, j: T.j, uv: T.uv, c: T.c })), tiles: q.tiles.filter(T => !T.inner).map(T => ({ x: T.x, y: T.y, w: T.w, h: T.h, j: T.j, m: T.m, c: T.c, name: T.name })) }; });
   const toScr = (Q, T, n) => [Q.r[0] + T.x + T.w / 2 + (n[0] * Q.vw - T.c[0]) * T.m, Q.r[1] + T.y + T.h / 2 + (n[1] * Q.vh - T.c[1]) * T.m];
   const px = (a, c) => Math.hypot((a[0] - c[0]) * 640, (a[1] - c[1]) * 360);
 
@@ -43,6 +43,16 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   check(Q.tiles[0].m / (await A(() => window.__ann.L.dw / 640)) > 3, `tiles are zoomed in (${(Q.tiles[0].m / (await A(() => window.__ann.L.dw / 640))).toFixed(1)}× the normal view)`);
   check(/Corner view/.test(await p.textContent('#modePill')), 'hint shown');
   await p.screenshot({ path: SP + '/q1_corner_view.png' });
+  // grid crossings: 4 more tiles between the corner tiles, centered on the inner grid points
+  check(Q.all === 8 && Q.inner.length === 4, `grid crossing tiles shown too (${Q.all} tiles)`);
+  const cx = Q.inner.map(t => t.x), corX = Q.tiles.map(t => t.x);
+  check(Math.min(...cx) > Math.min(...corX) && Math.max(...cx) < Math.max(...corX), 'grid crossings sit between the corner tiles');
+  const hom = (q, u, v) => { const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q, dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3, den = dx1 * dy2 - dx2 * dy1, g = (dx3 * dy2 - dx2 * dy3) / den, h = (dx1 * dy3 - dx3 * dy1) / den, w = g * u + h * v + 1; return [((x1 - x0 + g * x1) * u + (x3 - x0 + h * x3) * v + x0) / w, ((y1 - y0 + g * y1) * u + (y3 - y0 + h * y3) * v + y0) / w]; };
+  const kc = (await key(60)).corners.map(([x, y]) => [x * 640, y * 360]);
+  check(Q.inner.every(t => { const e = hom(kc, ...t.uv); return Math.hypot(e[0] - t.c[0], e[1] - t.c[1]) < 0.01; }) && new Set(Q.inner.map(t => t.uv.join())).size === 4, 'each crossing tile is centered on its grid point');
+  const k0 = JSON.stringify((await key(60)).corners);
+  const I0 = Q.inner[0]; await p.mouse.click(Q.r[0] + I0.x + I0.w / 2 + 10, Q.r[1] + I0.y + I0.h / 2 + 10); await p.waitForTimeout(100);
+  check(JSON.stringify((await key(60)).corners) === k0 && /follow the corners/.test(await p.textContent('#toasts')), 'clicking a crossing tile changes nothing and explains why');
   // click on the true position of the misplaced corner in its tile
   const T1 = Q.tiles.find(t => t.j === 1);
   await p.mouse.click(...toScr(Q, T1, T60[1])); await p.waitForTimeout(120);
@@ -68,6 +78,9 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   // frame stepping works in corner view
   await p.keyboard.press('d'); await p.waitForTimeout(250);
   check(await A(() => window.__ann.cur) === 46 && await A(() => window.__ann.quad), 'D steps frames without leaving the corner view');
+  await p.keyboard.press('i'); await p.waitForTimeout(80);
+  check((await tiles()).all === 4 && await A(() => localStorage.getItem('cubecam.quadInner')) === 'false', 'I hides the grid crossings (remembered)');
+  await p.keyboard.press('i'); await p.waitForTimeout(80);
   await p.keyboard.press('Escape'); await p.waitForTimeout(80);
   check(!(await A(() => window.__ann.quad)) && await A(() => !!window.__ann.sel), 'Esc leaves the corner view, the face stays selected');
 
