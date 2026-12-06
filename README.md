@@ -56,7 +56,10 @@ Vary one or two conditions per recording (lighting, room, background, distance, 
 
 ### Adding clips from YouTube or video files
 
-**Add video…** in the Library adds part of a YouTube video (or any site yt-dlp supports, or a video file on your computer) as a recording, to annotate it or to test the app on footage you didn't record. A web page can't download videos, so `tools/add_video.py` does it (the dialog links to it and writes the command for you):
+**Add video…** in the Library adds part of a YouTube video (or a video file or address) as a recording, to annotate it or to test the app on footage you didn't record. Two ways:
+
+- **Capture here** (no installs): paste the link and press Open, set Start and End (type the times, or play to the moment and press Now), then **Capture clip**. When the browser asks what to share, choose *this tab*. The player fills the window and plays the range while the app records it, cropped to the video, into a new recording (VP9 WebM, up to 1080p, the times in the original video kept per frame). A bigger window gives a sharper clip. YouTube may show its own buttons or an ad: frames where the video's time stands still are left out, but check the clip. Esc cancels and saves nothing. Needs desktop Chrome or Edge.
+- **Download with the script** (original quality, every frame): `tools/add_video.py` downloads the original video with yt-dlp; the dialog's second tab links to it and writes the command for you:
 
 ```bash
 python3 tools/add_video.py "https://www.youtube.com/watch?v=..." --start 1:23 --end 1:45 --dataset ~/CubeCam
@@ -82,6 +85,8 @@ Only add videos you may use: your own, videos whose licence allows it (e.g. Crea
    To hide a face by hand, put the playhead between two of its keyframes and press **G**: the face is unlabeled between them (on a keyframe, G hides the stretch before it). G inside a hidden stretch shows it again. The whole stretch between the two keyframes is hidden, so first add keyframes where the face actually leaves and comes back.
 8. **Cube state** tab: if the state wasn't known, paint the net, or select a face in the video and press **C** to read its colours. **C** only affects the current appearance of the face: if the face already has known colours it turns that appearance to match them (useful when the face comes back into view turned), and it fills only stickers that are still unknown. It never changes known colours; paint those in the net. The validator lists impossible pieces and parity problems.
 
+**Testing the tracker:** in the Details tab, **Test the tracker** measures it on the open recording. From every keyframe you placed by hand it follows the face to your next few hand keyframes and compares, and it also shows what plain interpolation would give at each of those keyframes if you had skipped it, so you can see whether tracking actually saves work. **Show** next to the largest errors goes to that frame and draws the tracker's corners (dashed magenta) over yours. **Download report** saves the numbers (corner positions and errors, no images; the recording's name only if you tick the box), so you can send a report without the video. `node tools/bench_tracker.cjs <dataset folder>` runs the same test on every recording in a dataset (needs Playwright).
+
 Every keyframe records where it came from (placed by you, detected or tracked), whether a tool's keyframe has been reviewed, and, if you corrected a tool's proposal, what the tool proposed, so the loader can measure how much editing each tool needed. To record who labeled what, enter your name or initials in the **Details** tab (optional). The Details tab also shows the active time spent labeling the recording (pauses over 20 s count as 20 s); the loader adds it up for the dataset. Labels save automatically. Every edit can be undone with the undo/redo arrows at the top right or Ctrl+Z / Ctrl+Shift+Z (⌘ on a Mac); undo jumps back to the frame where the edit was made and says what it reverted. Press **?** for all shortcuts.
 
 ## Files
@@ -97,6 +102,9 @@ js/recorder.js              camera → WebCodecs → WebM muxer → disk
 js/annotate.js              player, face tracks, timeline, cube state editor
 js/import.js                Import recordings from another dataset folder
 tools/add_video.py          add a clip from YouTube or a video file as a recording
+tools/bench_tracker.cjs     run the tracker test on a dataset folder
+js/addvideo.js, js/clip.js  Add video dialog; capturing a clip played in the page
+js/bench.js, js/trackrun.js tracker test; the tracking loop shared with T
 sw.js                       offline cache of the hosted app (service worker)
 js/detect.js                face detector (sticker colours → 3×3 grid → corners)
 js/tracker.js               face tracker (feature flow + alignment to the face's appearance)

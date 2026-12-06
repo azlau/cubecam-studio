@@ -46,7 +46,7 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   check(await p.evaluate(() => window.__ann.labels.tracks[0].keyframes.length > 1), 'the tracker runs on an added clip');
   // Add video dialog
   await p.click('#annBack'); await p.waitForSelector('#v-library:not([hidden])');
-  await p.click('#libAddVideo');
+  await p.evaluate(() => localStorage.removeItem('cubecam.addVideo')); await p.click('#libAddVideo'); await p.click('[data-mode="script"]');
   await p.fill('#avSrc', "https://youtu.be/xyz?si=1"); await p.fill('#avStart', '1:05'); await p.fill('#avEnd', '1:20'); await p.fill('#avName', "Tom's solve"); await p.fill('#avDs', '/home/me/CubeCam');
   const cmd = await p.locator('#avCmd').textContent();
   check(cmd === `python3 ./add_video.py 'https://youtu.be/xyz?si=1' --start '1:05' --end '1:20' --name 'Tom'\\''s solve' --dataset '/home/me/CubeCam'`, `dialog command: ${cmd}`);

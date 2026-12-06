@@ -277,3 +277,26 @@ dialog h3 { font-size: 17px; }
 .addv .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .addv-cmd { background: var(--bg, #0f1115); border: 1px solid rgba(255,255,255,.12); border-radius: 8px; padding: 10px 12px; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; word-break: break-all; user-select: all; margin: 6px 0 10px; }
 .tag.src { border-color: rgba(255,80,80,.5); }
+
+/* tracker test */
+.bench-t { width: 100%; border-collapse: collapse; font-size: 13px; margin: 8px 0 12px; }
+.bench-t th, .bench-t td { text-align: left; padding: 5px 8px; border-bottom: 1px solid rgba(255,255,255,.08); }
+.bench-t th { font-weight: 600; color: var(--mut, #9aa3b2); font-size: 12px; }
+.bench h4 { margin: 14px 0 4px; }
+.addv .seg { display: inline-flex; border: 1px solid rgba(255,255,255,.14); border-radius: 9px; padding: 2px; margin: 0 0 12px; }
+.addv .seg-b { background: none; border: 0; color: inherit; padding: 6px 12px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 13px; }
+.addv .seg-b[aria-pressed="true"] { background: rgba(91,140,255,.22); color: #fff; }
+.addv .row2 { grid-template-columns: 1fr auto; }
+.addv .row3 { display: grid; grid-template-columns: 1fr 1fr 1.4fr; gap: 10px; }
+.addv .row3 .row input { min-width: 0; flex: 1; }
+.av-stage { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 10px; overflow: hidden; display: grid; place-items: center; margin: 4px 0 10px; }
+.av-stage > iframe, .av-stage > video, .av-stage > div:not(.av-shield):not(.av-bar) { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.av-stage > video { object-fit: contain; }
+.av-stage > p { padding: 20px; text-align: center; position: relative; z-index: 1; }
+.av-shield { position: absolute; inset: 0; z-index: 2; cursor: wait; }
+.av-bar { position: fixed; z-index: 3; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 12px; align-items: center; background: rgba(15,17,21,.92); border: 1px solid rgba(255,255,255,.15); padding: 6px 8px 6px 14px; border-radius: 20px; font-size: 13px; }
+/* while capturing, the player fills the window (sharper capture); only the player is recorded, not the status bar */
+dialog.capturing { width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: #000; }
+dialog.capturing .addv > :not([data-pane="capture"]) { display: none; }
+dialog.capturing .addv > [data-pane="capture"]:not(:has(.av-stage)) { display: none; }
+dialog.capturing .av-stage { position: fixed; inset: 0; margin: auto; width: min(100vw, calc((100vh - 60px) * 16 / 9)); height: auto; border-radius: 0; }

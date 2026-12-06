@@ -4,8 +4,9 @@ import { store, LABELS_FORMAT } from './store.js';
 import { FACES, COLORS, COLOR_KEYS, FACE_NAMES, faceStickers, setFaceFromLocal, localToCanon, validate, solved, centersOnly, applyAlg, remapAlg, orientationText, DEFAULT_ORIENTATION, rgb2lab, dE, REF_LAB } from './cube.js';
 import { orientPicker } from './orient-ui.js';
 import { detectFaces } from './detect.js';
-import { pyramid, FaceTracker } from './tracker.js';
 import { FrameSource } from './framesrc.js';
+import { followFace, smoothPath, simplify } from './trackrun.js';
+import { benchmark, stretches, summaryText } from './bench.js';
 
 let opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), quadZ = prefs.get('quadZoom', 1), quadInner = prefs.get('quadInner', true), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
 const video = $('#annVideo'), cv = $('#annCanvas'), ctx = cv.getContext('2d'), stage = $('#annStage');
@@ -462,6 +463,15 @@ function render() {
     const occ = A.trk.path.at(-1)?.occ || [];
     occ.forEach(k => { const [x, y] = Hm((k % 3 + 0.5) / 3, (Math.floor(k / 3) + 0.5) / 3); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x - 6, y - 6); ctx.lineTo(x + 6, y + 6); ctx.moveTo(x + 6, y - 6); ctx.lineTo(x - 6, y + 6); ctx.stroke(); });
   }
+  if (A.ghost?.f === A.cur) { // tracker benchmark: where the tracker put the face on this frame
+    const S = A.ghost.corners.map(toScreen);
+    ctx.beginPath(); S.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath();
+    ctx.setLineDash([6, 4]); ctx.lineWidth = 2; ctx.strokeStyle = '#ff4fd8'; ctx.stroke(); ctx.setLineDash([]);
+    S.forEach(p => { ctx.beginPath(); ctx.arc(p[0], p[1], 3.5, 0, 7); ctx.fillStyle = '#ff4fd8'; ctx.fill(); });
+    ctx.font = '600 12px system-ui'; const bot = S.reduce((m, p) => p[1] > m[1] ? p : m, S[0]), tw = ctx.measureText(A.ghost.label).width;
+    const lx = clamp(bot[0] - tw / 2 - 8, 4, W - tw - 20), ly = clamp(bot[1] + 10, 4, H - 24);
+    ctx.fillStyle = '#ff4fd8'; roundRect(lx, ly, tw + 16, 22, 11); ctx.fill(); ctx.fillStyle = '#1a0016'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(A.ghost.label, lx + 8, ly + 11.5);
+  }
   if (A.trk) { /* no magnifier or corner view while tracking: they read the paused video */ }
   else if (A.quad) drawQuad(W, H); else drawLoupe(W, H);
   const mp = $('#modePill');
@@ -759,7 +769,6 @@ function addFace(corners, face, rot, src = 'human', reviewed = true) {
 // turns too far, reaches another keyframe of the face, or the video ends (Esc stops it). The followed path becomes as
 // few keyframes as reproduce it within about a pixel, marked src 'track' and not reviewed; existing keyframes are
 // never changed. Stickers a finger covers are marked covered. The whole run is one undo step.
-const TRACK_TOL = 1; // px of the full-size video
 async function runTrack(dir) {
   if (!A || A.trk) return;
   const t = selTrack(); if (!t) return toast('Select a face first, then press T to track it.');
@@ -775,21 +784,17 @@ async function runTrack(dir) {
   const a = A;
   try {
     a.src ||= await FrameSource.open(a.file, a.frames);
-    let tracker = null, sz = null, occ = new Set(at.occ), last = performance.now();
-    const occ0 = new Set(at.occ); // covered at the start: the template shows the cover, so these are left as they are
-    for await (const fr of a.src.frames(f0, dir, { end: limit })) {
-      if (trk.stop || A !== a) { fr.bmp.close(); break; }
-      const P = pyramid(fr.gray, fr.w, fr.h); sz = [fr.w, fr.h];
-      const px = c => c.map(([x, y]) => [x * fr.w - 0.5, y * fr.h - 0.5]); // labels: pixel edges; tracker: pixel centers
-      if (!tracker) { tracker = new FaceTracker(P, px(at.corners)); trk.path.push({ f: fr.i, corners: at.corners.map(q => q.slice()), occ: [...occ] }); fr.bmp.close(); continue; }
-      const r = tracker.step(P);
-      const edge = r.q && r.q.some(([x, y]) => x < -0.5 || y < -0.5 || x > fr.w - 0.5 || y > fr.h - 0.5);
-      if (!r.q || edge) { trk.reason = edge ? 'the face reached the edge of the image' : r.lost; fr.bmp.close(); break; }
-      for (let k = 0; k < 9; k++) if (!occ0.has(k)) { if (r.cells[k] > 0.9) occ.add(k); else if (r.cells[k] < 0.6) occ.delete(k); } // hysteresis
-      trk.path.push({ f: fr.i, corners: r.q.map(([x, y]) => [(x + 0.5) / fr.w, (y + 0.5) / fr.h]), occ: [...occ].sort((x, y) => x - y) });
-      trk.bmp?.close(); trk.bmp = fr.bmp; trk.q = trk.path.at(-1).corners; A.cur = fr.i;
-      if (performance.now() - last > 30) { updateTransport(); drawTimeline(); requestRender(); await new Promise(r2 => setTimeout(r2)); last = performance.now(); }
-    }
+    let last = performance.now();
+    const res = await followFace(a.src, { f0, corners: at.corners, occ: at.occ, dir, end: limit }, {
+      stop: () => trk.stop || A !== a,
+      onFrame: async (p, bmp) => {
+        trk.path.push(p);
+        if (!bmp) return;
+        trk.bmp?.close(); trk.bmp = bmp; trk.q = p.corners; A.cur = p.f;
+        if (performance.now() - last > 30) { updateTransport(); drawTimeline(); requestRender(); await new Promise(r2 => setTimeout(r2)); last = performance.now(); }
+      },
+    });
+    trk.reason = res.reason || '';
     if (!trk.reason) trk.reason = trk.stop ? 'stopped' : next ? `it reached the ${dir > 0 ? 'next' : 'previous'} keyframe (frame ${next.f})` : `it reached the ${dir > 0 ? 'end' : 'start'} of the video`;
   } catch (e) { trk.reason = 'error'; toast('Tracking failed: ' + e.message, 'error'); }
   finally {
@@ -797,39 +802,6 @@ async function runTrack(dir) {
     if (A === a) { a.trk = null; applyTrack(trk, next, limit); }
     resolve();
   }
-}
-// Removes frame-to-frame jitter from the followed path: a local quadratic fit over 7 frames (centered, so it does not
-// lag behind the motion). The starting pose stays exactly as it was.
-function smoothPath(path, h = 3) {
-  const n = path.length, out = path.map(p => ({ ...p, corners: p.corners.map(c => c.slice()) }));
-  for (let i = 1; i < n; i++) {
-    const a = Math.max(0, i - h), b = Math.min(n - 1, i + h);
-    if (b - a < 2) continue;
-    // least squares fit of c(t) = c0 + c1 t + c2 t² with t = frame offset; the value at t = 0 is c0
-    const M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], ts = [];
-    for (let j = a; j <= b; j++) { const t = path[j].f - path[i].f, v = [1, t, t * t]; ts.push(v); for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) M[r][c] += v[r] * v[c]; }
-    const inv = inv3(M); if (!inv) continue;
-    const w = ts.map(v => inv[0][0] * v[0] + inv[0][1] * v[1] + inv[0][2] * v[2]); // weights giving c0
-    for (let k = 0; k < 4; k++) for (let d = 0; d < 2; d++) out[i].corners[k][d] = w.reduce((s, wj, j) => s + wj * path[a + j].corners[k][d], 0);
-  }
-  return out;
-}
-function inv3(m) {
-  const [[a, b, c], [d, e, f], [g, h, i]] = m, A = e * i - f * h, B = f * g - d * i, C = d * h - e * g, det = a * A + b * B + c * C;
-  if (Math.abs(det) < 1e-12) return null;
-  return [[A, c * h - b * i, b * f - c * e], [B, a * i - c * g, c * d - a * f], [C, b * g - a * h, a * e - b * d]].map(r => r.map(v => v / det));
-}
-// Keeps the fewest frames of the path that reproduce it within TRACK_TOL by linear interpolation (and every frame where
-// the covered stickers change, since covers hold until the next keyframe).
-function simplify(path, vw, vh) {
-  const keep = new Set([0, path.length - 1]);
-  path.forEach((p, i) => { if (i && p.occ.join() !== path[i - 1].occ.join()) keep.add(i); });
-  const dev = (i, j, k) => { const u = (path[k].f - path[i].f) / (path[j].f - path[i].f);
-    return Math.max(...path[k].corners.map((c, n) => { const a = path[i].corners[n], b = path[j].corners[n]; return Math.hypot((a[0] + (b[0] - a[0]) * u - c[0]) * vw, (a[1] + (b[1] - a[1]) * u - c[1]) * vh); })); };
-  const split = (i, j) => { let m = -1, md = TRACK_TOL; for (let k = i + 1; k < j; k++) { const d = dev(i, j, k); if (d > md) { md = d; m = k; } } if (m > 0) { keep.add(m); split(i, m); split(m, j); } };
-  const idx = [...keep].sort((a, b) => a - b);
-  for (let n = 1; n < idx.length; n++) split(idx[n - 1], idx[n]);
-  return [...keep].sort((a, b) => a - b).map(i => path[i]);
 }
 function applyTrack(trk, next, limit) {
   const { t, dir, f0 } = trk, path = trk.path;
@@ -841,7 +813,7 @@ function applyTrack(trk, next, limit) {
   // the next keyframe anchors the end if the path reached it and lines up with it (connects the two)
   const pe = path.at(-1).corners, size = Math.hypot((pe[0][0] - pe[2][0]) * vw, (pe[0][1] - pe[2][1]) * vh);
   const reached = next && endF === limit, close = reached && Math.max(...next.corners.map((c, n) => Math.hypot((c[0] - pe[n][0]) * vw, (c[1] - pe[n][1]) * vh))) < Math.max(3, 0.05 * size);
-  const keep = simplify(ordered, vw, vh);
+  const keep = simplify(ordered, vw, vh, 1);
   snap(`Track ${FACE_NAMES[t.face]} face ${dir > 0 ? 'forward' : 'backward'}`);
   const ks = t.keyframes, startKey = ks.find(k => k.f === f0), wasGap = dir < 0 && !!startKey?.gap;
   const added = [];
@@ -860,6 +832,62 @@ function applyTrack(trk, next, limit) {
   toast(`Tracked the ${FACE_NAMES[t.face]} face over ${path.length - 1} frame${path.length > 2 ? 's' : ''} (to frame ${endF}): ${added.length} keyframe${added.length === 1 ? '' : 's'}, not reviewed yet. ${why}`, 'ok');
 }
 function stopTrack() { if (A?.trk) A.trk.stop = true; }
+
+/* ================= tracker benchmark ================= */
+const benchCount = () => A.labels.tracks.reduce((s, t) => s + stretches(t).reduce((x, S) => x + S.length - 1, 0), 0);
+const APP_VERSION = new URL(import.meta.url).searchParams.get('v') || 'local';
+async function runBench() {
+  if (!A || A.trk || A.bench) return;
+  if (!benchCount()) return toast('The tracker test needs a face with at least two keyframes placed by hand in one visible stretch.');
+  video.pause();
+  const d = $('#dlg'), a = A, b = A.bench = { stop: false };
+  d.className = ''; d.innerHTML = `<form method="dialog"><h3>Testing the tracker…</h3><p class="mut sm" id="bnProg">Starting…</p><progress id="bnBar" max="1" value="0" style="width:100%"></progress>
+    <div class="dlg-actions"><button class="btn" value="cancel">Stop</button></div></form>`;
+  d.onclose = () => { b.stop = true; }; d.showModal();
+  try {
+    a.src ||= await FrameSource.open(a.file, a.frames);
+    const rep = await benchmark({ file: a.file, frames: a.frames, labels: a.labels, meta: a.meta }, a.src, { appVersion: APP_VERSION }, {
+      stop: () => b.stop || A !== a,
+      onProgress: ({ run, runs, face, f }) => { if (!$('#bnProg')) return; $('#bnProg').textContent = `Run ${run} of ${runs}: ${FACE_NAMES[face]} face from frame ${f}`; $('#bnBar').value = run / runs; },
+    });
+    if (A !== a) return;
+    a.benchRep = rep; d.onclose = null;
+    if (!rep.runs.length) { d.close(); return toast('Stopped before the first run finished.'); }
+    showBench(); renderSide();
+  } catch (e) { d.onclose = null; d.close(); toast('Tracker test failed: ' + e.message, 'error'); }
+  finally { if (A === a) a.bench = null; }
+}
+function showBench() {
+  const rep = A?.benchRep; if (!rep) return;
+  const s = rep.summary, pct = x => x == null ? '–' : Math.round(x * 100) + '%', d = $('#dlg');
+  const worst = rep.rows.filter(r => r.reached).sort((x, y) => y.err - x.err).slice(0, 10);
+  d.className = 'wide';
+  d.innerHTML = `<form method="dialog" class="bench"><h3>Tracker test${rep.complete ? '' : ' (stopped early)'}</h3>
+    <p class="sm">From ${s.runs} hand keyframes the tracker reached ${s.reached} of ${s.truth_frames} later hand keyframes. Corner error is the largest of the 4 corners, in video pixels.
+      Median <b>${s.tracker_median ?? '–'} px</b>; interpolation with that keyframe skipped: median <b>${s.interp_median ?? '–'} px</b>; tracker better on ${pct(s.better_than_interp)} of keyframes. ${rep.timing.ms_per_frame ?? '–'} ms per frame.</p>
+    <table class="bench-t"><thead><tr><th>Frames from start</th><th>Keyframes</th><th>Reached</th><th>Median</th><th>90%</th><th>Interpolation median</th><th>Tracker better</th></tr></thead>
+      <tbody>${s.by_distance.map(r => `<tr><td>${r.frames}</td><td>${r.n}</td><td>${r.reached}</td><td>${r.median ?? '–'}</td><td>${r.p90 ?? '–'}</td><td>${r.interp_median ?? '–'}</td><td>${pct(r.better_than_interp)}</td></tr>`).join('')}</tbody></table>
+    <p class="sm">Within 1 / 2 / 4 / 8 px: ${[1, 2, 4, 8].map(px => pct(s.within_px[px])).join(' / ')}. Stopped before the target: ${s.stopped_early} of ${s.runs}${Object.keys(s.stop_reasons).length ? ` (${Object.entries(s.stop_reasons).map(([k, n]) => `${esc(k)}: ${n}`).join('; ')})` : ''}.</p>
+    ${worst.length ? `<h4>Largest errors</h4><p class="mut sm">Show goes to the frame and draws the tracker's corners (dashed magenta) over your keyframe.</p>
+    <table class="bench-t"><thead><tr><th>Face</th><th>Frame</th><th>Tracked from</th><th>Error</th><th>Interpolation</th><th></th></tr></thead><tbody>
+      ${worst.map((r, i) => `<tr><td>${FACE_NAMES[r.face]}</td><td>${r.f}</td><td>${r.start}</td><td>${r.err} px</td><td>${r.interp ?? '–'}${r.interp != null ? ' px' : ''}</td><td><button class="btn sm" data-worst="${i}">Show</button></td></tr>`).join('')}</tbody></table>` : ''}
+    <label class="check sm"><input type="checkbox" id="bnName"> Include the recording's name and source link in the report</label>
+    <div class="dlg-actions"><button class="btn" id="bnCopy" value="">Copy summary</button><button class="btn" id="bnDl" value="">Download report</button><button class="btn primary" value="ok">Close</button></div></form>`;
+  const out = () => { const r = { ...rep }; if (!$('#bnName').checked) return r; r.recording = { ...r.recording, id: A.id, name: A.meta.name || null, source: A.meta.source ? { ...r.recording.source, url: A.meta.source.url } : r.recording.source }; return r; };
+  $('#bnCopy').onclick = async e => { e.preventDefault(); try { await navigator.clipboard.writeText(summaryText(rep)); toast('Summary copied.', 'ok'); } catch { toast('Could not copy.', 'error'); } };
+  $('#bnDl').onclick = e => {
+    e.preventDefault();
+    const url = URL.createObjectURL(new Blob([JSON.stringify(out(), null, 1)], { type: 'application/json' })), l = document.createElement('a');
+    l.href = url; l.download = `tracker-test-${rep.created.slice(0, 19).replace(/[-:]/g, '').replace('T', '_')}.json`; document.body.append(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  d.querySelectorAll('[data-worst]').forEach(btn => btn.onclick = e => {
+    e.preventDefault(); const r = worst[+btn.dataset.worst]; d.close();
+    const t = A.labels.tracks.find(x => x.face === r.face); if (t) A.sel = t.id;
+    A.ghost = { f: r.f, corners: r.pred, label: `tracker from frame ${r.start}: ${r.err} px off` }; seek(r.f); renderSide();
+  });
+  d.onclose = () => { d.className = ''; };
+  if (!d.open) d.showModal();
+}
 
 /* ================= automatic face detection ================= */
 // S finds faces on the displayed frame and shows them as proposals; clicking one accepts it (Enter: all).
@@ -1214,7 +1242,7 @@ function bindKeys() {
       z: zoomToFace, Z: zoomToFace, l: toggleLoupe, L: toggleLoupe, v: toggleCheck, V: toggleCheck,
       n: startNew, N: startNew, s: detect, S: detect, Enter: () => props()?.length && accept(props().slice()),
       q: toggleQuad, Q: toggleQuad, i: toggleInner, I: toggleInner,
-      Escape: () => A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
+      Escape: () => A.ghost ? (A.ghost = null, requestRender()) : A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
       r: () => rotate(1), R: () => rotate(-1), t: () => runTrack(1), T: () => runTrack(-1), k: addKey, K: addKey, g: toggleGap, G: toggleGap,
       Delete: () => e.shiftKey ? delTrack() : delKey(), Backspace: () => e.shiftKey ? delTrack() : delKey(),
       '[': () => jumpKey(-1), ']': () => jumpKey(1), Tab: cycleTrack, f: fit, F: fit, c: fillFromImage, '?': showHelp,
@@ -1348,6 +1376,9 @@ function renderDetails() {
     ${m.source ? sourceSection(m.source) : ''}
     <div class="sec"><h3>Labeling time</h3><p id="annTime">${fmtActive(A.time.active_s)}</p>
       <p class="mut sm" style="margin:-4px 0 0">Active time spent labeling this recording, all sessions together. Pauses longer than ${IDLE_CAP} seconds count as ${IDLE_CAP} seconds, so breaks barely count.${Object.keys(A.time.by).length > 1 ? ` By person: ${Object.entries(A.time.by).map(([k, s]) => `${esc(k)} ${fmtActive(s)}`).join(', ')}.` : ''}</p></div>
+    <div class="sec"><h3>Tracker test</h3>
+      <p class="mut sm" style="margin:0 0 8px">Measures the tracker (T) on this recording: from each keyframe you placed by hand, it follows the face to your next keyframes and compares. The report holds numbers only, no images, so you can send it without the video.${benchCount() ? ` ${benchCount()} runs.` : ' Needs a face with at least two hand-placed keyframes in one visible stretch.'}</p>
+      <div class="row"><button class="btn sm" data-act="bench" ${benchCount() ? '' : 'disabled'}>Test the tracker</button>${A.benchRep ? '<button class="btn sm" data-act="benchShow">Last result</button>' : ''}</div></div>
     <div class="sec"><h3>Annotator</h3>
       <label class="field"><span>Your name or initials (optional)</span><input id="annotatorName" value="${esc(annotator())}" placeholder="e.g. AL" maxlength="60"></label>
       <p class="mut sm" style="margin:-4px 0 0">Saved on this computer and written into the labels of keyframes you add or change, so labels from several people can be told apart. Leave empty to record no name.</p></div>
@@ -1377,6 +1408,7 @@ $('.ann-side').addEventListener('click', e => {
     const a = b.dataset.act;
     if (a === 'help') { e.preventDefault(); showHelp(); }
     if (a === 'rotL') rotate(-1); if (a === 'rotR') rotate(1); if (a === 'fill') fillFromImage();
+    if (a === 'bench') runBench(); if (a === 'benchShow') showBench();
     if (a === 'addKey') addKey(); if (a === 'delKey') delKey(); if (a === 'delTrack') delTrack(); if (a === 'detect') detect(); if (a === 'lineup') lineUp();
     const o = A.orientDraft || A.labels.cube.orientation;
     if (a === 'solved') { snap('Set cube to solved'); A.labels.cube = { ...A.labels.cube, state: solved(o), source: 'solved', scramble: null, orientation: o }; changed(); }

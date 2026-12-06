@@ -7,7 +7,8 @@ Ideas that have been discussed but not built yet, roughly in the planned order.
 ### Face tracker
 Follow a labeled face from frame to frame so fewer keyframes need to be placed by hand.
 - Done: T / Shift+T in the annotator (see the README). On the synthetic test video: corners within 1.3–1.7 px on average (max 4.5 px, the video is drawn without anti-aliasing), about one keyframe per 4 frames, ~45 ms per frame.
-- Next: try it on real recordings and tune the stopping thresholds; a "track all visible faces" command; tracking in a background worker so the page stays responsive on long videos.
+- Benchmark: Details → Test the tracker (or `node tools/bench_tracker.cjs <dataset>`) measures it against hand keyframes and against interpolation. On the synthetic video it is not yet better than interpolating keyframes 12 frames apart (median 1.7 vs 1.6 px), and it pulls a side inward when a hand covers a column of stickers.
+- Next: fix the covered-column failure, then tune on real recordings with the benchmark; a "track all visible faces" command; tracking in a background worker so the page stays responsive on long videos.
 
 ### Corner renumbering and an "up" arrow
 When the cube turns out of view and comes back, the face's corners may be listed from a different image corner.

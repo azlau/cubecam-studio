@@ -225,8 +225,11 @@
 <!-- Every deploy replaces __VERSION__ with the commit, so browsers fetch new code instead of a cached copy. -->
 <script type="importmap">
 { "imports": {
+    "./js/addvideo.js": "./js/addvideo.js?v=__VERSION__",
     "./js/annotate.js": "./js/annotate.js?v=__VERSION__",
     "./js/app.js": "./js/app.js?v=__VERSION__",
+    "./js/bench.js": "./js/bench.js?v=__VERSION__",
+    "./js/clip.js": "./js/clip.js?v=__VERSION__",
     "./js/cube.js": "./js/cube.js?v=__VERSION__",
     "./js/detect.js": "./js/detect.js?v=__VERSION__",
     "./js/framesrc.js": "./js/framesrc.js?v=__VERSION__",
@@ -235,6 +238,7 @@
     "./js/recorder.js": "./js/recorder.js?v=__VERSION__",
     "./js/store.js": "./js/store.js?v=__VERSION__",
     "./js/tracker.js": "./js/tracker.js?v=__VERSION__",
+    "./js/trackrun.js": "./js/trackrun.js?v=__VERSION__",
     "./js/util.js": "./js/util.js?v=__VERSION__",
     "./vendor/webm-muxer.mjs": "./vendor/webm-muxer.mjs?v=__VERSION__"
 } }

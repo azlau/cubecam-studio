@@ -1,0 +1,52 @@
+// Tracker test (benchmark) in the annotator, on the synthetic video with true corners as hand keyframes every 6 frames.
+// Checks the numbers are sane, the report has no name by default, and "Show" draws the tracker's corners on the frame.
+const { chromium } = require('playwright');
+const fs = require('fs');
+const SP = require('path').join(__dirname, 'fixtures');
+const truth = JSON.parse(fs.readFileSync(SP + '/truth.json'));
+const { state: STATE } = JSON.parse(fs.readFileSync(SP + '/state.json'));
+let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m}`); if (!c) fails++; };
+const keys = (face, a, b, step) => { const ks = []; for (let f = a; f <= b; f += step) ks.push({ f, corners: truth[f][face].corners, occluded: [], src: 'human' }); return ks; };
+(async () => {
+  const b = await chromium.launch();
+  const ctx = await b.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true }), p = await ctx.newPage();
+  const errs = []; p.on('pageerror', e => errs.push(e.message));
+  await p.route('**/__test/t.webm', r => r.fulfill({ body: fs.readFileSync(SP + '/test.webm'), contentType: 'video/webm' }));
+  await p.goto('http://127.0.0.1:8765/?storage=opfs'); await p.waitForSelector('#v-library:not([hidden])');
+  const tracks = [{ id: 'f', face: 'F', rot: 0, keyframes: keys('F', 0, 120, 6) }, { id: 'u', face: 'U', rot: 0, keyframes: [...keys('U', 10, 100, 6), { f: 103, corners: truth[103].U.corners, occluded: [], src: 'track', reviewed: false }] }];
+  await p.evaluate(async ([st, tracks]) => {
+    const recs = await (await navigator.storage.getDirectory()).getDirectoryHandle('recordings', { create: true }), d = await recs.getDirectoryHandle('bench', { create: true });
+    const w = async (n, data) => { const x = await (await d.getFileHandle(n, { create: true })).createWritable(); await x.write(data); await x.close(); };
+    await w('video.webm', await (await fetch('/__test/t.webm')).blob());
+    await w('frames.json', JSON.stringify({ count: 180, timestamps_us: Array.from({ length: 180 }, (_, i) => Math.round(i * 1e6 / 30)) }));
+    await w('meta.json', JSON.stringify({ id: 'bench', name: 'Private name', created: '2026-12-06T12:00:00Z', video: { width: 640, height: 360, fps_nominal: 30 }, conditions: { lighting: 'Desk lamp', location: 'My bedroom', notes: 'secret' } }));
+    await w('labels.json', JSON.stringify({ cube: { state: st, source: 'scramble' }, tracks }));
+  }, [STATE, tracks]);
+  await p.reload(); await p.waitForSelector('.rcard'); await p.click('[data-open="bench"]');
+  await p.waitForFunction(() => window.__ann?.id === 'bench' && document.querySelector('#annVideo').readyState >= 2);
+  await p.click('.ann-side .tabs button[data-tab="details"]');
+  const t0 = Date.now();
+  await p.click('[data-act="bench"]');
+  await p.waitForSelector('#dlg .bench', { timeout: 120000 });
+  const rep = await p.evaluate(() => window.__ann.benchRep);
+  const s = rep.summary; console.log('   ', JSON.stringify(s.by_distance), `${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  check(rep.runs.length === 20 + 15 && rep.complete, `one run per hand keyframe with a later one (${rep.runs.length}); the unreviewed tracked keyframe is not ground truth`);
+  check(s.reached > 100 && s.tracker_median < 2.5 && s.by_distance[1].n > 50 && s.by_distance[1].median < 2.5, `tracker median ${s.tracker_median} px over ${s.reached} keyframes (6–15 frames: ${s.by_distance[1].median} px)`);
+  check(s.interp_median > 0 && s.better_than_interp != null, `interpolation baseline measured: median ${s.interp_median} px, tracker better on ${Math.round(s.better_than_interp * 100)}%`);
+  const row = rep.rows.find(r => r.reached);
+  check(row.diag && typeof row.diag.ncc === 'number' && row.pred.length === 4 && row.d.length === 4 && row.size > 50, 'rows carry predicted corners, per-corner errors, face size and tracker diagnostics');
+  const dl = p.waitForEvent('download'); await p.click('#bnDl'); const file = await (await dl).path(), json = fs.readFileSync(file, 'utf8');
+  check(!/Private name|bedroom|secret|"bench"/.test(json) && JSON.parse(json).format === 'cubecam-tracker-bench', 'downloaded report has no name, location or notes by default');
+  await p.check('#bnName'); const dl2 = p.waitForEvent('download'); await p.click('#bnDl');
+  check(fs.readFileSync(await (await dl2).path(), 'utf8').includes('Private name'), 'the name is included only when ticked');
+  await p.screenshot({ path: SP + '/b1_bench.png' });
+  await p.click('[data-worst="0"]'); await p.waitForTimeout(400);
+  const g = await p.evaluate(() => ({ ghost: window.__ann.ghost, cur: window.__ann.cur }));
+  check(g.ghost && g.ghost.f === g.cur, `Show jumps to frame ${g.cur} and draws the tracker's corners`);
+  await p.screenshot({ path: SP + '/b2_bench_show.png' });
+  await p.keyboard.press('Escape'); check(await p.evaluate(() => !window.__ann.ghost), 'Esc hides them');
+  check(await p.locator('[data-act="benchShow"]').count() === 1, 'Details offers the last result again');
+  check(!errs.length, `no page errors${errs.length ? ': ' + errs.join(' | ') : ''}`);
+  await b.close();
+  console.log(fails ? `${fails} FAILURES` : 'ALL CHECKS PASSED'); process.exit(fails ? 1 : 0);
+})();

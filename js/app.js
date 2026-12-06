@@ -7,6 +7,7 @@ import { orientPicker } from './orient-ui.js';
 { const v = $('#appVer'); v.textContent = v.textContent.startsWith('__') ? 'Version: local copy' : `Version ${v.textContent}`; }
 import { initAnnotator, openAnnotator, closeAnnotator } from './annotate.js';
 import { importFrom, importSummary } from './import.js';
+import { addVideoDialog } from './addvideo.js';
 
 export const LIGHTING = ['Daylight (window)', 'Overhead room light', 'Desk lamp', 'Mixed', 'Dim / evening', 'Backlit (window behind)'];
 export const DIRECTION = ['Front', 'Side', 'Above', 'Behind', 'Even / diffuse'];
@@ -75,39 +76,8 @@ $('#libImport').onclick = async () => {
   runImportFrom(src);
 };
 
-/* ---------------- add a video clip (YouTube or a file) ---------------- */
-// A web page cannot download from YouTube, so the clip is fetched and converted by tools/add_video.py (yt-dlp + ffmpeg)
-// straight into the dataset folder. This dialog writes the command for it.
-const shq = (s, win) => win ? `"${String(s).replace(/"/g, '\\"')}"` : `'${String(s).replace(/'/g, `'\\''`)}'`;
-export function addVideoCommand({ src, start, end, name, license, dataset }, win = false) {
-  const py = win ? 'python' : 'python3', tool = win ? 'add_video.py' : './add_video.py';
-  return [py, tool, shq(src || 'URL', win), start && `--start ${shq(start, win)}`, end && `--end ${shq(end, win)}`,
-    name && `--name ${shq(name, win)}`, license && `--license ${shq(license, win)}`, `--dataset ${shq(dataset || 'PATH/TO/DATASET', win)}`].filter(Boolean).join(' ');
-}
-function addVideoDialog() {
-  const d = $('#dlg'), win = /Win/.test(navigator.platform), last = prefs.get('addVideo', {});
-  const ds = last.dataset || (store.root?.name ? (win ? `C:\\Users\\you\\${store.root.name}` : `~/${store.root.name}`) : '');
-  d.className = 'wide';
-  d.innerHTML = `<form method="dialog" class="addv"><h3>Add a video clip</h3>
-    <p class="mut sm">Add part of a YouTube video (or a video file) to this dataset as a recording, to annotate it or to test the app with. A web page cannot download videos, so a small script does it on your computer: it downloads only the part you choose, converts it to the format the app records in, and saves it in the dataset folder.</p>
-    <label class="field"><span>YouTube link or video file</span><input id="avSrc" placeholder="https://www.youtube.com/watch?v=…" value=""></label>
-    <div class="row2"><label class="field"><span>Start</span><input id="avStart" placeholder="1:23 (optional)"></label><label class="field"><span>End</span><input id="avEnd" placeholder="1:45 (optional)"></label></div>
-    <label class="field"><span>Name (optional, default: the video title)</span><input id="avName"></label>
-    <label class="field"><span>Licence (optional, YouTube's is read from the page)</span><input id="avLic" placeholder="e.g. CC BY, own video, permission from the owner"></label>
-    <label class="field"><span>Path of this dataset folder (“${esc(store.root?.name || 'dataset')}”) on your computer</span><input id="avDs" value="${esc(ds)}"></label>
-    <p class="sm"><b>Run this</b> in a terminal, in the folder where you saved <a href="tools/add_video.py" download>add_video.py</a>:</p>
-    <pre class="addv-cmd" id="avCmd"></pre>
-    <p class="mut sm">Needs Python 3, <a href="https://ffmpeg.org/download.html" target="_blank" rel="noopener">ffmpeg</a> and yt-dlp (<code>pip install yt-dlp</code>). Then press Refresh: the clip appears in the Library with its source link and licence in the Details tab.
-    Only add videos you may use: your own, ones with a licence that allows it (e.g. Creative Commons), or with the owner's permission. YouTube's terms do not allow downloading other people's videos without permission.</p>
-    <div class="dlg-actions"><button class="btn" id="avCopy" value="">Copy command</button><button value="cancel" class="btn">Close</button><button value="ok" class="btn primary" id="avDone">Refresh Library</button></div></form>`;
-  const vals = () => ({ src: $('#avSrc').value.trim(), start: $('#avStart').value.trim(), end: $('#avEnd').value.trim(), name: $('#avName').value.trim(), license: $('#avLic').value.trim(), dataset: $('#avDs').value.trim() });
-  const upd = () => { $('#avCmd').textContent = addVideoCommand(vals(), win); prefs.set('addVideo', { dataset: vals().dataset }); };
-  d.querySelectorAll('input').forEach(i => i.addEventListener('input', upd)); upd();
-  $('#avCopy').onclick = async e => { e.preventDefault(); try { await navigator.clipboard.writeText($('#avCmd').textContent); toast('Command copied.', 'ok'); } catch { toast('Could not copy: select the command and copy it.', 'error'); } };
-  d.onclose = () => { d.className = ''; if (d.returnValue === 'ok') renderLibrary(); };
-  d.showModal(); $('#avSrc').focus();
-}
-$('#libAddVideo').onclick = addVideoDialog;
+/* ---------------- add a video clip (YouTube or a file): js/addvideo.js ---------------- */
+$('#libAddVideo').onclick = () => addVideoDialog({ onAdded: () => renderLibrary() });
 
 /* ---------------- offline app: service worker, updates, install ---------------- */
 // The hosted app caches itself so it opens without internet. A local copy (start scripts) is not cached:

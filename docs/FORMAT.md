@@ -76,7 +76,7 @@ Clips added with `tools/add_video.py` have no `camera` details or `clock`, `app`
             "added": "2026-12-06T15:04:05+00:00" }
 ```
 
-`kind` is `url` or `file` (then `url`, `site`, `video_id` and `channel` are null and `title` is the file name). `start_s`/`end_s` are the clip's range in the original video (null: from the start / to the end). Frame 0 of the clip is the frame at `start_s`.
+`kind` is `url` or `file` (then `url`, `site`, `video_id` and `channel` are null and `title` is the file name). Clips captured in the app (Add video → Capture here) have `"method": "capture"`, `app` `"CubeCam Studio (clip capture)"`, and their `frames.json` also has `source_time_s`: for every frame, the time it showed in the original video (YouTube reports this coarsely, so treat it as approximate there). `start_s`/`end_s` are the clip's range in the original video (null: from the start / to the end). Frame 0 of the clip is the frame at `start_s`.
 
 `clock` holds the offsets used to put camera and microphone timestamps on one clock (`performance.now()`). They are recorded so audio/video alignment can be corrected later if needed.
 
