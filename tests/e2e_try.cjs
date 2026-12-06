@@ -30,7 +30,7 @@ const URL0 = 'http://127.0.0.1:8765/';
   check(/Not saved/.test(await p.textContent('#saveState')), `save state says it is not saved ("${await p.textContent('#saveState')}")`);
   // ---- Detect, then Accept all (buttons, no keyboard) ----
   await p.fill('#tFrame', '60'); await p.press('#tFrame', 'Enter'); await p.waitForTimeout(500);
-  await p.click('#tDetect'); await p.waitForTimeout(300);
+  await p.click('#tDetect'); await p.waitForFunction(() => window.__ann.props?.f === window.__ann.cur, null, { timeout: 20000 }).catch(() => {});
   const np = await p.evaluate(() => window.__ann.props?.list.length || 0);
   check(np >= 2 && await p.isVisible('#modePill [data-pact=all]'), `Detect finds the faces (${np}) and shows Accept all / Dismiss buttons`);
   await p.click('#modePill [data-pact=all]'); await p.waitForTimeout(300);
@@ -66,7 +66,7 @@ const URL0 = 'http://127.0.0.1:8765/';
   check(rec.n > 30 && rec.size > 10000 && head === '1a45dfa3', `recording into memory gives a WebM with frame times (${rec.n} frames, ${rec.size} bytes)`);
   // tracking works on it (it is WebM): detect + accept at frame 5, track to frame 12
   await p.fill('#tFrame', '5'); await p.press('#tFrame', 'Enter'); await p.waitForTimeout(400);
-  await p.click('#tDetect'); await p.waitForTimeout(300);
+  await p.click('#tDetect'); await p.waitForFunction(() => window.__ann.props?.f === window.__ann.cur, null, { timeout: 20000 }).catch(() => {});
   const np2 = await p.evaluate(() => window.__ann.props?.list.length || 0);
   check(np2 >= 1, `Detect finds faces on the recorded video (${np2})`);
   // ---- library and storage ----
@@ -92,7 +92,7 @@ const URL0 = 'http://127.0.0.1:8765/';
   await q.setInputFiles('#libOpenFile', mp4);
   await q.waitForFunction(() => window.__ann && document.querySelector('#annVideo').readyState >= 2, null, { timeout: 15000 });
   await q.fill('#tFrame', '60'); await q.press('#tFrame', 'Enter'); await q.waitForTimeout(500);
-  await q.tap('#tDetect'); await q.waitForTimeout(300);
+  await q.tap('#tDetect'); await q.waitForFunction(() => window.__ann.props?.f === window.__ann.cur, null, { timeout: 20000 }).catch(() => {});
   check(await q.evaluate(() => window.__ann.props?.list.length || 0) >= 2, 'on the phone, tapping Detect finds faces');
   await q.screenshot({ path: SP + '/y4_phone_annotate.png' });
   await q.tap('#modePill [data-pact=all]'); await q.waitForTimeout(300);

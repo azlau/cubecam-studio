@@ -87,6 +87,11 @@ Steps, each useful on its own:
    for lighting per face (or compare stickers on the same face). The fixed reference colours fail on the Super RS3M's
    pink-red (69%). Face detection finds 34–75% of facing faces; it is weakest on the V5 and Swift Block, whose
    dark-shaded, low-contrast tiles have narrow gaps.
+   *Done (stickerless cubes)*: js/detect.js splits same-colour tiles along the dark seams and checks grid lines; js/cubefit.js
+   fits the cube pose to the frame without labels, using the known cube state to pick the right grid (without it the fit
+   is often one cell off). On held-out real frames (`tests/real_bench.mjs`, capture gtD1s of cubed-data-v1): a right face on
+   0% of frames before, 27% with the new detector, 52% with the cube fit and the known state; the cube fit gave no wrong
+   faces, and the few wrong colour-grid faces are flagged as not matching the state.
 4. **Move suggestions after a turn.** When the cube settles after motion, score every candidate move (and "no move")
    by how well its predicted stickers match the color evidence; show the best ones to accept with a click. Fast
    sequences get a short search (2–4 moves deep, 18 branches, pruning same-face repeats and cancelling pairs, with
@@ -127,6 +132,8 @@ cube.js (U white, F green: the app's default orientation).
 The labels describe every labeled frame completely: face corners, sticker positions and colors, visibility, and now
 the cube's pose (8 cube corners, 6 face centers). That is enough to train a detector that finds the cube on any frame
 without a starting keyframe, which is what the trackers, Fit cube and solve decoding need to start and to recover.
+A classical first step exists: the label-free cube fit in js/cubefit.js (see step 3 above); the trained detector should beat
+it on `tests/real_bench.mjs`.
 - **What to predict**: keypoints with visibility: the 8 cube corners and the 6 face centers (and optionally the 54
   sticker centers), each identified by which corner or face it is. Identity comes from colors: a center's color names
   its face. The existing pose fit (fitPoints) turns 4 or more keypoints into the full cube pose, so the detector only

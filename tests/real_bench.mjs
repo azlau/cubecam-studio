@@ -7,7 +7,9 @@
 // right if every cell it read matches (at least 5 read; with 8 or 9 read, one mismatch is allowed), wrong if 2 or more
 // read cells disagree with the best match. Frames are scaled to 360×640, as the annotator does (longest side 640).
 //
-//   node tests/real_bench.mjs [--step N] [--offset K] [--min-frames F] [--quiet]
+//   node tests/real_bench.mjs [--step N] [--offset K] [--min-frames F] [--quiet] [--both | --cube [--state]]
+// --both runs Detect as the annotator does when the frame's state is known (js/cubefit.js detectAll); --cube only the
+// cube fit (--state: with the known state).
 // Prints, over the sampled frames: frames with a right face, faces found, right, wrong, and the time per frame.
 // With --min-frames F it fails unless at least F % of the frames get a right face and at most 10 % of faces are wrong.
 import { execFileSync } from 'child_process';
@@ -51,20 +53,21 @@ if (!fs.existsSync(raw)) {
 const buf = fs.readFileSync(raw), FS = W * H * 3;
 if (buf.length !== frames.length * FS) throw new Error(`frames file has ${buf.length / FS} frames, expected ${frames.length}`);
 
-let withRight = 0, found = 0, right = 0, wrong = 0, ms = 0; const per = [];
+let withRight = 0, found = 0, right = 0, wrong = 0, flagged = 0, flaggedWrong = 0, ms = 0; const per = [];
 frames.forEach((f, k) => {
   const rgba = new Uint8ClampedArray(W * H * 4);
   for (let p = 0, o = k * FS; p < W * H; p++) { rgba[p * 4] = buf[o + p * 3]; rgba[p * 4 + 1] = buf[o + p * 3 + 1]; rgba[p * 4 + 2] = buf[o + p * 3 + 2]; rgba[p * 4 + 3] = 255; }
   const t0 = performance.now(), faces = DET === 'both' ? detectAll(rgba, W, H, { state: stateAt(f), detect: detectFaces }) : DET === 'cube' ? cubeFaces(rgba, W, H, process.argv.includes('--state') ? { state: stateAt(f) } : {}) : detectFaces(rgba, W, H, process.env.MINST ? { minStickers: +process.env.MINST } : {}); ms += performance.now() - t0;
   const st = stateAt(f), sc = faces.map(d => score(d.cells, st));
   found += faces.length; const r = sc.filter(isRight).length; right += r; wrong += sc.filter(isWrong).length; if (r) withRight++;
+  faces.forEach((d, i) => { if (d.offState) { flagged++; if (isWrong(sc[i])) flaggedWrong++; } });
   per.push(`${f}:${sc.map(s => `${s.read - s.miss}/${s.read}`).join(',') || '-'}`);
   if (process.env.DEBUG) faces.forEach((d, i) => { const fs6 = facesOf(st), mir = c => [2, 1, 0, 5, 4, 3, 8, 7, 6].map(j => c[j]); let b = null, bs = -1, bm = -1; for (const c of fs6) { const n = c.reduce((a, x, j) => a + (d.cells[j] === x), 0), nm = mir(c).reduce((a, x, j) => a + (d.cells[j] === x), 0); if (n > bs) { bs = n; b = c; } bm = Math.max(bm, nm); }
-    const sc1 = score(d.cells, st); if (isWrong(sc1)) console.log(f, 'WRONG', d.cells.map(c => c || '.').join(''), 'best', b.join(''), 'miss', sc1.miss, 'read', sc1.read, 'edge', d.edge?.toFixed(2), 'n', d.stickers, 'corners', d.corners.map(q => q.map(Math.round).join(',')).join(' ')); });
+    const sc1 = score(d.cells, st); if (isWrong(sc1)) console.log(f, 'WRONG', d.cells.map(c => c || '.').join(''), 'best', b.join(''), 'miss', sc1.miss, 'read', sc1.read, 'edge', d.edge?.toFixed(2), 'n', d.stickers, 'src', d.src, 'corners', d.corners.map(q => q.map(Math.round).join(',')).join(' ')); });
 });
 const pct = x => (100 * x / frames.length).toFixed(0) + '%';
 if (!QUIET) console.log(per.join(' '));
-console.log(`${frames.length} frames (every ${STEP}th from ${OFF}, between moves): a right face on ${withRight} (${pct(withRight)}); faces found ${found}, right ${right}, wrong ${wrong}; ${(ms / frames.length).toFixed(1)} ms per frame`);
+console.log(`${frames.length} frames (every ${STEP}th from ${OFF}, between moves): a right face on ${withRight} (${pct(withRight)}); faces found ${found}, right ${right}, wrong ${wrong}${flagged ? ` (${flagged} flagged as not matching the state, ${flaggedWrong} of them wrong)` : ''}; ${(ms / frames.length).toFixed(1)} ms per frame`);
 if (MIN != null) {
   const ok = 100 * withRight / frames.length >= MIN && wrong <= 0.1 * Math.max(1, found);
   console.log(ok ? 'ALL CHECKS PASSED' : `FAIL: needs a right face on ${MIN}% of frames and at most 10% wrong faces`);

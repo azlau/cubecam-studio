@@ -1604,7 +1604,7 @@ async function detect() {
     // skip faces that are already labeled on this frame
     if (vis.some(({ at }) => inPoly(c, at.corners) || inPoly(centroid(at.corners), corners)) || list.some(p => inPoly(c, p.corners))) continue;
     const g = suggest(corners, used); used.add(g.face);
-    list.push({ corners, face: g.face, rot: g.rot, stickers: d.stickers, src: d.src || 'blobs', confident: d.stickers >= 7 && (d.src === 'cube' || d.fit > 0.75) && d.cells[4] === centerOf(g.face) });
+    list.push({ corners, face: g.face, rot: g.rot, stickers: d.stickers, src: d.src || 'blobs', confident: !d.offState && d.stickers >= 7 && (d.src === 'cube' || d.fit > 0.75) && d.cells[4] === centerOf(g.face) });
   }
   A.props = { f: A.cur, list };
   const auto = autoAccept ? list.filter(p => p.confident) : [];

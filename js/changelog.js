@@ -3,6 +3,10 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 36, date: '2026-12-06', title: 'Detection on stickerless cubes', items: [
+    '<b>Detect</b> (S) now finds faces on stickerless cubes: tiles of one color are split along the thin seams between them.',
+    'When the cube state on the frame is known (load the true moves on the demo, for example), Detect also fits the whole cube to the frame and outlines the faces the color grid missed. It takes about a second.',
+  ] },
   { id: 35, date: '2026-12-06', title: 'A quick demo clip', items: [
     '<b>Load a demo video</b> now offers an 8-second clip served with the app (1 MB): it opens at once, also on a phone, and tracking works on it. The whole 42 MB solve from Hugging Face is still there.',
   ] },

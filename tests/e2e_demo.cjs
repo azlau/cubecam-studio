@@ -1,6 +1,6 @@
 // Load a demo video: the start screen and the try-mode Library offer it; the dialog names the dataset, its licence
 // and the sizes. The built-in clip (demo/gtd1s/) opens with exact frame times, the scrambled start and its 13 true
-// moves, and the tracker runs on it. The whole capture from Hugging Face: Load downloads the video and data from Hugging Face (mocked here: a VP9 MP4 stands in for
+// moves, and the tracker runs on it; with the true moves loaded, Detect fits the cube (js/cubefit.js). The whole capture from Hugging Face: Load downloads the video and data from Hugging Face (mocked here: a VP9 MP4 stands in for
 // the real H.264 one, which Playwright's Chromium cannot play) with a progress bar, and the video opens in the
 // annotator at the dataset's frame rate, with the scrambled start as the cube state, the dataset as its source and the
 // cube's true moves ready to load. A failed download says so and can be retried.
@@ -48,7 +48,7 @@ const FACE = { W: 'U', R: 'R', G: 'F', Y: 'D', O: 'L', B: 'B' };
     `the clip opens with its frame times (${c.n} frames), the scrambled start, its ${c.ref} true moves and the licence`);
   // detect on a frame and track a few frames: works because it is WebM with frame times
   await p.fill('#tFrame', '280'); await p.press('#tFrame', 'Enter'); await p.waitForTimeout(500); // the stickerless cube defeats the color-grid detector on most frames; 280 works
-  await p.click('#tDetect'); await p.waitForTimeout(400);
+  await p.click('#tDetect'); await p.waitForFunction(() => window.__ann.props?.f === 280, null, { timeout: 20000 }).catch(() => {});
   const nd = await p.evaluate(() => window.__ann.props?.list.length || 0);
   check(nd >= 1, `Detect finds a face on frame 280 of the clip (${nd})`);
   if (nd) {
@@ -59,6 +59,16 @@ const FACE = { W: 'U', R: 'R', G: 'F', Y: 'D', O: 'L', B: 'B' };
     const kf = await p.evaluate(() => Math.max(...window.__ann.labels.tracks.map(t => t.keyframes.length)));
     check(!/WebM/.test(toasts) && kf > 1, `the tracker runs on it (${kf} keyframes on a face; ${toasts})`);
   }
+  // with the true moves loaded, every frame's cube state is known: Detect fits the whole cube to the frame, and
+  // finds the Down face on frame 350, where the color grid alone sees nothing reliable
+  await p.click('.ann-side .tabs button[data-tab="cube"]'); await p.waitForTimeout(200);
+  await p.click('[data-act=loadRef]'); await p.waitForTimeout(300);
+  await p.fill('#tFrame', '350'); await p.press('#tFrame', 'Enter'); await p.waitForTimeout(500);
+  await p.click('#tDetect');
+  await p.waitForFunction(() => window.__ann.props?.f === 350, null, { timeout: 20000 }).catch(() => {});
+  const cube = await p.evaluate(() => (window.__ann.props?.list || []).map(x => x.face + ':' + x.src + (x.confident ? '!' : '')));
+  check(cube.some(x => /^D:cube!$/.test(x)), `with the true moves, Detect fits the cube and finds the Down face on frame 350 (${cube.join(' ') || 'none'})`);
+  await p.keyboard.press('Escape');
   await p.screenshot({ path: SP + '/d0_demo_clip.png' });
   await p.click('.navbtn[data-view=library]'); await p.waitForFunction(() => document.querySelectorAll('.rcard').length >= 1);
   await p.click('#libDemo'); await p.waitForSelector('dialog.demo-dlg[open]');

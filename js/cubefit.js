@@ -184,6 +184,14 @@ function refine(pose, ev, { rounds = 5 } = {}) {
 const ROT = [6, 3, 0, 7, 4, 1, 8, 5, 2];
 export let STATE_WEIGHT = 0.08;
 export const setStateWeight = v => { STATE_WEIGHT = v; };
+function minMismatch(cells, state) {
+  let best = 9;
+  for (let k = 0; k < 6; k++) {
+    let c = [...state.slice(k * 9, k * 9 + 9)];
+    for (let r = 0; r < 4; r++) { let m = 0; for (let i = 0; i < 9; i++) if (cells[i] && cells[i] !== c[i]) m++; best = Math.min(best, m); c = ROT.map(i => c[i]); }
+  }
+  return best;
+}
 export function stateAgreement(cells, state) {
   let best = -Infinity;
   for (let k = 0; k < 6; k++) {
@@ -245,15 +253,19 @@ export function cubeFaces(rgba, w, h, opts = {}) {
 // about a quarter of the frames; the cube fit with the known state on about 45%, and without a state is too often
 // wrong to use). Each face says where it came from (src 'blobs' or 'cube').
 export function detectAll(rgba, w, h, { state = null, refs, detect, focal } = {}) {
-  const out = detect(rgba, w, h, refs ? { refs } : {}).map(f => ({ ...f, src: 'blobs' }));
+  let out = detect(rgba, w, h, refs ? { refs } : {}).map(f => ({ ...f, src: 'blobs' }));
   if (!state || /\?/.test(state)) return out;
-  // (the blob detector's faces are kept even where they disagree with the state: the state may be out of date, e.g. a
-  // scramble entered but the moves not labeled yet)
+  // with the state known, a color-grid face that matches no face of the state (2 or more cells off in every rotation)
+  // is flagged: usually a misread, but the state may be out of date (moves not labeled yet), so it is kept, never
+  // proposed as sure, and a cube-fit face in the same place replaces it
+  for (const f of out) if (minMismatch(f.cells, state) >= 2) f.offState = true;
   const ctr = q => [q.reduce((s, p) => s + p[0], 0) / 4, q.reduce((s, p) => s + p[1], 0) / 4];
   const size = q => Math.sqrt(Math.abs((q[2][0] - q[0][0]) * (q[3][1] - q[1][1]) - (q[3][0] - q[1][0]) * (q[2][1] - q[0][1])) / 2);
   for (const f of cubeFaces(rgba, w, h, { state, ...(refs ? { refs } : {}), ...(focal ? { focal } : {}) })) {
     const c = ctr(f.corners), s = size(f.corners);
-    if (out.some(o => { const d = ctr(o.corners); return Math.hypot(c[0] - d[0], c[1] - d[1]) < 0.5 * s; })) continue;
+    const near = o => { const d = ctr(o.corners); return Math.hypot(c[0] - d[0], c[1] - d[1]) < 0.5 * s; };
+    if (out.some(o => near(o) && !o.offState)) continue;
+    out = out.filter(o => !near(o));
     out.push({ ...f, src: 'cube' });
   }
   return out;
