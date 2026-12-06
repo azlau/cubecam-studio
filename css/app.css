@@ -219,6 +219,7 @@ kbd { font: 600 11px var(--mono); background: var(--surface-3); border: 1px soli
 .counts { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin-bottom: 12px; font-size: 11.5px; text-align: center; color: var(--mut); }
 .counts i { display: block; height: 6px; border-radius: 3px; margin-bottom: 3px; }
 
+.icon-btn:disabled { opacity: .35; cursor: default; background: transparent; }
 .icon-btn[aria-pressed=true] { color: var(--acc); background: var(--surface-3); }
 /* scramble preview */
 .scr-prev { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; margin-top: 12px; padding: 12px; border: 1px solid var(--line-2); border-radius: var(--r-sm); }

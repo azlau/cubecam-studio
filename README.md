@@ -47,7 +47,7 @@ Vary one or two conditions per recording (lighting, room, background, distance, 
 6. Each face has one track, named by its center color. When a face comes back into view, press **N** and click its corners again: the keyframe joins that face's track and starts a gap, so the hidden frames stay unlabeled. Press **G** on a keyframe to add or remove a gap by hand.
 7. **Cube state** tab: if the state wasn't known, paint the net, or select a face in the video and press **C** to read its colours. The validator lists impossible pieces and parity problems.
 
-Labels save automatically (Ctrl+Z / Ctrl+Shift+Z undo and redo). Press **?** for all shortcuts.
+Labels save automatically. Every edit can be undone with the undo/redo arrows at the top right or Ctrl+Z / Ctrl+Shift+Z (⌘ on a Mac); undo jumps back to the frame where the edit was made and says what it reverted. Press **?** for all shortcuts.
 
 ## Files
 

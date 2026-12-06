@@ -121,6 +121,33 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   await p.keyboard.press('n'); const T = truth[120][face]; const sA = await scr(T.corners[0]); await p.mouse.click(...sA); const sB = await scr(T.corners[1]); await p.mouse.move(sB[0] - 15, sB[1] + 10, { steps: 3 });
   await p.screenshot({ path: SP + '/u4_loupe_new.png' }); await p.keyboard.press('Escape');
   await p.keyboard.press('l'); check(await p.$eval('#tLoupe', e => e.getAttribute('aria-pressed')) === 'false', 'L turns the magnifier off'); await p.keyboard.press('l');
+
+  // ---- undo / redo ----
+  const snapL = () => A(() => JSON.stringify(window.__ann.labels.tracks));
+  await A(() => { const A = window.__ann; A.sel = A.labels.tracks.find(t => t.face === 'URFDLB'[0] || true).id; });
+  await A(() => { const A = window.__ann; A.sel = A.labels.tracks.find(t => t.keyframes.some(k => k.f === 120)).id; });
+  await go(140); const L0 = await snapL();
+  await p.keyboard.press('k'); const L1 = await snapL();
+  check(L1 !== L0 && await p.$eval('#annUndo', e => !e.disabled && e.title.startsWith('Undo: Add keyframe')), 'Undo button names the last edit');
+  // move a corner on frame 140, then go elsewhere
+  const kc = await A(() => window.__ann.labels.tracks.find(t => t.id === window.__ann.sel).keyframes.find(k => k.f === 140).corners[2]);
+  const ks = await scr(kc); await p.mouse.move(ks[0], ks[1]); await p.mouse.down(); await p.mouse.move(ks[0] - 25, ks[1] - 15, { steps: 3 }); await p.mouse.up();
+  const L2 = await snapL(); check(L2 !== L1, 'corner moved');
+  await go(10);
+  await p.click('#annUndo'); await p.waitForTimeout(300);
+  check(await snapL() === L1 && await A(() => window.__ann.cur) === 140, 'Undo reverts the corner move and jumps back to its frame');
+  check((await p.$$eval('#toasts > *', t => t.map(x => x.textContent).join('|'))).includes('Undone: Move corner · frame 140'), 'a message says what was undone');
+  await p.keyboard.press('Control+z'); await p.waitForTimeout(150);
+  check(await snapL() === L0, 'Ctrl+Z reverts adding the keyframe');
+  check(await p.$eval('#annRedo', e => !e.disabled && e.title.startsWith('Redo: Add keyframe')), 'Redo button names the edit it would restore');
+  await p.click('#annRedo'); await p.keyboard.press('Control+Shift+z'); await p.waitForTimeout(150);
+  check(await snapL() === L2, 'Redo restores both edits in order');
+  await p.keyboard.press('Control+z'); await p.keyboard.press('Control+z');
+  await p.keyboard.press('k'); check(await p.$eval('#annRedo', e => e.disabled), 'a new edit clears the redo history');
+  await p.keyboard.press('Control+z');
+  const saved = await A(async () => { await new Promise(r => setTimeout(r, 900)); const d = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('recordings')).getDirectoryHandle('ui'); return JSON.stringify(JSON.parse(await (await (await d.getFileHandle('labels.json')).getFile()).text()).tracks.map(t => t.keyframes.map(k => k.f))); });
+  check(saved === JSON.stringify(JSON.parse(L0).map(t => t.keyframes.map(k => k.f))), 'the undone state is what gets saved');
+  await p.screenshot({ path: SP + '/u5_undo.png', clip: { x: 900, y: 0, width: 540, height: 56 } });
   console.log(fails ? `${fails} FAILURES` : 'ALL CHECKS PASSED', 'errors:', errs);
   await b.close(); process.exit(fails ? 1 : 0);
 })();

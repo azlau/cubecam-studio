@@ -19,6 +19,7 @@ export function initAnnotator(o) {
   bindStage(); bindTransport(); bindTimeline(); bindKeys();
   $('#annBack').onclick = () => opts.onClose?.();
   $('#annHelp').onclick = showHelp;
+  $('#annUndo').onclick = () => undo(false); $('#annRedo').onclick = () => undo(true);
   $$('.ann-side .tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
   new ResizeObserver(() => { if (A) { A.L = layout(); applyView(); requestRender(); } }).observe(stage);
   new ResizeObserver(() => A && drawTimeline()).observe(tl);
@@ -44,7 +45,7 @@ export async function openAnnotator({ id, dir }) {
   const v = A.meta.video || {};
   $('#annSub').textContent = [v.width && `${v.width}×${v.height}`, `${A.frames.length} frames`, fmtDur(video.duration), fmtBytes(file.size), A.meta.conditions?.lighting].filter(Boolean).join(' · ');
   $('#tFrame').max = A.frames.length - 1; $('#tTotal').textContent = `/ ${A.frames.length - 1}`;
-  setSave('', 'Saved'); setTab(A.tab); applyView(); $('#tLoupe').setAttribute('aria-pressed', loupeOn);
+  setSave('', 'Saved'); setTab(A.tab); applyView(); updateUndo(); $('#tLoupe').setAttribute('aria-pressed', loupeOn);
   if (!A.labels.tracks.length) A.sel = null; else A.sel = A.labels.tracks[0].id;
   video.requestVideoFrameCallback(onVideoFrame);
   seek(0);
@@ -96,14 +97,31 @@ const saveNow = debounce(async () => {
   try { await store.writeJSON(a.dir, 'labels.json', serialize(a)); if (A === a && !a.dirty) setSave('', 'Saved'); }
   catch (e) { a.dirty = true; setSave('err', 'Not saved'); toast('Could not save labels: ' + e.message, 'error'); }
 }, 600);
-function snap() { A.undo.push(JSON.stringify(A.labels)); if (A.undo.length > 300) A.undo.shift(); A.redo = []; }
+// Undo history: each entry holds the labels before an edit, what the edit was, and the frame it was made on.
+function snap(label) {
+  A.undo.push({ s: JSON.stringify(A.labels), label, f: A.cur, sel: A.sel });
+  if (A.undo.length > 300) A.undo.shift();
+  A.redo = []; updateUndo();
+}
+function updateUndo() {
+  if (!A) return;
+  const u = A.undo.at(-1), r = A.redo.at(-1), mac = /Mac|iPhone|iPad/.test(navigator.platform), m = mac ? '⌘' : 'Ctrl+';
+  $('#annUndo').disabled = !u; $('#annUndo').title = u ? `Undo: ${u.label} (${m}Z)` : 'Nothing to undo';
+  $('#annRedo').disabled = !r; $('#annRedo').title = r ? `Redo: ${r.label} (${m}Shift+Z)` : 'Nothing to redo';
+}
 function changed(side = true) { A.dirty = true; setSave('busy', 'Unsaved'); saveNow(); requestRender(); drawTimeline(); if (side) renderSide(); }
 function undo(redo) {
+  if (!A || drag) return;
   const from = redo ? A.redo : A.undo, to = redo ? A.undo : A.redo;
   if (!from.length) return toast(redo ? 'Nothing to redo.' : 'Nothing to undo.');
-  to.push(JSON.stringify(A.labels)); A.labels = JSON.parse(from.pop());
+  const e = from.pop();
+  to.push({ s: JSON.stringify(A.labels), label: e.label, f: e.f, sel: A.sel });
+  A.labels = JSON.parse(e.s); A.sel = e.sel;
   if (!A.labels.tracks.some(t => t.id === A.sel)) A.sel = null;
-  changed();
+  if (A.mode === 'new') cancelNew();
+  if (e.f !== A.cur) { video.pause(); seek(e.f); } // show the frame where the change was made
+  changed(); updateUndo();
+  toast(`${redo ? 'Redone' : 'Undone'}: ${e.label}${e.f !== undefined ? ` · frame ${e.f}` : ''}`);
 }
 
 /* ================= geometry ================= */
@@ -337,12 +355,12 @@ function bindStage() {
     const t = selTrack(), at = t && trackAt(t, A.cur);
     if (at) {
       const S = at.corners.map(toScreen), j = S.findIndex(q => dist(q, p) < 10);
-      if (j >= 0) { snap(); drag = { kind: 'corner', t, j, cur: S[j].slice(), last: p }; cv.setPointerCapture(e.pointerId); requestRender(); return; }
+      if (j >= 0) { snap('Move corner'); drag = { kind: 'corner', t, j, cur: S[j].slice(), last: p }; cv.setPointerCapture(e.pointerId); requestRender(); return; }
     }
     const hit = visibleTracks().reverse().find(({ at }) => inPoly(p, at.corners.map(toScreen)));
     if (hit) {
       if (A.sel !== hit.t.id) { A.sel = hit.t.id; renderSide(); drawTimeline(); }
-      snap(); drag = { kind: 'move', t: hit.t, start: toNorm(...p), base: hit.at.corners.map(c => c.slice()), occ: hit.at.occ, moved: false };
+      snap('Move face'); drag = { kind: 'move', t: hit.t, start: toNorm(...p), base: hit.at.corners.map(c => c.slice()), occ: hit.at.occ, moved: false };
       cv.setPointerCapture(e.pointerId);
     } else { drag = { kind: 'pan', p, tx: A.view.tx, ty: A.view.ty, click: true, moved: false }; cv.setPointerCapture(e.pointerId); }
     requestRender();
@@ -379,7 +397,7 @@ function bindStage() {
   const end = () => {
     if (!drag || !A) { drag = null; return; }
     const d = drag; drag = null;
-    if (d.kind === 'move' && !d.moved) { A.undo.pop(); return; }
+    if (d.kind === 'move' && !d.moved) { A.undo.pop(); updateUndo(); return; }
     if (d.kind === 'pan') { if (d.click && !d.moved && A.sel) { A.sel = null; renderSide(); drawTimeline(); } requestRender(); return; }
     changed();
   };
@@ -435,7 +453,7 @@ function finishNew() {
   A.mode = 'select'; A.pending = [];
   const used = new Set(visibleTracks().map(x => x.t.face));
   const s = suggest(corners, used);
-  snap();
+  snap(`Label ${FACE_NAMES[s.face]} face`);
   const t = { id: uid(), face: s.face, rot: s.rot, keyframes: [{ f: A.cur, corners, occluded: [] }] };
   const ex = A.labels.tracks.find(x => x.face === s.face);
   if (ex) { mergeInto(ex, t); A.sel = ex.id; toast(`Added to the ${FACE_NAMES[s.face]} face track. Check the colors; R rotates, 1–6 changes the face.`); }
@@ -443,14 +461,14 @@ function finishNew() {
   setTab('faces'); changed();
 }
 function rotate(d) {
-  const t = selTrack(); if (!t) return; snap();
+  const t = selTrack(); if (!t) return; snap('Rotate stickers');
   const seg = segmentKeys(t, A.cur);
   if (seg.length === t.keyframes.length) t.rot = (t.rot + d + 4) % 4;
   else seg.forEach(k => Object.assign(k, reexpress(k, t.rot + d, t.rot))); // each appearance can be turned differently in the image
   changed();
 }
 function setFace(face) {
-  const t = selTrack(); if (!t || t.face === face) return; snap();
+  const t = selTrack(); if (!t || t.face === face) return; snap(`Change face to ${FACE_NAMES[face]}`);
   const ex = A.labels.tracks.find(x => x.face === face);
   if (ex) { mergeInto(ex, t); A.labels.tracks = A.labels.tracks.filter(x => x !== t); A.sel = ex.id; toast(`Merged into the ${FACE_NAMES[face]} face track.`); }
   else { t.face = face; sortTracks(A.labels.tracks); }
@@ -460,14 +478,14 @@ function addKey() {
   const t = selTrack(); if (!t) return toast('Select a face first.');
   const at = trackAt(t, A.cur);
   if (at?.key) return toast('There is already a keyframe here.');
-  snap(); const src = at || nearestKey(t, A.cur);
+  snap('Add keyframe'); const src = at || nearestKey(t, A.cur);
   setKey(t, A.cur, src.corners.map(q => q.slice()), (at ? at.occ : src.occluded).slice()); changed();
 }
 function delKey() {
   const t = selTrack(); if (!t) return;
   const i = t.keyframes.findIndex(k => k.f === A.cur);
   if (i < 0) return toast('No keyframe on this frame. Use [ and ] to jump to one.');
-  snap(); t.keyframes.splice(i, 1);
+  snap('Delete keyframe'); t.keyframes.splice(i, 1);
   if (t.keyframes[0]?.gap) delete t.keyframes[0].gap;
   if (!t.keyframes.length) { A.labels.tracks = A.labels.tracks.filter(x => x !== t); A.sel = null; }
   changed();
@@ -476,16 +494,16 @@ function toggleGap() {
   const t = selTrack(); if (!t) return;
   const i = t.keyframes.findIndex(k => k.f === A.cur);
   if (i <= 0) return toast(i === 0 ? 'The first keyframe cannot start a gap.' : 'Go to a keyframe to mark a gap before it.');
-  snap(); const k = t.keyframes[i]; if (k.gap) delete k.gap; else k.gap = true; changed();
+  const k = t.keyframes[i]; snap(k.gap ? 'Remove gap' : 'Mark gap'); if (k.gap) delete k.gap; else k.gap = true; changed();
 }
 async function delTrack() {
   const t = selTrack(); if (!t) return;
   if (t.keyframes.length > 1 && !await confirmDialog({ title: 'Delete face track?', body: `This removes all ${t.keyframes.length} keyframes of the ${FACE_NAMES[t.face]} face track.`, ok: 'Delete', danger: true })) return;
-  snap(); A.labels.tracks = A.labels.tracks.filter(x => x !== t); A.sel = null; changed();
+  snap(`Delete ${FACE_NAMES[t.face]} face track`); A.labels.tracks = A.labels.tracks.filter(x => x !== t); A.sel = null; changed();
 }
 function toggleOcc(k) {
   const t = selTrack(), at = t && trackAt(t, A.cur); if (!at) return toast('The selected face is not labeled on this frame.');
-  snap(); const occ = new Set(at.occ); occ.has(k) ? occ.delete(k) : occ.add(k);
+  snap(at.occ.includes(k) ? 'Uncover sticker' : 'Mark sticker covered'); const occ = new Set(at.occ); occ.has(k) ? occ.delete(k) : occ.add(k);
   setKey(t, A.cur, at.corners.map(q => q.slice()), [...occ]); changed();
 }
 async function fillFromImage() {
@@ -497,7 +515,7 @@ async function fillFromImage() {
   if (overwrite && await confirmDialog({ title: 'Replace known stickers?', body: 'Some stickers already have a different color in the cube state. Replace them with the colors seen in this frame?', ok: 'Replace' })) write = guess;
   const n = write.filter(Boolean).length;
   if (!n) return toast('No unknown stickers to fill on this face.');
-  snap(); A.labels.cube.state = setFaceFromLocal(st, t.face, t.rot, write); A.labels.cube.source = 'manual'; changed();
+  snap('Read colors from image'); A.labels.cube.state = setFaceFromLocal(st, t.face, t.rot, write); A.labels.cube.source = 'manual'; changed();
   toast(`Filled ${n} sticker${n > 1 ? 's' : ''} from the image. Check them in the Cube state tab.`, 'ok');
 }
 function jumpKey(d) {
@@ -782,11 +800,11 @@ $('.ann-side').addEventListener('click', e => {
     if (a === 'rotL') rotate(-1); if (a === 'rotR') rotate(1); if (a === 'fill') fillFromImage();
     if (a === 'addKey') addKey(); if (a === 'delKey') delKey(); if (a === 'delTrack') delTrack();
     const o = A.orientDraft || A.labels.cube.orientation;
-    if (a === 'solved') { snap(); A.labels.cube = { ...A.labels.cube, state: solved(o), source: 'solved', scramble: null, orientation: o }; changed(); }
-    if (a === 'clear') { snap(); A.labels.cube = { ...A.labels.cube, state: centersOnly(o), source: 'manual', scramble: null, orientation: o }; changed(); }
+    if (a === 'solved') { snap('Set cube to solved'); A.labels.cube = { ...A.labels.cube, state: solved(o), source: 'solved', scramble: null, orientation: o }; changed(); }
+    if (a === 'clear') { snap('Reset to centers only'); A.labels.cube = { ...A.labels.cube, state: centersOnly(o), source: 'manual', scramble: null, orientation: o }; changed(); }
     if (a === 'scramble') {
       const s = $('#scr').value.trim();
-      try { const st = applyAlg(solved(o), s); snap(); A.labels.cube = { ...A.labels.cube, state: st, source: 'scramble', scramble: s, orientation: o }; A.scrDraft = null; changed(); toast(`Scramble applied with ${orientationText(o)}.`, 'ok'); }
+      try { const st = applyAlg(solved(o), s); snap('Apply scramble'); A.labels.cube = { ...A.labels.cube, state: st, source: 'scramble', scramble: s, orientation: o }; A.scrDraft = null; changed(); toast(`Scramble applied with ${orientationText(o)}.`, 'ok'); }
       catch (err) { toast(err.message, 'error'); }
     }
   }
@@ -805,6 +823,6 @@ function paintCell(b) {
   b.style.background = COLORS[A.paint].hex; b.style.color = COLORS[A.paint].ink;
   A.dirty = true; setSave('busy', 'Unsaved'); saveNow(); requestRender(); drawTimeline();
 }
-$('.ann-side').addEventListener('pointerdown', e => { const b = e.target.closest('[data-cell]'); if (!b || !A) return; e.preventDefault(); snap(); painting = true; paintCell(b); });
+$('.ann-side').addEventListener('pointerdown', e => { const b = e.target.closest('[data-cell]'); if (!b || !A) return; e.preventDefault(); snap('Paint stickers'); painting = true; paintCell(b); });
 $('.ann-side').addEventListener('pointerover', e => { const b = e.target.closest('[data-cell]'); if (b && painting && A) paintCell(b); });
 document.addEventListener('pointerup', () => { if (!painting) return; painting = false; if (A?.tab === 'cube') { renderCube(); mountOrient(); } });
