@@ -3,6 +3,10 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 30, date: '2026-12-06', title: 'The layer turns during a move', items: [
+    'Between a move’s first and last frame the layer now turns on the video: the turning face’s stickers spin, and with a 3D pose the stickers it carries off the side faces are drawn where they are, with the layer’s outline in orange. A move with the wrong face or timing stands out at once.',
+    'The 3D view turns the layer too, and the color check leaves the moving stickers out.',
+  ] },
   { id: 29, date: '2026-12-06', title: 'Moves on the timeline', items: [
     'A solve can be labeled past its first move: <b>X</b> adds a layer turn at the current frame (type the face, then <kbd>\'</kbd> or <kbd>2</kbd>), or changes the selected one. Moves appear in their own row on the timeline: drag one to shift it, drag its ends to set when it starts and finishes; <b>Delete</b> removes it, <b>,</b> / <b>.</b> go between moves.',
     'Every frame now has its own cube state (the start state plus the moves done by then): the sticker overlay, the color check, face suggestions, the 3D view and <b>C</b> use it.',

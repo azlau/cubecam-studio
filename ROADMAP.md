@@ -4,8 +4,8 @@ Ideas that have been discussed but not built yet, roughly in the planned order.
 
 ## Next
 
-Suggested order from here (the cubed-data-v1 importer and moves on the timeline are done): the articulated overlay
-(Solves, step 2), color evidence and move suggestions (steps 3–4), then detection,
+Suggested order from here (the cubed-data-v1 importer, moves on the timeline and the turning layer are done): color
+evidence and move suggestions (steps 3–4), then detection,
 tracking through turns and whole-solve decoding (steps 5–6), each measured on the real data.
 
 ### Face tracker
@@ -70,12 +70,13 @@ exists; the turning layer is a rotation of 9 cubies about the axis through the c
 faces (so the planned manual "split face" labels become unnecessary: they are derived).
 
 Steps, each useful on its own:
-1. **Moves on the timeline (data and UI).** *Done*, except the turning layer at θ inside a move (step 2). `labels.json` gains `moves: [{ move: "R'", f0, f1, src, reviewed }]`;
+1. **Moves on the timeline (data and UI).** *Done*. `labels.json` gains `moves: [{ move: "R'", f0, f1, src, reviewed }]`;
    the state on any frame follows from the start state and the moves completed before it (cube.js already applies
    moves). The timeline shows moves as blocks; add, drag, delete, change with keys. The 3D view, the sticker overlay,
    the color check and the Python loader use each frame's own state, and frames inside a move use the turning layer
    at θ interpolated from f0 to f1. Face tracks stay per center, so whole-cube rotations need no moves.
-2. **Articulated overlay and 3D view.** Draw the turning layer turned by θ over the video and in the 3D view; the side
+2. **Articulated overlay and 3D view.** *Done* (on a synthetic turning cube, the layer's stickers are drawn within 0.15 px of the
+   rendered ones, median). Still to come: hide the side faces' grid where the strip has left it. Draw the turning layer turned by θ over the video and in the 3D view; the side
    faces' stickers move with it. A wrong move or timing is then visible at a glance.
 3. **Color evidence per frame.** For every visible sticker (pose → projected sticker center, not covered) sample its
    color, and turn it into probabilities for the 6 colors with a per-recording calibration (learned from the labeled

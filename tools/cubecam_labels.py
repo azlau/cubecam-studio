@@ -12,6 +12,7 @@ Usage:
 Only the Python standard library is needed.
 """
 import argparse
+import math
 import json
 import sys
 from pathlib import Path
@@ -130,6 +131,19 @@ def apply_moves(state, moves):
 def state_at(labels, f):
     """Cube state on frame f: the start state with every move finished by then (f1 <= f) applied."""
     return apply_moves(labels["cube"]["state"], [m["move"] for m in labels.get("moves", []) if m["f1"] <= f])
+
+
+def layer_of(face):
+    """Sticker indices (0..53) on the layer that face turns: its own 9 and the 12 around it."""
+    n = FACE_DEF[face][0]
+    return {FACES.index(f) * 9 + i for f in FACES for i in range(9) if sum(a * b for a, b in zip(FACE_DEF[f][1](i // 3, i % 3), n)) == 1}
+
+
+def turn_angle(m, f):
+    """How far move m has turned on frame f, in degrees seen from outside its face (clockwise positive), eased like the app."""
+    u = max(0.0, min(1.0, (f - m["f0"]) / max(1, m["f1"] - m["f0"])))
+    q = -1 if m["move"].endswith("'") else 2 if m["move"].endswith("2") else 1
+    return q * 90 * u * u * (3 - 2 * u)
 
 
 def move_at(labels, f):
@@ -299,10 +313,17 @@ def expand(rec_dir):
             corners, occluded, is_key, reviewed = at
             kf = next((x for x in t["keyframes"] if x["f"] == f), None) if is_key else None
             H = homography(corners)
-            stickers = []
+            stickers, m = [], move_at(labels, f)
+            layer = layer_of(m["move"][0]) if m and f > m["f0"] else set()
             for k in range(9):
-                x, y = H((k % 3 + 0.5) / 3, (k // 3 + 0.5) / 3)
-                stickers.append({"x": round(x, 5), "y": round(y, 5), "color": colors[k], "occluded": k in occluded})
+                u, v = (k % 3 + 0.5) / 3, (k // 3 + 0.5) / 3
+                moving = FACES.index(t["face"]) * 9 + local_to_canon(k // 3, k % 3, t["rot"]) in layer
+                if moving and t["face"] == m["move"][0]:  # the turning face spins about its center
+                    a = math.radians(turn_angle(m, f)); du, dv = u - 0.5, v - 0.5
+                    u, v, moving = 0.5 + math.cos(a) * du - math.sin(a) * dv, 0.5 + math.sin(a) * du + math.cos(a) * dv, False
+                x, y = H(u, v)
+                stickers.append({"x": round(x, 5), "y": round(y, 5), "color": colors[k], "occluded": k in occluded,
+                                 **({"moving": True} if moving else {})})
             out.setdefault(f, []).append({
                 "face": t["face"], "track": t["id"], "keyframe": is_key, "reviewed": reviewed,
                 **({"src": kf.get("src") or ("detect" if kf.get("auto") else None)} if kf else {}),

@@ -41,3 +41,15 @@ for (let k = 0; k < 40; k++) {
   if (all24(s1).has(s2) && C.remapAlg(sc2, o2, o1) === C.parseAlg(sc).map(m => m.f + ['', '', '2', "'"][m.n]).join(' ')) remapOk++;
 }
 eq(remapOk, 40, 'remapped scramble gives the same physical cube (40 random cases) and round-trips');
+// the turning layer (js/cube3d.js): fully turned, every sticker on the layer lands where the move's state puts it
+const G = await import('../js/cube3d.js');
+const mv3 = (R, v) => R.map(r => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]);
+const ids = Array.from({ length: 54 }, (_, i) => String.fromCharCode(48 + i)).join('');
+let landed = 0, layerOk = 0;
+for (const f of 'URFDLB') for (const x of ['', "'", '2']) {
+  const tr = G.layerTurn({ move: f + x }, 1), post = C.applyAlg(ids, f + x);
+  if (tr.layer.size === 21) layerOk++;
+  for (const i of tr.layer) { const p = mv3(tr.R, G.stickerCenter(i)), q = G.stickerCenter(post.indexOf(ids[i])); if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 1e-9) landed++; }
+}
+eq(layerOk, 18, 'each move turns 21 stickers'); eq(landed, 18 * 21, 'turning a layer all the way puts every sticker where the move does (18 moves)');
+eq(G.turnProgress({ f0: 10, f1: 20 }, 15), 0.5, 'turn eased: halfway at the middle frame'); eq(G.turnProgress({ f0: 10, f1: 20 }, 10), 0, 'not turned on the first frame');

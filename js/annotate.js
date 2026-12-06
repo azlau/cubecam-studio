@@ -9,7 +9,7 @@ import { followFace, smoothPath } from './trackrun.js';
 import { followCube, smoothPoses, choosePoseKeys } from './cuberun.js';
 import { benchmark, stretches, summaryText } from './bench.js';
 import { fitPose, fitPoints, predictFaces, estimateFocal, rotvec, rodrigues, fovDeg, cubeEdges, interpPose, cornerPoints, faceFacing, CUBE_CORNERS } from './pose.js';
-import { drawCube3D, turn, mm } from './cube3d.js';
+import { drawCube3D, turn, mm, layerTurn, turnProgress, turnedStickers, turnedLayerEdges } from './cube3d.js';
 
 let poseOn = prefs.get('posePred', true), poseInterp = prefs.get('poseInterp', true), opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), quadZ = prefs.get('quadZoom', 1), quadInner = prefs.get('quadInner', true), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
 const video = $('#annVideo'), cv = $('#annCanvas'), ctx = cv.getContext('2d'), stage = $('#annStage');
@@ -68,7 +68,7 @@ export async function openAnnotator({ id, dir }) {
   video.requestVideoFrameCallback(onVideoFrame);
   seek(0);
   updateTimer(); $('#annTimer').onclick = () => setTab('details');
-  window.__ann = A; window.__stateAt = f => stateAt(f); window.__quadTiles = () => quadTiles(A.L.W, A.L.H); window.__trackAt = trackAt; window.__posePreds = posePreds; window.__twists = () => A.labels.tracks.flatMap(t => twists(t.keyframes).map(f => t.face + f)); // for automated tests
+  window.__ann = A; window.__stateAt = f => stateAt(f); window.__stickers = stickersHere; window.__quadTiles = () => quadTiles(A.L.W, A.L.H); window.__trackAt = trackAt; window.__posePreds = posePreds; window.__twists = () => A.labels.tracks.flatMap(t => twists(t.keyframes).map(f => t.face + f)); // for automated tests
 }
 
 export async function closeAnnotator() {
@@ -210,6 +210,34 @@ function stateAt(f, a = A) {
 }
 const movesDone = f => A.labels.moves.filter(m => m.f1 <= f);
 const moveAt = f => A.labels.moves.find(m => m.f0 <= f && f < m.f1);
+// The layer turning on frame f (layerTurn(): face, stickers, rotation, angle), or null between moves.
+function turnAt(f = A.cur) { const m = moveAt(f); return m && f > m.f0 ? layerTurn(m, turnProgress(m, f)) : null; }
+// Where local cell k of track t is drawn, in the face's own 0..1 coordinates: turned with the layer when the face is the
+// one turning (it spins about its center), null when the sticker sits on a side face's turning strip (it has left
+// the face's plane: only the 3D pose can place it).
+function cellUV(t, k, tr) {
+  const u = (k % 3 + 0.5) / 3, v = (Math.floor(k / 3) + 0.5) / 3;
+  if (!tr || !tr.layer.has(FACES.indexOf(t.face) * 9 + localToCanon(Math.floor(k / 3), k % 3, t.rot))) return [u, v];
+  if (t.face !== tr.face) return null;
+  const a = tr.deg * Math.PI / 180, du = u - 0.5, dv = v - 0.5; // clockwise seen from outside = clockwise in the face's own coordinates
+  return [0.5 + Math.cos(a) * du - Math.sin(a) * dv, 0.5 + Math.sin(a) * du + Math.cos(a) * dv];
+}
+// For tests: every sticker drawn on the current frame, { i (index in the cube state), at (normalized), color, how }.
+function stickersHere() {
+  const tr = turnAt(A.cur), tp = tr && turnPose(), out = [], st = stateAt(A.cur);
+  for (const { t, at } of visibleTracks()) {
+    const Hm = homog(at.corners);
+    for (let k = 0; k < 9; k++) { const uv = cellUV(t, k, tr); if (uv) out.push({ i: FACES.indexOf(t.face) * 9 + localToCanon(Math.floor(k / 3), k % 3, t.rot), at: Hm(uv[0], uv[1]), how: uv[0] === (k % 3 + 0.5) / 3 && uv[1] === (Math.floor(k / 3) + 0.5) / 3 ? 'face' : 'turned face' }); }
+  }
+  const drawn = new Set(visibleTracks().map(x => x.t.face));
+  if (tp) for (const q of turnedStickers(tp, tr)) if (!(Math.floor(q.i / 9) === FACES.indexOf(tr.face) && drawn.has(tr.face))) out.push({ i: q.i, at: q.at, how: '3d' });
+  return out.map(o => ({ ...o, color: st[o.i] }));
+}
+function turnPose() { // pose for drawing the turning layer's side stickers
+  if (!A || A.trk || A.mode === 'new') return null;
+  if (A.cube) { cubeSync(); return A.cube.pose; }
+  const p = poseHere(); return poseGood(p) ? p : null;
+}
 const selMove = () => A.msel && A.labels.moves.find(m => m.id === A.msel);
 const unreviewedMove = m => m.src !== 'human' && m.reviewed === false;
 const isSolved = s => !s.includes('?') && [...FACES].every((_, i) => s.slice(i * 9, i * 9 + 9) === s[i * 9 + 4].repeat(9));
@@ -401,7 +429,7 @@ function draw3D() {
   if (ok) A.lastPose = { R: p.R, t: p.t, f: A.cur };
   const q = ok ? p : A.lastPose;
   if (!q) { g.fillStyle = '#8a91a0'; g.font = '13px system-ui'; g.textAlign = 'center'; g.fillText('No pose yet', w / 2, h / 2); return; }
-  drawCube3D(g, w, h, viewRot(q), stateAt(A.cur), { dim: !ok, mark: new Set(visibleTracks().map(x => x.t.face)) });
+  drawCube3D(g, w, h, viewRot(q), stateAt(A.cur), { turning: turnAt(A.cur), dim: !ok, mark: new Set(visibleTracks().map(x => x.t.face)) });
   const cap = document.getElementById('cube3dCap');
   if (cap) cap.textContent = (ok ? (v3.yaw || v3.pitch ? 'Turned by dragging · double-click: back to the camera view' : 'As the camera sees it · drag to look around') : `No pose on this frame · showing frame ${q.f}`) + moveCaption();
 }
@@ -680,11 +708,12 @@ const POS = ['top left', 'top', 'top right', 'left', 'center', 'right', 'bottom 
 const ccache = new Map();
 function colorCheck(t, at) {
   if (!video.videoWidth || video.readyState < 2) return null;
-  const st = stateAt(A.cur), key = `${frameSeq}|${t.rot}|${st}|${JSON.stringify(at.corners)}|${at.occ.join()}`, hit = ccache.get(t.id);
+  const st = stateAt(A.cur), tr = turnAt(A.cur), key = `${frameSeq}|${A.cur}|${t.rot}|${st}|${JSON.stringify(at.corners)}|${at.occ.join()}`, hit = ccache.get(t.id);
   if (hit?.key === key) return hit.res;
   const labs = sampleCells(at.corners), cols = faceStickers(st, t.face, t.rot), occ = new Set(at.occ);
   const res = labs.map((lab, k) => {
     if (occ.has(k)) return { status: 'covered' };
+    if (tr && tr.layer.has(FACES.indexOf(t.face) * 9 + localToCanon(Math.floor(k / 3), k % 3, t.rot))) return { status: 'turning' };
     if (!lab) return { status: 'glare' };
     const d = COLOR_KEYS.map(c => [c, dE(lab, REF_LAB[c])]).sort((a, b) => a[1] - b[1]), det = d[0][0], c = cols[k];
     if (c === '?') return { status: 'unknown', det };
@@ -721,7 +750,22 @@ function render() {
   const dpr = devicePixelRatio || 1, W = stage.clientWidth, H = stage.clientHeight;
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
-  const st = stateAt(A.cur);
+  const st = stateAt(A.cur), tr = turnAt(A.cur), tp = tr && turnPose();
+  const dotAt = (x, y, r, c, o = false, ck = null) => { // one sticker: its label color, and a ring with the color the camera sees
+    if (ck?.det) {
+      ctx.beginPath(); ctx.arc(x, y, r + 3.2, 0, 7); ctx.lineWidth = 3.4; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.stroke();
+      ctx.lineWidth = 2.4; ctx.strokeStyle = COLORS[ck.det].hex; ctx.stroke();
+      if (ck.status === 'bad' || ck.status === 'close') {
+        ctx.beginPath(); ctx.arc(x, y, r + 6.6, 0, 7); ctx.lineWidth = 2.2; ctx.strokeStyle = ck.status === 'bad' ? '#ff4757' : '#ffb020';
+        if (ck.status === 'close') ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]);
+      }
+    }
+    ctx.globalAlpha = o ? 0.45 : 1;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = COLORS[c].hex; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.stroke();
+    if (o) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x - r * 1.2, y - r * 1.2); ctx.lineTo(x + r * 1.2, y + r * 1.2); ctx.moveTo(x + r * 1.2, y - r * 1.2); ctx.lineTo(x - r * 1.2, y + r * 1.2); ctx.stroke(); }
+    else if (r >= 8) { ctx.fillStyle = COLORS[c].ink; ctx.font = `700 ${Math.round(r * 1.05)}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(c === '?' ? '?' : c, x, y + 0.5); }
+    ctx.globalAlpha = 1;
+  };
   if (A.trk?.bmp) { const [x0, y0] = toScreen([0, 0]), [x1, y1] = toScreen([1, 1]); ctx.drawImage(A.trk.bmp, x0, y0, x1 - x0, y1 - y0); }
   for (const { t, at } of visibleTracks()) {
     if (A.trk && (t === A.trk.t || A.trk.kind === 'cube')) continue;
@@ -735,20 +779,14 @@ function render() {
     const cols = faceStickers(st, t.face, t.rot), occ = new Set(at.occ), cell = Math.min(dist(S[0], S[1]), dist(S[0], S[3])) / 3, r = clamp(cell * 0.2, 3.5, 13);
     const chk = checkOn && (video.paused || sel) ? colorCheck(t, at) : null;
     cols.forEach((c, k) => {
-      const [x, y] = Hm((k % 3 + 0.5) / 3, (Math.floor(k / 3) + 0.5) / 3), o = occ.has(k), ck = chk?.[k];
-      if (ck?.det) { // outer ring: the color the camera sees here
-        ctx.beginPath(); ctx.arc(x, y, r + 3.2, 0, 7); ctx.lineWidth = 3.4; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.stroke();
-        ctx.lineWidth = 2.4; ctx.strokeStyle = COLORS[ck.det].hex; ctx.stroke();
-        if (ck.status === 'bad' || ck.status === 'close') {
-          ctx.beginPath(); ctx.arc(x, y, r + 6.6, 0, 7); ctx.lineWidth = 2.2; ctx.strokeStyle = ck.status === 'bad' ? '#ff4757' : '#ffb020';
-          if (ck.status === 'close') ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]);
-        }
+      const uv = cellUV(t, k, tr);
+      if (!uv) { // on the turning layer's strip: drawn from the 3D pose below, or marked as moving
+        if (tp) return;
+        const [x, y] = Hm((k % 3 + 0.5) / 3, (Math.floor(k / 3) + 0.5) / 3);
+        ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.setLineDash([2, 3]); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.stroke(); ctx.setLineDash([]); return;
       }
-      ctx.globalAlpha = o ? 0.45 : 1;
-      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = COLORS[c].hex; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.stroke();
-      if (o) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x - r * 1.2, y - r * 1.2); ctx.lineTo(x + r * 1.2, y + r * 1.2); ctx.moveTo(x + r * 1.2, y - r * 1.2); ctx.lineTo(x - r * 1.2, y + r * 1.2); ctx.stroke(); }
-      else if (r >= 8) { ctx.fillStyle = COLORS[c].ink; ctx.font = `700 ${Math.round(r * 1.05)}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(c === '?' ? '?' : c, x, y + 0.5); }
-      ctx.globalAlpha = 1;
+      const [x, y] = Hm(uv[0], uv[1]), ck = chk?.[k];
+      dotAt(x, y, r, c, occ.has(k), ck);
     });
     const center = st[FACES.indexOf(t.face) * 9 + 4], label = `${t.face} · ${COLORS[center].name}${at.key ? ' ◆' : ''}`;
     ctx.font = '600 12px system-ui'; const tw = ctx.measureText(label).width, top = S.reduce((m, p) => p[1] < m[1] ? p : m, S[0]);
@@ -768,6 +806,17 @@ function render() {
       ctx.setLineDash(e.hidden ? [3, 5] : []); ctx.lineWidth = e.hidden ? 1 : 1.3; ctx.strokeStyle = e.hidden ? 'rgba(58,214,255,.35)' : 'rgba(58,214,255,.75)'; ctx.stroke();
     }
     ctx.setLineDash([]);
+  }
+  if (tp) { // the turning layer from the 3D pose: its block's edges and the stickers it carries off the side faces
+    ctx.setLineDash([]); ctx.lineWidth = 1.6; ctx.strokeStyle = 'rgba(255,176,32,.9)'; ctx.beginPath();
+    for (const e of turnedLayerEdges(tp, tr)) { ctx.moveTo(...toScreen(e.a)); ctx.lineTo(...toScreen(e.b)); }
+    ctx.stroke();
+    const drawn = new Set(visibleTracks().map(x => x.t.face));
+    for (const q of turnedStickers(tp, tr)) {
+      if (Math.floor(q.i / 9) === FACES.indexOf(tr.face) && drawn.has(tr.face)) continue; // drawn with its face track
+      const S = q.quad.map(toScreen), [x, y] = toScreen(q.at), cell = Math.min(dist(S[0], S[1]), dist(S[0], S[3])) / 0.284 / 3;
+      dotAt(x, y, clamp(cell * 0.2 * Math.max(0.4, q.facing), 3, 13), st[q.i]);
+    }
   }
   if (A.cube && gp) for (const c of cornerPoints(gp)) { // fit cube: corner handles
     if (!c.at) continue;
