@@ -110,6 +110,11 @@ const key = (f, face) => ({ f, corners: truth[f][face].corners, occluded: [], sr
   check(/already a keyframe/.test(await lastToast()), 'T on a keyframe explains what to do');
   await sel('U'); await go(10); await p.keyboard.press('t'); await p.waitForTimeout(200);
   check(/no keyframe before this frame/.test(await lastToast()), 'T with no keyframe before explains Shift+T');
+  // header timer: counts active labeling time live, opens Details on click
+  const tm = await p.evaluate(async () => { const A = window.__ann; A.time.active_s = 3725; A.lastAct = performance.now(); await new Promise(r => setTimeout(r, 1300)); const el = document.querySelector('#annTimer'); return { txt: el.textContent, idle: el.classList.contains('idle') }; });
+  check(/^1:02:0\d$/.test(tm.txt) && !tm.idle, `timer shows the active time and counts (${tm.txt})`);
+  await p.click('#annTimer'); check(await p.locator('#annTime').isVisible(), 'clicking the timer opens Labeling time in Details');
+  await p.click('[data-tab="faces"]');
   // 6. tracked keyframes carry no covers; covers an older tracker set can be cleared in one step (a person's are kept)
   const tk = (await A(() => window.__ann.labels.tracks.flatMap(t => t.keyframes.filter(k => k.src === 'track')).map(k => k.occluded.length)));
   check(tk.length >= 2 && tk.every(n => n === 0), `tracked keyframes have no covered stickers (${tk.length} keys)`);

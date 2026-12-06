@@ -58,6 +58,9 @@ const FACE_DEF = {
   L: { n: [-1, 0, 0], p: (r, c) => [-1, 1 - r, c - 1] },
   B: { n: [0, 0, -1], p: (r, c) => [1 - c, 1 - r, -1] },
 };
+// cubie center of facelet (r, c) of a face and the face's outward normal, in cube coordinates (x right, y up, z front)
+export const facePos = (f, r, c) => FACE_DEF[f].p(r, c);
+export const faceNormal = f => FACE_DEF[f].n;
 const GEO = [];
 for (const f of FACES) for (let i = 0; i < 9; i++) GEO.push({ p: FACE_DEF[f].p(Math.floor(i / 3), i % 3), n: FACE_DEF[f].n });
 const key = (p, n) => p.join(',') + '|' + n.join(',');

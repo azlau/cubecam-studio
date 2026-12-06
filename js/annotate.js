@@ -63,6 +63,7 @@ export async function openAnnotator({ id, dir }) {
   if (!A.labels.tracks.length) A.sel = null; else A.sel = A.labels.tracks[0].id;
   video.requestVideoFrameCallback(onVideoFrame);
   seek(0);
+  updateTimer(); $('#annTimer').onclick = () => setTab('details');
   window.__ann = A; window.__quadTiles = () => quadTiles(A.L.W, A.L.H); // for automated tests
 }
 
@@ -130,6 +131,17 @@ function activity() {
   A.time.active_s += dt;
   if (who) A.time.by[who] = (A.time.by[who] || 0) + dt;
 }
+// Header timer: active labeling time, counting live while someone works and stopping after IDLE_CAP s without input.
+const fmtTimer = s => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
+function updateTimer() {
+  const el = $('#annTimer'); if (!A || !el) return;
+  const since = A.lastAct == null ? Infinity : (performance.now() - A.lastAct) / 1000, idle = since > IDLE_CAP;
+  const s = A.time.active_s + (idle ? 0 : since); // the stretch since the last input is added at the next one
+  el.querySelector('span').textContent = fmtTimer(s);
+  el.classList.toggle('idle', idle);
+  el.title = `Time spent labeling this recording: ${fmtActive(s)} (all sessions${Object.keys(A.time.by).length ? ', saved per annotator' : ''}). ${idle ? `Paused: it counts while you click, type, drag or play the video, and stops after ${IDLE_CAP} s without input.` : 'Counting.'} Click for details.`;
+}
+setInterval(updateTimer, 1000);
 // a person changed or confirmed keyframe k
 function touch(k) {
   k.updated = new Date().toISOString();

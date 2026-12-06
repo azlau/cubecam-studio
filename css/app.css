@@ -154,6 +154,8 @@ main { overflow: hidden; position: relative; }
 .view.ann { padding: 0; display: flex; flex-direction: column; overflow: hidden; }
 .ann-head { display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--surface); flex: none; }
 .ann-title { line-height: 1.25; } .ann-title > div:first-child { font-weight: 620; }
+.ann-timer { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line, rgba(255,255,255,.12)); background: transparent; color: inherit; font: 600 13px system-ui; font-variant-numeric: tabular-nums; cursor: pointer; }
+.ann-timer svg { width: 15px; height: 15px; } .ann-timer.idle { color: var(--mut); } .ann-timer:not(.idle) svg { color: var(--ok); }
 .save-state { font-size: 12.5px; color: var(--mut); display: inline-flex; align-items: center; gap: 6px; }
 .save-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
 .save-state.busy::before { background: var(--warn); } .save-state.err::before { background: var(--bad); } .save-state.err { color: var(--bad); }
