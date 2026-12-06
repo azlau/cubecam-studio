@@ -244,13 +244,14 @@ export function cubeFaces(rgba, w, h, opts = {}) {
 // faces where the blob detector found none (on the real stickerless benchmark the blob detector finds a right face on
 // about a quarter of the frames; the cube fit with the known state on about 45%, and without a state is too often
 // wrong to use). Each face says where it came from (src 'blobs' or 'cube').
-export function detectAll(rgba, w, h, { state = null, refs, detect } = {}) {
-  let out = detect(rgba, w, h, refs ? { refs } : {}).map(f => ({ ...f, src: 'blobs' }));
+export function detectAll(rgba, w, h, { state = null, refs, detect, focal } = {}) {
+  const out = detect(rgba, w, h, refs ? { refs } : {}).map(f => ({ ...f, src: 'blobs' }));
   if (!state || /\?/.test(state)) return out;
-  out = out.filter(f => stateAgreement(f.cells, state) >= 1); // a face whose colors no face of the cube has is wrong
+  // (the blob detector's faces are kept even where they disagree with the state: the state may be out of date, e.g. a
+  // scramble entered but the moves not labeled yet)
   const ctr = q => [q.reduce((s, p) => s + p[0], 0) / 4, q.reduce((s, p) => s + p[1], 0) / 4];
   const size = q => Math.sqrt(Math.abs((q[2][0] - q[0][0]) * (q[3][1] - q[1][1]) - (q[3][0] - q[1][0]) * (q[2][1] - q[0][1])) / 2);
-  for (const f of cubeFaces(rgba, w, h, { state, ...(refs ? { refs } : {}) })) {
+  for (const f of cubeFaces(rgba, w, h, { state, ...(refs ? { refs } : {}), ...(focal ? { focal } : {}) })) {
     const c = ctr(f.corners), s = size(f.corners);
     if (out.some(o => { const d = ctr(o.corners); return Math.hypot(c[0] - d[0], c[1] - d[1]) < 0.5 * s; })) continue;
     out.push({ ...f, src: 'cube' });
