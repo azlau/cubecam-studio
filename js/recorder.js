@@ -1,6 +1,7 @@
 // Camera capture -> WebCodecs encoder -> WebM muxer -> file on disk (streamed, constant memory).
 // Every encoded frame's timestamp is logged so labels can reference exact frames.
-import { Muxer, FileSystemWritableFileStreamTarget } from '../vendor/webm-muxer.mjs';
+import { Muxer, FileSystemWritableFileStreamTarget, StreamTarget } from '../vendor/webm-muxer.mjs';
+import { muxTarget } from './memfs.js';
 import { store } from './store.js';
 
 export const PRESETS = {
@@ -76,7 +77,7 @@ export class Recorder {
     const at = audio ? this.stream.getAudioTracks()[0] : null, as = at?.getSettings();
     const fileStream = await (await dir.getFileHandle('video.webm', { create: true })).createWritable();
     const muxer = new Muxer({
-      target: new FileSystemWritableFileStreamTarget(fileStream),
+      target: muxTarget(fileStream, { FileSystemWritableFileStreamTarget, StreamTarget }),
       video: { codec: CODECS[codec].mux, width: W, height: H, frameRate: fps },
       audio: at ? { codec: 'A_OPUS', numberOfChannels: as.channelCount || 1, sampleRate: as.sampleRate || 48000 } : undefined,
       firstTimestampBehavior: 'permissive', type: 'webm',

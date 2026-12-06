@@ -126,7 +126,8 @@ main { overflow: hidden; position: relative; }
 @media (min-width: 1151px) { .rec-main { position: sticky; top: 0; } }
 .stage { position: relative; background: #07080a; border-radius: var(--r); overflow: hidden; aspect-ratio: 16 / 9; border: 1px solid var(--line); }
 .stage video { width: 100%; height: 100%; object-fit: contain; display: block; }
-.stage.mirror video { transform: scaleX(-1); }
+.stage.mirror video, .stage.mirror .rec-detect { transform: scaleX(-1); }
+.rec-detect { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .guide-box { position: absolute; left: 50%; top: 50%; width: 42%; aspect-ratio: 1; transform: translate(-50%, -50%); border: 1.5px dashed rgba(255, 255, 255, .22); border-radius: 12px; pointer-events: none; }
 .stage.recording { border-color: var(--rec); box-shadow: 0 0 0 1px var(--rec); }
 .hud { position: absolute; left: 14px; top: 14px; display: flex; gap: 12px; align-items: center; background: rgba(0, 0, 0, .62); padding: 6px 12px; border-radius: 999px; font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -280,6 +281,8 @@ dialog h3 { font-size: 17px; }
 .imp-ch legend { padding: 0 4px; font-weight: 600; }
 .imp-prog { margin-top: 12px; }
 .mode-pill.bottom { top: auto; bottom: 14px; }
+.mode-pill .btn { pointer-events: auto; margin-left: 6px; height: 26px; }
+.mode-pill:has(.btn) { white-space: nowrap; padding: 4px 6px 4px 14px; }
 
 /* add video dialog */
 .addv .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -317,3 +320,46 @@ dialog.capturing .av-stage { position: fixed; inset: 0; margin: auto; width: min
 .mvlist button.unrev { border-color: #ffb020; background: rgba(255,176,32,.14); }
 .mvlist button.now { background: #4a5263; }
 .mvlist button.sel { background: #5b8cff; border-color: #cfdcff; color: #fff; }
+/* Try it without a folder */
+.try-only { display: none !important; }
+body.trying .try-only { display: revert !important; }
+body.trying label.try-only.filebtn { display: inline-flex !important; }
+body.trying .folder-only, body.no-rec .rec-only { display: none !important; }
+@media (pointer: fine) { .touch-only { display: none !important; } }
+.filebtn { position: relative; cursor: pointer; }
+.filebtn input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; font-size: 0; }
+.try-intro { margin-bottom: 16px; }
+.try-intro h3 { margin: 0 0 8px; }
+.try-intro ol { margin: 0 0 8px; padding-left: 20px; line-height: 1.6; }
+.try-intro .ic { width: 16px; height: 16px; vertical-align: -3px; }
+.gate-or { margin-top: 6px; }
+/* Phones: navigation along the bottom, the annotator stacked (video and transport on top, the side panel below) */
+@media (max-width: 760px) {
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; height: 100dvh; }
+  .rail { grid-row: 2; flex-direction: row; justify-content: space-around; padding: 4px 8px calc(4px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--line); }
+  .rail .brand { display: none; }
+  .navbtn { flex: 1; justify-content: center; padding: 10px; }
+  main { grid-row: 1; }
+  .view { padding: 16px 14px 28px; }
+  .vhead { flex-wrap: wrap; gap: 12px; }
+  .view.ann { padding: 0; }
+  .ann-head { height: auto; min-height: 48px; padding: 4px 8px; gap: 4px; }
+  .ann-title { min-width: 0; overflow: hidden; } .ann-title > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #annSub, .ann-timer, #annHelp { display: none; }
+  .save-state { font-size: 11px; white-space: nowrap; }
+  .ann-body { display: flex; flex-direction: column; overflow-y: auto; }
+  .ann-main { flex: none; border-right: 0; }
+  .ann-stage { flex: none; height: min(56vw, 42dvh); min-height: 0; touch-action: none; }
+  .transport { gap: 2px; padding: 4px 6px; }
+  .transport .icon-btn { width: 40px; height: 40px; }
+  #tTime, #tRate, #tQuad, #tLoupe { display: none; }
+  .frame-box input { width: 64px; }
+  .timeline { height: 120px; }
+  .ann-side { flex: none; min-height: 60dvh; }
+  .tabpanel { overflow: visible; }
+  .toasts { left: 10px; right: 10px; bottom: calc(64px + env(safe-area-inset-bottom)); pointer-events: none; }
+  .toast { max-width: none; }
+  .mode-pill:has(.btn) { top: auto; bottom: 8px; }
+  .pill-hint { display: none; }
+  .rec-bar { flex-wrap: wrap; }
+}

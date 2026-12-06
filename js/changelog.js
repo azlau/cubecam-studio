@@ -3,6 +3,11 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 31, date: '2026-12-06', title: 'Try it without a folder, also on a phone', items: [
+    'The start screen has <b>Try it without a folder</b> (or open the app with <code>?try</code>): open a video from your files or camera roll, or record one, and try face detection and labeling. Nothing is saved; Annotate → Details downloads the labels and the video to keep them.',
+    'Works on phones and tablets, where no folder can be chosen: the app lays itself out for a small screen, detected faces get <b>Accept all</b> and <b>Dismiss</b> buttons, and on a touch screen <b>Record with the camera app</b> records a clip with the phone’s own camera.',
+    'Record → <b>Detect faces live</b> outlines the faces the detector finds on the camera preview, before or while recording.',
+  ] },
   { id: 30, date: '2026-12-06', title: 'The layer turns during a move', items: [
     'Between a move’s first and last frame the layer now turns on the video: the turning face’s stickers spin, and with a 3D pose the stickers it carries off the side faces are drawn where they are, with the layer’s outline in orange. A move with the wrong face or timing stands out at once.',
     'The 3D view turns the layer too, and the color check leaves the moving stickers out.',

@@ -171,7 +171,7 @@ function provOut(k, t) {
 }
 
 /* ================= saving & undo ================= */
-function setSave(cls, txt) { const s = $('#saveState'); s.className = 'save-state ' + cls; s.textContent = txt; }
+function setSave(cls, txt) { if (store.memory && cls !== 'err' && /^Saved/.test(txt)) txt = 'Not saved (try mode)'; const s = $('#saveState'); s.className = 'save-state ' + cls; s.textContent = txt; }
 function serialize(a) {
   const st = a.labels.cube.state, r5 = v => Math.round(v * 1e5) / 1e5;
   const tracks = a.labels.tracks.filter(t => t.keyframes.length).map(t => ({
@@ -893,7 +893,11 @@ function render() {
   if (A.trk?.kind === 'cube') { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `Tracking the cube ${A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur} · ${Math.max(0, A.trk.path.length - 1)} frames · ${A.trk.path.at(-1)?.faces?.join(', ') || ''} · Esc stops (keeps what was tracked)`; }
   else if (A.trk) { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `Tracking ${FACE_NAMES[A.trk.t.face]} face ${A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur} · ${Math.max(0, A.trk.path.length - 1)} frames · Esc stops`; }
   else if (A.mode === 'new') mp.textContent = `Click the 4 corners of one face (${A.pending.length}/4) · Esc cancels`;
-  else if (np) mp.textContent = `${np} face${np > 1 ? 's' : ''} found · click to accept${np > 1 ? ' · Enter: all' : ''} · Esc: dismiss`;
+  else if (np) { // buttons too, for touch screens without Enter and Esc
+    const html = `${np} face${np > 1 ? 's' : ''} found<span class="pill-hint"> · tap one to accept</span> <button class="btn sm primary" data-pact="all">${np > 1 ? 'Accept all' : 'Accept'}</button> <button class="btn sm" data-pact="none">Dismiss</button>`;
+    if (mp.dataset.html !== html) { mp.innerHTML = html; mp.dataset.html = html; }
+  }
+  if (!np || A.mode === 'new' || A.trk || A.cube || A.quad) delete mp.dataset.html;
   draw3D();
 }
 // Magnifier: shows the video around the corner being placed or dragged, drawn from the full-resolution frame.
@@ -1468,7 +1472,9 @@ function accept(list, auto = false) {
   if (!auto) toast(list.length === 1 ? `Added ${FACE_NAMES[list[0].face]} face. Check the colors; R rotates, 1–6 changes the face.` : `Added ${list.map(p => FACE_NAMES[p.face]).join(', ')}.`);
   setTab('faces'); changed();
 }
+function download(blob, name) { const url = URL.createObjectURL(blob), l = document.createElement('a'); l.href = url; l.download = name; document.body.append(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000); }
 function dismissProps() { A.props = null; requestRender(); }
+$('#modePill').addEventListener('click', e => { const b = e.target.closest('[data-pact]'); if (!b || !A) return; if (b.dataset.pact === 'all') accept(props()); else dismissProps(); });
 function toggleAuto(on = !autoAccept) {
   autoAccept = on; prefs.set('autoAccept', on);
   toast(on ? 'Confident detections will be added without a click (marked not reviewed).' : 'Detected faces wait for your click.'); renderSide();
@@ -1985,7 +1991,10 @@ const fmtActive = s => s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${Math.round(
 function renderDetails() {
   const m = A.meta, v = m.video || {}, c = m.conditions || {}, L = opts.lists || {};
   const sel = (id, list, val) => `<select data-cond="${id}">${list.map(x => `<option ${x === val ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
-  $('#tab-details').innerHTML = `
+  $('#tab-details').innerHTML = `${store.memory ? `
+    <div class="sec keep"><h3>Keep your work</h3>
+      <p class="mut sm" style="margin:0 0 8px">Try mode saves nothing: the labels are gone when you close or reload the page. Download them to keep them; Import recordings in a dataset folder takes the video and labels together.</p>
+      <div class="row"><button class="btn sm primary" data-act="dlLabels">Download labels</button><button class="btn sm" data-act="dlVideo">Download video</button></div></div>` : ''}
     <div class="sec"><h3>Recording</h3><dl class="kv">
       <dt>${m.source ? 'Added' : 'Recorded'}</dt><dd>${m.created ? fmtDate(m.created) : '–'}</dd><dt>Duration</dt><dd>${fmtDur(v.duration_s)}</dd><dt>Frames</dt><dd>${A.frames.length}${A.approx ? ' (estimated)' : ''}</dd>
       <dt>Resolution</dt><dd>${v.width || '–'}×${v.height || '–'} @ ${v.fps_nominal || '–'} fps</dd><dt>Codec</dt><dd>${esc(v.encoder?.codec || '–')}</dd><dt>Bitrate</dt><dd>${v.encoder ? Math.round(v.encoder.bitrate / 1000) + ' kbps' : '–'}</dd>
@@ -2028,6 +2037,8 @@ $('.ann-side').addEventListener('click', e => {
     if (a === 'help') { e.preventDefault(); showHelp(); }
     if (a === 'rotL') rotate(-1); if (a === 'rotR') rotate(1); if (a === 'fill') fillFromImage();
     if (a === 'clearCovers') clearTrackerCovers();
+    if (a === 'dlLabels') download(new Blob([JSON.stringify(serialize(A), null, 1)], { type: 'application/json' }), `${A.id}_labels.json`);
+    if (a === 'dlVideo') download(A.file, `${A.id}.${/mp4|quicktime/.test(A.file.type) ? (A.file.type.includes('quicktime') ? 'mov' : 'mp4') : 'webm'}`);
     if (a === 'cubeMode') toggleCube();
     if (a === 'cubeFwd') runCube(1);
     if (a === 'cubeBack') runCube(-1);

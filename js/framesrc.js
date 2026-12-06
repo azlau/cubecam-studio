@@ -42,6 +42,7 @@ export class FrameSource {
 
   async index() {
     const f = this.file, head = await readSlice(f, 0, Math.min(f.size, 1 << 20));
+    if (uint(head, 0, 4) !== 0x1a45dfa3) throw new Error('Tracking works on WebM videos (recorded or captured in the app). This video is another format; detection (S) and labeling by hand work on it.');
     let seg = null;
     for (const el of children(head, 0, head.length)) if (el.id === ID.Segment) { seg = el; break; }
     if (!seg) throw new Error('Not a WebM video file.');

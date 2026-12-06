@@ -1,7 +1,8 @@
 // Capturing a clip that plays on this page (a YouTube player or a video) into a recording folder. The browser records
 // its own tab, cropped to the player element (Region Capture, desktop Chrome and Edge), and the frames are encoded
 // like the app's own recordings: VP9 WebM with a keyframe every second, frames.json, meta.json, empty labels.json.
-import { Muxer, FileSystemWritableFileStreamTarget } from '../vendor/webm-muxer.mjs';
+import { Muxer, FileSystemWritableFileStreamTarget, StreamTarget } from '../vendor/webm-muxer.mjs';
+import { muxTarget } from './memfs.js';
 import { store, META_FORMAT, LABELS_FORMAT } from './store.js';
 import { stamp, slug } from './util.js';
 
@@ -44,7 +45,7 @@ export async function recordClip({ stream, keep, done, stop = () => false, maxHe
   const fps = Math.round(track.getSettings().frameRate || 30) || 30, cfg = await vp9Config(W, H, Math.min(60, fps));
   const id = stamp() + (slug(name) ? '_' + slug(name) : ''), dir = await store.createRecording(id);
   const ws = await (await dir.getFileHandle('video.webm', { create: true })).createWritable();
-  const muxer = new Muxer({ target: new FileSystemWritableFileStreamTarget(ws), video: { codec: 'V_VP9', width: W, height: H, frameRate: cfg.framerate }, firstTimestampBehavior: 'permissive', type: 'webm' });
+  const muxer = new Muxer({ target: muxTarget(ws, { FileSystemWritableFileStreamTarget, StreamTarget }), video: { codec: 'V_VP9', width: W, height: H, frameRate: cfg.framerate }, firstTimestampBehavior: 'permissive', type: 'webm' });
   let err = null; const enc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: e => { err = e; } });
   enc.configure(cfg);
   const cv = new OffscreenCanvas(W, H), g = cv.getContext('2d'), ts = [], src = [];

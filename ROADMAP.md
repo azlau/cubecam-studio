@@ -139,7 +139,7 @@ without a starting keyframe, which is what the trackers, Fit cube and solve deco
 - **Model**: a small keypoint network (heatmaps, MobileNet-class backbone, or a YOLO-pose-nano-class model) trained
   in Python, exported to ONNX and run in the browser with ONNX Runtime Web (WebGPU, WASM fallback), so detection stays
   local like everything else. Target: real time at 640 px.
-- **In the app**: S uses the model (the classic detector stays as a fallback); "detect every Nth frame" proposes cube
+- **In the app**: S, the live detection on the camera preview and try mode use the model (the classic detector stays as a fallback); "detect every Nth frame" proposes cube
   keyframes for a whole video; the cube tracker re-detects lost faces instead of only predicting them; the review queue
   (Training loop above) shows the frames where the model is unsure or disagrees with the labels.
 - **Benchmark**: keypoint error (px), face identity accuracy, pose angle error and the fraction of frames found, on
@@ -153,6 +153,8 @@ Measure the six sticker colours under each recording's lighting, and use them fo
 
 ### Phone recorder (Android)
 Chrome on Android can encode video but cannot write to a folder the user chooses.
+- Done (first step): **Try it without a folder** records on the phone into memory (or through the camera app), with
+  live detection on the preview; labels and video download from Details. Nothing persists between visits yet.
 - Record into the browser's private storage on the phone.
 - A "Send to computer" button packages each recording as a zip, or shares it through Android's Share sheet.
 - On the computer, bring the recording in with Import recordings…
@@ -162,6 +164,8 @@ Chrome on Android can encode video but cannot write to a folder the user chooses
 
 ### Touch-friendly annotation
 A phone or tablet layout for labeling:
+- Done: a stacked phone layout (video, transport and timeline on top, side panel below, navigation at the bottom),
+  larger transport buttons, Accept all / Dismiss buttons for detected faces.
 - pinch to zoom
 - corner dragging with an offset magnifier
 - on-screen buttons for frame stepping, R, K and so on

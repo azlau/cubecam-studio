@@ -1,5 +1,6 @@
 import { $, $$, esc, fmtBytes, fmtDur, fmtDate, stamp, slug, toast, confirmDialog, prefs, debounce } from './util.js';
 import { store, META_FORMAT, LABELS_FORMAT } from './store.js';
+import { putFile } from './memfs.js';
 import { Recorder, PRESETS, mbPerMin, supported, codecSupport } from './recorder.js';
 import { solved, centersOnly, applyAlg, randomScramble, validate, remapAlg, orientationText, DEFAULT_ORIENTATION, COLORS, FACES } from './cube.js';
 import { orientPicker } from './orient-ui.js';
@@ -8,6 +9,7 @@ import { orientPicker } from './orient-ui.js';
 import { initAnnotator, openAnnotator, closeAnnotator } from './annotate.js';
 import { importFrom, importSummary } from './import.js';
 import { addVideoDialog } from './addvideo.js';
+import { detectFaces } from './detect.js';
 import { showChanges, hasNews } from './changelog.js';
 
 export const LIGHTING = ['Daylight (window)', 'Overhead room light', 'Desk lamp', 'Mixed', 'Dim / evening', 'Backlit (window behind)'];
@@ -34,10 +36,14 @@ $$('.navbtn').forEach(b => b.onclick = () => show(b.dataset.view));
 
 /* ---------------- gate ---------------- */
 async function boot() {
-  if (!supported()) {
+  if (params.has('try')) return enterTry();
+  const tryBtn = primary => `<button class="btn ${primary ? 'primary' : ''}" id="gTry"><svg><use href="#i-play"/></svg>Try it without a folder</button>`;
+  const tryNote = '<div class="note sm"><b>Try it without a folder:</b> open or record a video and try face detection and labeling. Nothing is saved; download the labels to keep them.</div>';
+  const wire = () => { $('#gTry').onclick = () => enterTry(); };
+  if (!supported() || !window.showDirectoryPicker) { // phones, tablets, Safari, Firefox: no dataset folder, but trying works
     $('#gate').hidden = false;
-    $('#gateBody').innerHTML = `<div class="note">This browser can't record to a local folder. Open CubeCam Studio in <b>Google Chrome</b> or <b>Microsoft Edge</b> (version 114 or newer) on your computer.</div>`;
-    return;
+    $('#gateBody').innerHTML = `${tryBtn(true)}${tryNote}<div class="note">A dataset folder needs <b>Google Chrome</b> or <b>Microsoft Edge</b> (version 114 or newer) on a computer.</div>`;
+    return wire();
   }
   if (params.get('storage') === 'opfs') { await store.useOPFS(); return enter(); }
   const st = await store.restore();
@@ -46,10 +52,24 @@ async function boot() {
   $('#gateBody').innerHTML = `
     ${st === 'prompt' ? `<button class="btn primary" id="gReconnect"><svg><use href="#i-folder"/></svg>Reopen “${esc(store.pending.name)}”</button> ` : ''}
     <button class="btn ${st === 'prompt' ? '' : 'primary'}" id="gPick"><svg><use href="#i-folder"/></svg>${st === 'prompt' ? 'Choose another folder' : 'Choose dataset folder'}</button>
-    <div class="note">Pick an empty folder for a new dataset, or a folder you used before. The app creates <code>recordings/</code> inside it, one subfolder per video. Your browser will ask for permission to edit files in that folder.</div>`;
+    <div class="note">Pick an empty folder for a new dataset, or a folder you used before. The app creates <code>recordings/</code> inside it, one subfolder per video. Your browser will ask for permission to edit files in that folder.</div>
+    <div class="gate-or">${tryBtn(false)}</div>${tryNote}`;
+  wire();
   $('#gPick').onclick = async () => { try { await store.pick(); enter(); } catch (e) { if (e.name !== 'AbortError') toast(e.message, 'error'); } };
   if ($('#gReconnect')) $('#gReconnect').onclick = async () => { if (await store.reconnect()) enter(); else toast('Permission was not granted.', 'error'); };
 }
+// Try it without a folder: the whole app on a folder in memory (js/memfs.js). Recording needs WebCodecs and
+// MediaStreamTrackProcessor (desktop Chrome/Edge, Chrome on Android); elsewhere the phone's camera app records instead.
+async function enterTry() {
+  await store.useMemory();
+  document.body.classList.add('trying'); document.body.classList.toggle('no-rec', !supported());
+  $('.navbtn[data-view=record]').hidden = !supported();
+  $('#switchDs').textContent = 'Use a folder instead'; $('#switchDs').hidden = !window.showDirectoryPicker;
+  $('.ds-label').textContent = 'Try mode';
+  if (!params.has('try')) { params.set('try', ''); history.replaceState(null, '', location.pathname + '?' + params.toString().replace(/=(&|$)/g, '$1')); }
+  enter();
+}
+window.addEventListener('beforeunload', e => { if (store.memory && library.length) { e.preventDefault(); e.returnValue = ''; } });
 function enter() {
   $('#gate').hidden = true; $('#app').hidden = false;
   $('#dsName').textContent = store.name;
@@ -58,6 +78,10 @@ function enter() {
 }
 $('#switchDs').onclick = async () => {
   if (recorder.rec) return toast('Stop the recording first.', 'error');
+  if (store.memory) {
+    if (library.length && !await confirmDialog({ title: 'Leave try mode?', body: 'The videos and labels you made here are not saved and will be gone. Download the labels first (Annotate → Details) to keep them.', ok: 'Leave', danger: true })) return;
+    library = []; params.delete('try'); location.href = location.pathname + (params.size ? '?' + params : ''); return;
+  }
   try { await store.pick(); $('#dsName').textContent = store.name; view = null; show('library'); toast(`Opened ${store.name}`, 'ok'); } catch (e) { if (e.name !== 'AbortError') toast(e.message, 'error'); }
 };
 
@@ -79,6 +103,49 @@ $('#libImport').onclick = async () => {
 
 /* ---------------- add a video clip (YouTube or a file): js/addvideo.js ---------------- */
 $('#libAddVideo').onclick = () => addVideoDialog({ onAdded: () => renderLibrary() });
+// Open a video file (try mode): the file is used as it is (any format the browser plays), frame times estimated
+async function openVideoFile(file) {
+  if (!file) return;
+  if (!/^video\//.test(file.type) && !/\.(mp4|m4v|mov|webm|mkv|ogv)$/i.test(file.name)) return toast('That is not a video file.', 'error');
+  toast(`Opening ${file.name}…`);
+  try {
+    const info = await probeVideo(file), name = file.name.replace(/\.[^.]+$/, ''), id = stamp() + (slug(name) ? '_' + slug(name) : '');
+    const dir = await store.createRecording(id);
+    putFile(dir, 'video.webm', file);
+    if (info.thumb) await store.writeBlob(dir, 'thumb.jpg', info.thumb);
+    await store.writeJSON(dir, 'labels.json', { format: LABELS_FORMAT, version: 1, recording: id, updated: new Date().toISOString(), cube: { state: centersOnly(DEFAULT_ORIENTATION), source: 'manual', scramble: null, orientation: DEFAULT_ORIENTATION }, tracks: [] });
+    await store.writeJSON(dir, 'meta.json', { format: META_FORMAT, version: 1, id, name, created: new Date(file.lastModified || Date.now()).toISOString(), app: 'CubeCam Studio (opened file)',
+      video: { width: info.width, height: info.height, fps_nominal: info.fps, duration_s: +info.duration.toFixed(3), size_bytes: file.size, frames: Math.round(info.duration * info.fps), encoder: { codec: file.type || null, container: file.type || null } },
+      camera: { label: 'Video file' }, conditions: {}, source: { kind: 'file', title: file.name } });
+    await openRecording(id);
+    if (view === 'annotate') toast('Press Detect (S, or the scan button) to find the cube’s faces on this frame.', 'ok');
+  } catch (e) { toast('Could not open the video: ' + e.message, 'error'); console.error(e); }
+}
+// size, duration, frame rate (from the frames the player shows for a moment; 30 if that does not work) and a thumbnail
+async function probeVideo(file) {
+  const v = document.createElement('video'), url = URL.createObjectURL(file);
+  v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+  try {
+    await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error('this browser cannot play it')); });
+    const out = { width: v.videoWidth, height: v.videoHeight, duration: v.duration || 0, fps: 30, thumb: null };
+    if (v.requestVideoFrameCallback) {
+      const ts = [];
+      await new Promise(res => {
+        const done = () => { v.pause(); res(); }, tick = (_, m) => { ts.push(m.mediaTime); if (ts.length >= 12) done(); else v.requestVideoFrameCallback(tick); };
+        v.requestVideoFrameCallback(tick); v.play().catch(done); setTimeout(done, 1500);
+      });
+      const d = ts.slice(1).map((t, i) => t - ts[i]).filter(x => x > 0.002).sort((a, b) => a - b);
+      if (d.length >= 4) { const f = 1 / d[Math.floor(d.length / 2)]; out.fps = [24, 25, 30, 48, 50, 60, 90, 120, 240].reduce((b, x) => Math.abs(x - f) < Math.abs(b - f) ? x : b, 30); }
+    }
+    await new Promise(res => { v.onseeked = res; v.currentTime = Math.min(0.5, out.duration / 2); setTimeout(res, 1500); });
+    const c = document.createElement('canvas'); c.width = 480; c.height = Math.round(480 * out.height / Math.max(1, out.width));
+    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    out.thumb = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.82));
+    return out;
+  } finally { v.removeAttribute('src'); v.load(); URL.revokeObjectURL(url); }
+}
+for (const id of ['libOpenFile', 'libCamFile', 'emptyOpenFile', 'emptyCamFile']) { const i = $('#' + id); if (i) i.onchange = () => { openVideoFile(i.files[0]); i.value = ''; }; }
+window.__openVideoFile = openVideoFile; // for automated tests
 
 /* ---------------- offline app: service worker, updates, install ---------------- */
 // The hosted app caches itself so it opens without internet. A local copy (start scripts) is not cached:
@@ -150,7 +217,7 @@ async function renderLibrary() {
   const bytes = library.reduce((s, r) => s + (r.meta.video?.size_bytes || 0), 0);
   const keys = library.reduce((s, r) => s + r.sum.keys, 0), lframes = library.reduce((s, r) => s + r.sum.frames, 0);
   const full = library.filter(r => r.sum.faces.size === 6).length;
-  $('#libSummary').textContent = library.length ? `${library.length} recording${library.length === 1 ? '' : 's'} in ${store.name}` : `Dataset folder: ${store.name}`;
+  $('#libSummary').textContent = store.memory ? `Try mode: ${library.length ? `${library.length} video${library.length === 1 ? '' : 's'}, ` : ''}nothing is saved` : library.length ? `${library.length} recording${library.length === 1 ? '' : 's'} in ${store.name}` : `Dataset folder: ${store.name}`;
   $('#libStats').innerHTML = [
     [library.length, 'Recordings'], [fmtDur(secs), 'Footage'], [fmtBytes(bytes), 'On disk'],
     [secs ? `${fmtBytes(bytes / (secs / 60))}` : '–', 'Average per minute'], [keys.toLocaleString(), 'Keyframes labeled'], [lframes.toLocaleString(), 'Labeled face-frames'], [`${full}/${library.length}`, 'All 6 faces labeled'],
@@ -302,7 +369,8 @@ async function enterRecord() {
     if (!codecs.vp9 && !codecs.av1) { $('#recMsg').textContent = 'This browser cannot encode VP9 or AV1 video.'; return; }
   }
   $('#recStage').classList.toggle('mirror', $('#mirror').checked);
-  await openCamera();
+  $('#liveDetect').checked = live.on = prefs.get('liveDetect', store.memory);
+  await openCamera(); liveLoop();
 }
 async function openCamera() {
   if (view !== 'record' || recorder.rec) return;
@@ -389,6 +457,37 @@ async function stopRec() {
   $$('#recForm select, #recForm input#fAudio').forEach(x => x.disabled = false);
   stopping = false;
 }
+/* ---------------- live detection on the camera preview ---------------- */
+// Runs the face detector (js/detect.js) on the preview a few times a second and outlines the faces it finds, with
+// their center color. Only drawn, never saved.
+const live = { on: false, busy: false, timer: null, cv: document.createElement('canvas'), n: 0, ms: 0 };
+function liveLoop() {
+  clearTimeout(live.timer);
+  if (!live.on || view !== 'record') { $('#recDetect').hidden = true; return; }
+  live.timer = setTimeout(liveLoop, 120);
+  const v = $('#recVideo'), out = $('#recDetect');
+  if (live.busy || !v.videoWidth || v.readyState < 2) return;
+  live.busy = true;
+  try {
+    const t0 = performance.now(), sc = Math.min(1, 480 / v.videoWidth), w = Math.round(v.videoWidth * sc), h = Math.round(v.videoHeight * sc);
+    live.cv.width = w; live.cv.height = h; const g = live.cv.getContext('2d', { willReadFrequently: true }); g.drawImage(v, 0, 0, w, h);
+    const found = detectFaces(g.getImageData(0, 0, w, h).data, w, h);
+    live.ms = live.ms ? live.ms * 0.8 + (performance.now() - t0) * 0.2 : performance.now() - t0;
+    // the overlay covers the stage; the video is letterboxed inside it (object-fit: contain)
+    const r = out.getBoundingClientRect(), dpr = devicePixelRatio || 1; out.width = Math.round(r.width * dpr); out.height = Math.round(r.height * dpr); out.hidden = false;
+    const k = Math.min(out.width / w, out.height / h), ox = (out.width - w * k) / 2, oy = (out.height - h * k) / 2, c = out.getContext('2d');
+    c.clearRect(0, 0, out.width, out.height); c.lineWidth = 3 * dpr; c.lineJoin = 'round';
+    for (const d of found) {
+      const col = COLORS[d.cells?.[4]]?.hex || '#5b8cff';
+      c.strokeStyle = '#000'; c.lineWidth = 5 * dpr; c.beginPath(); d.corners.forEach(([x, y], i) => i ? c.lineTo(ox + x * k, oy + y * k) : c.moveTo(ox + x * k, oy + y * k)); c.closePath(); c.stroke();
+      c.strokeStyle = col; c.lineWidth = 3 * dpr; c.stroke();
+    }
+    $('#recInfo').dataset.live = `${found.length} face${found.length === 1 ? '' : 's'} · ${Math.round(live.ms)} ms`;
+    $('#liveInfo').textContent = `Live detection: ${$('#recInfo').dataset.live}`;
+  } catch (e) { console.warn(e); } finally { live.busy = false; }
+}
+$('#liveDetect').onchange = () => { live.on = $('#liveDetect').checked; prefs.set('liveDetect', live.on); $('#liveInfo').textContent = ''; liveLoop(); };
+window.__liveDetect = () => $('#recInfo').dataset.live || ''; // for automated tests
 function setupLists() {
   $('#cubeList').innerHTML = (prefs.get('cubes', [])).map(c => `<option value="${esc(c)}">`).join('');
   $('#locList').innerHTML = (prefs.get('locations', [])).map(c => `<option value="${esc(c)}">`).join('');

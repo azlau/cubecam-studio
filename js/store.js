@@ -10,6 +10,8 @@
 //     labels.json                annotations (cube state + face tracks)
 //     thumb.jpg                  preview image
 
+import { MemDir } from './memfs.js';
+
 const DB = 'cubecam-studio', OS = 'kv';
 function idb(mode, fn) {
   return new Promise((res, rej) => {
@@ -62,8 +64,11 @@ export const store = {
     await this.open(h);
   },
   async useOPFS() { await this.open(await navigator.storage.getDirectory(), true); }, // test/demo storage
+  // Try it without a folder: everything in memory, nothing saved (js/memfs.js)
+  async useMemory() { await this.open(new MemDir('Not saved'), true); this.memory = true; this.name = 'Trying it out: nothing is saved'; },
+  memory: false,
   async open(h, temp = false) {
-    this.root = h; this.name = temp ? 'Browser storage (test)' : h.name;
+    this.root = h; this.name = temp ? 'Browser storage (test)' : h.name; this.memory = false;
     let ds = await this.readJSON(h, 'dataset.json');
     if (!ds) {
       ds = { format: DATASET_FORMAT, version: 1, created: new Date().toISOString(), color_scheme: { U: 'W', R: 'R', F: 'G', D: 'Y', L: 'O', B: 'B' }, colors: { W: 'white', Y: 'yellow', R: 'red', O: 'orange', G: 'green', B: 'blue' } };

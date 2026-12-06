@@ -8,9 +8,19 @@ Record webcam videos of a Rubik's cube under varied conditions, then label the v
 
 Everything stays on your computer. There is no server, account or upload.
 
+## Try it without a folder (any browser, also on a phone)
+
+On the start screen, click **Try it without a folder**, or open the app with `?try` at the end of the address (e.g. `https://<user>.github.io/cubecam-studio/?try`). Nothing is saved, so no folder is needed:
+
+- **Open a video…** takes any video the browser can play (MP4 from a phone camera roll, WebM, MOV on Safari). Frame times are estimated from the frame rate.
+- **Record:** in Chrome or Edge on a computer, and Chrome on Android, the Record tab records as usual, into memory. On a touch screen, **Record with the camera app** opens the phone's camera instead (also on iPhone and iPad, where in-browser recording is not available).
+- **Detect** (the scan button, or S) outlines the faces it finds on the current frame; tap one to accept it, or **Accept all**. **Detect faces live** on the Record tab does the same on the camera preview. Today's detector looks for the 3×3 grid of sticker colors; the trained detector on the roadmap will take its place.
+- Label faces, fit the cube and so on as in a dataset. Tracking (T, B) needs a WebM video recorded or captured in the app.
+- Everything is gone when the page is closed or reloaded (the app asks first). **Annotate → Details → Download labels** (and Download video) keeps them; bring both into a dataset later.
+
 ## Requirements
 
-- **Google Chrome or Microsoft Edge** (version 114 or newer) on Windows, macOS or Linux. The app uses WebCodecs and the File System Access API, which Firefox and Safari do not support yet.
+- For a dataset folder: **Google Chrome or Microsoft Edge** (version 114 or newer) on Windows, macOS or Linux (to just try the app, any recent browser works: see above). The app uses WebCodecs and the File System Access API, which Firefox and Safari do not support yet.
 - Python 3, only to serve the app locally (any static web server works).
 
 ## Start
