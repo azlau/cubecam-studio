@@ -17,6 +17,27 @@ When the cube turns out of view and comes back, the face's corners may be listed
 
 ## Later
 
+### Training loop: filter, predict, review
+Label the easy frames by hand first, then let a trained model point to the hard ones.
+- **Colour-consistency filter for training:** interpolated labels are wrong where a layer was part-way through a turn. Before a frame or sticker is used for training, compare its label with the colour the camera sees (as the live colour check does) and drop disagreements. This could be an option in `tools/cubecam_labels.py`. Alternatively, weight keyframes and frames close to them more.
+- **Prediction import:** run the model on every frame and save its predictions per recording.
+- **Review queue:** the app lists frames worth a look, worst first, and shows the prediction as a proposal to accept or fix (accepted labels count as reviewed). Retrain and repeat.
+  - frames where the model is unsure
+  - frames where it disagrees with an interpolated label
+  - frames that fail the colour check
+  - frames with an unlabelled visible face
+
+### Turned layers: split face
+When a layer is part-way through a turn, each side face splits into a 1×3 strip and a 2×3 block. Each piece is flat, so four corners per piece describe it exactly.
+- A key on a selected face splits it at the nearest row or column boundary into two quads, keyframed and interpolated separately.
+- It is stored as an optional `split` on the keyframe; the loader still outputs 9 sticker positions.
+- The face of the turning layer itself stays a regular 3×3.
+- Planned for after the review queue, which will find the frames that need it.
+- Until then: fit the grid to the part that didn't move and mark the turned row's stickers as covered, or leave the stretch unlabelled.
+
+### Moves on the timeline
+Each recording currently has one cube state. A completed turn changes 20 stickers for the rest of the video. Mark moves on the timeline (e.g. "U, frames 120–135") and work out the state after each one with the scramble move logic. Until then, label recordings without completed turns, or only up to the first one.
+
 ### Anonymized export
 Export the dataset with the person in the video hidden, for example by blurring faces and the background outside the cube.
 
