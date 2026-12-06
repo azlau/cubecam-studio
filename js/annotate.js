@@ -424,20 +424,21 @@ function quadTiles(W, H) {
   const t = selTrack(), at = t && trackAt(t, A.cur);
   if (!at || !video.videoWidth) return { t, at, tiles: [] };
   const vw = video.videoWidth, vh = video.videoHeight, V = at.corners.map(([x, y]) => [x * vw, y * vh]);
-  // with the inner points: 4 columns (corner, inner, inner, corner) x 2 rows, so every tile sits where its point is
+  // with the grid crossings: 4 columns (crossing, corner, corner, crossing) x 2 rows; the editable corners stay together
+  // in the middle, each crossing beside its corner on the same side
   const cols = quadInner ? 4 : 2, g = 6, tw = (W - (cols + 1) * g) / cols, th = (H - 3 * g) / 2;
   const side = (dist(V[0], V[1]) + dist(V[1], V[2]) + dist(V[2], V[3]) + dist(V[3], V[0])) / 4;
   // by default a tile spans about a third of the face's side; the wheel scales that
   const m = clamp(Math.sqrt(tw * th) * 3.2 / Math.max(side, 1) * quadZ, 0.5, 40);
   const s0 = V.reduce((b, p, i) => p[0] + p[1] < V[b][0] + V[b][1] ? i : b, 0); // top-left corner on screen
-  const col = i => g + i * (tw + g), r0 = g, r1 = 2 * g + th, last = cols - 1;
-  const tiles = [[col(0), r0], [col(last), r0], [col(last), r1], [col(0), r1]].map(([x, y], q) => {
+  const col = i => g + i * (tw + g), r0 = g, r1 = 2 * g + th, a = quadInner ? 1 : 0, b = a + 1;
+  const tiles = [[col(a), r0], [col(b), r0], [col(b), r1], [col(a), r1]].map(([x, y], q) => {
     const j = (s0 + q) % 4, live = drag?.kind === 'qcorner' && drag.j === j;
     return { x, y, w: tw, h: th, j, m, c: live ? drag.center : V[j], name: ['Top left', 'Top right', 'Bottom right', 'Bottom left'][q] };
   });
   if (quadInner) { // where the sticker grid lines cross, next to each corner: on the dark gaps when the corners are right
     const Hm = homog(V), U = [[0, 0], [1, 0], [1, 1], [0, 1]];
-    [[col(1), r0], [col(2), r0], [col(2), r1], [col(1), r1]].forEach(([x, y], q) => {
+    [[col(0), r0], [col(3), r0], [col(3), r1], [col(0), r1]].forEach(([x, y], q) => {
       const j = (s0 + q) % 4, uv = [(1 + U[j][0]) / 3, (1 + U[j][1]) / 3];
       tiles.push({ x, y, w: tw, h: th, j, m, inner: true, uv, c: Hm(...uv), name: 'Grid crossing' });
     });

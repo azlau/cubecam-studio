@@ -46,7 +46,8 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   // grid crossings: 4 more tiles between the corner tiles, centered on the inner grid points
   check(Q.all === 8 && Q.inner.length === 4, `grid crossing tiles shown too (${Q.all} tiles)`);
   const cx = Q.inner.map(t => t.x), corX = Q.tiles.map(t => t.x);
-  check(Math.min(...cx) > Math.min(...corX) && Math.max(...cx) < Math.max(...corX), 'grid crossings sit between the corner tiles');
+  check(Math.min(...cx) < Math.min(...corX) && Math.max(...cx) > Math.max(...corX) && Math.max(...corX) - Math.min(...corX) < Math.max(...cx) - Math.min(...cx), 'corner tiles in the middle, grid crossings on the left and right');
+  check(Q.inner.every(t => { const c = Q.tiles.find(c => c.j === t.j); return c.y === t.y && (c.x === Math.min(...corX)) === (t.x < c.x); }), 'each crossing is beside its corner, on the same side');
   const hom = (q, u, v) => { const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q, dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3, den = dx1 * dy2 - dx2 * dy1, g = (dx3 * dy2 - dx2 * dy3) / den, h = (dx1 * dy3 - dx3 * dy1) / den, w = g * u + h * v + 1; return [((x1 - x0 + g * x1) * u + (x3 - x0 + h * x3) * v + x0) / w, ((y1 - y0 + g * y1) * u + (y3 - y0 + h * y3) * v + y0) / w]; };
   const kc = (await key(60)).corners.map(([x, y]) => [x * 640, y * 360]);
   check(Q.inner.every(t => { const e = hom(kc, ...t.uv); return Math.hypot(e[0] - t.c[0], e[1] - t.c[1]) < 0.01; }) && new Set(Q.inner.map(t => t.uv.join())).size === 4, 'each crossing tile is centered on its grid point');
