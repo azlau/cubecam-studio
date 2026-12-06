@@ -7,7 +7,8 @@ import { detectFaces } from './detect.js';
 import { FrameSource } from './framesrc.js';
 import { followFace, smoothPath } from './trackrun.js';
 import { benchmark, stretches, summaryText } from './bench.js';
-import { fitPose, predictFaces, estimateFocal, rotvec, fovDeg } from './pose.js';
+import { fitPose, predictFaces, estimateFocal, rotvec, rodrigues, fovDeg, cubeEdges } from './pose.js';
+import { drawCube3D, turn, mm } from './cube3d.js';
 
 let poseOn = prefs.get('posePred', true), opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), quadZ = prefs.get('quadZoom', 1), quadInner = prefs.get('quadInner', true), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
 const video = $('#annVideo'), cv = $('#annCanvas'), ctx = cv.getContext('2d'), stage = $('#annStage');
@@ -21,7 +22,7 @@ const typing = e => e.target.closest('input, textarea, select, [contenteditable]
 export function initAnnotator(o) {
   opts = o;
   if (bound) return; bound = true;
-  bindStage(); bindTransport(); bindTimeline(); bindKeys();
+  bindStage(); bindTransport(); bindTimeline(); bindKeys(); bind3D();
   // capture phase: counted before the input's own handler changes the frame or makes an edit
   const view = $('#v-annotate');
   ['pointerdown', 'wheel'].forEach(ev => view.addEventListener(ev, activity, { capture: true, passive: true }));
@@ -236,7 +237,37 @@ function addPred(q) {
   toast(`Added the ${FACE_NAMES[q.face]} face where the 3D pose puts it. Drag its corners if it is off.`, 'ok');
   setTab('faces'); changed();
 }
-function togglePose() { poseOn = !poseOn; prefs.set('posePred', poseOn); toast(poseOn ? 'Predicted faces from the 3D pose shown.' : 'Predicted faces hidden.'); requestRender(); renderSide(); }
+// pose to draw overlays from on the current frame (null if none, or if the labeled faces do not fit one cube)
+function goodPose() { if (!A || !poseOn || A.trk || A.mode === 'new' || A.quad) return null; const p = poseHere(); return p && p.rms <= POSE_MAX_RMS ? p : null; }
+// 3D view: the cube as the camera sees it (looking along the ray to the cube's center), turned further by dragging
+let v3 = { yaw: 0, pitch: 0 }, v3drag = null;
+function viewRot(p) {
+  const n = Math.hypot(...p.t), d = p.t.map(v => v / n), ax = [d[1], -d[0], 0], s = Math.hypot(ax[0], ax[1]), ang = Math.acos(Math.max(-1, Math.min(1, d[2])));
+  const ray = s < 1e-9 ? rodrigues([0, 0, 0]) : rodrigues(ax.map(v => v / s * ang)); // turns the ray onto the view axis
+  return mm(turn(v3.yaw, v3.pitch), mm(ray, p.R));
+}
+function draw3D() {
+  const c = document.getElementById('cube3d'); if (!c || !A) return;
+  const dpr = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight; if (!w || !h) return;
+  if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const p = poseHere(), ok = p && p.rms <= POSE_MAX_RMS;
+  if (ok) A.lastPose = { R: p.R, t: p.t, f: A.cur };
+  const q = ok ? p : A.lastPose;
+  if (!q) { g.fillStyle = '#8a91a0'; g.font = '13px system-ui'; g.textAlign = 'center'; g.fillText('No pose yet', w / 2, h / 2); return; }
+  drawCube3D(g, w, h, viewRot(q), A.labels.cube.state, { dim: !ok, mark: new Set(visibleTracks().map(x => x.t.face)) });
+  const cap = document.getElementById('cube3dCap');
+  if (cap) cap.textContent = (ok ? (v3.yaw || v3.pitch ? 'Turned by dragging · double-click: back to the camera view' : 'As the camera sees it · drag to look around') : `No pose on this frame · showing frame ${q.f}`);
+}
+function bind3D() {
+  const side = $('.ann-side');
+  side.addEventListener('pointerdown', e => { if (e.target.id !== 'cube3d') return; v3drag = { x: e.clientX, y: e.clientY, yaw: v3.yaw, pitch: v3.pitch }; e.target.setPointerCapture(e.pointerId); e.preventDefault(); });
+  side.addEventListener('pointermove', e => { if (!v3drag) return; v3.yaw = v3drag.yaw - (e.clientX - v3drag.x) * 0.012; v3.pitch = Math.max(-1.6, Math.min(1.6, v3drag.pitch + (e.clientY - v3drag.y) * 0.012)); draw3D(); });
+  const end = () => { v3drag = null; };
+  side.addEventListener('pointerup', end); side.addEventListener('pointercancel', end);
+  side.addEventListener('dblclick', e => { if (e.target.id === 'cube3d') { v3 = { yaw: 0, pitch: 0 }; draw3D(); } });
+}
+function togglePose() { poseOn = !poseOn; prefs.set('posePred', poseOn); toast(poseOn ? 'Cube outline and predicted faces from the 3D pose shown.' : 'Cube outline and predicted faces hidden.'); requestRender(); renderSide(); }
 // Saved with the labels: the camera and the pose on every frame where 2 or more faces are keyframes.
 function poseExport(a) {
   const { W, H } = vidSize(a); if (!W || !H) return null;
@@ -517,6 +548,15 @@ function render() {
       ctx.fillStyle = at.key ? '#fff' : 'rgba(15,17,21,.9)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#5b8cff'; ctx.stroke();
     });
   }
+  const gp = goodPose();
+  if (gp) { // whole cube outline: visible edges solid, hidden ones faint
+    for (const e of cubeEdges(gp)) {
+      const a = toScreen(e.a), b2 = toScreen(e.b);
+      ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b2);
+      ctx.setLineDash(e.hidden ? [3, 5] : []); ctx.lineWidth = e.hidden ? 1 : 1.3; ctx.strokeStyle = e.hidden ? 'rgba(58,214,255,.35)' : 'rgba(58,214,255,.75)'; ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
   for (const q of posePreds() || []) { // faces the 3D pose predicts (not labeled on this frame)
     const S = q.corners.map(toScreen), Hm = homog(S), hov = A.mouse && inPoly(A.mouse, S);
     ctx.beginPath(); S.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath();
@@ -580,6 +620,7 @@ function render() {
   if (A.trk) { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `Tracking ${FACE_NAMES[A.trk.t.face]} face ${A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur} · ${Math.max(0, A.trk.path.length - 1)} frames · Esc stops`; }
   else if (A.mode === 'new') mp.textContent = `Click the 4 corners of one face (${A.pending.length}/4) · Esc cancels`;
   else if (np) mp.textContent = `${np} face${np > 1 ? 's' : ''} found · click to accept${np > 1 ? ' · Enter: all' : ''} · Esc: dismiss`;
+  draw3D();
 }
 // Magnifier: shows the video around the corner being placed or dragged, drawn from the full-resolution frame.
 function drawLoupe(W, H) {
@@ -1392,7 +1433,7 @@ function bindKeys() {
 function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
   const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
-    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['P', '3D pose: show / hide the faces it predicts (with 2 or more faces labeled); click one to add it'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['Delete', 'Delete keyframe here (Shift: whole track)'],
+    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['P', '3D pose: show / hide the cube outline and the faces it predicts (with 2 or more faces labeled); click a predicted face to add it'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['Delete', 'Delete keyframe here (Shift: whole track)'],
     ['G', 'Hide / show the selected face between the two keyframes around this frame (on a keyframe: the stretch before it)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],
@@ -1459,6 +1500,7 @@ function renderFaces() {
         <i style="background:${COLORS[centerOf(x.face)].hex}"></i><span><b>${x.face}</b> · ${esc(COLORS[centerOf(x.face)].name)}<br><span class="mut sm">${x.keyframes.length} keyframe${x.keyframes.length === 1 ? "" : "s"} · frames ${x.keyframes[0].f}–${x.keyframes.at(-1).f}</span></span>
         <span class="vis ${vis.has(x.id) ? '' : 'no'}">${vis.has(x.id) ? 'in view' : '–'}</span></button>`).join('') || '<p class="mut sm">None yet.</p>'}</div></div>
     <div class="hint"><b>How to label:</b> press <kbd>S</kbd> to detect faces and click one to accept it, or press <kbd>N</kbd> and click the four corners of a face. The app guesses which face it is from the colors. Check the overlay, then step through frames and drag the corners when they drift; each drag makes a keyframe and frames in between are interpolated. <a href="#" data-act="help">All shortcuts</a></div>`;
+  draw3D();
 }
 function poseSection() {
   const faces = poseFaces(A, A.cur), p = poseHere(), rf = recFocal(A), { W } = vidSize(A);
@@ -1472,9 +1514,10 @@ function poseSection() {
     body = `<p class="ccheck ${bad ? 'bad' : p.rms > 3 ? 'warn' : 'good'}" id="poseFit">${bad
       ? `<b>Faces do not fit one cube</b> · corners up to ${worst[1].toFixed(0)} px from the best cube, ${faces.length === 2 ? `on the ${FACE_NAMES[faces[0].face]} or the ${FACE_NAMES[faces[1].face]} face (with two faces it cannot tell which)` : `most on the ${FACE_NAMES[worst[0]]} face`}. Is each the right face (1–6), not turned (R), with its corners on the cube's corners?`
       : `<b>Fitted</b> from ${faces.map(x => x.face).join(', ')} · corners within ${p.max.toFixed(1)} px (rms ${p.rms.toFixed(1)}).${n ? ` ${n} more face${n > 1 ? 's' : ''} predicted: click ${n > 1 ? 'one' : 'it'} to add it.` : ''}`}</p>
-      <p class="mut sm" style="margin:6px 0 0">Camera: ${p.freeFocal ? `focal length ${Math.round(p.focal)} px (${fov(p.focal)}) fitted on this frame` : `focal length ${Math.round(p.focal)} px (${fov(p.focal)}), from ${rf.n} frames of this recording`}. P ${poseOn ? 'hides' : 'shows'} predicted faces.</p>`;
+      <p class="mut sm" style="margin:6px 0 0">Camera: ${p.freeFocal ? `focal length ${Math.round(p.focal)} px (${fov(p.focal)}) fitted on this frame` : `focal length ${Math.round(p.focal)} px (${fov(p.focal)}), from ${rf.n} frames of this recording`}. P ${poseOn ? 'hides' : 'shows'} the cube outline and predicted faces.</p>`;
   }
-  return `<div class="sec" id="poseSec"><h3>3D pose <label class="switch" style="float:right" title="Show the faces the 3D pose predicts (P)"><input type="checkbox" data-act="poseOn" ${poseOn ? 'checked' : ''}><span></span>Predict</label></h3>${body}</div>`;
+  return `<div class="sec" id="poseSec"><h3>3D pose <label class="switch" style="float:right" title="Show the cube outline and the faces the 3D pose predicts (P)"><input type="checkbox" data-act="poseOn" ${poseOn ? 'checked' : ''}><span></span>Overlay</label></h3>
+    <canvas id="cube3d" class="cube3d" aria-label="3D view of the cube"></canvas><p class="mut sm cube3d-cap" id="cube3dCap"></p>${body}</div>`;
 }
 function renderCube() {
   const st = A.labels.cube.state, v = validate(st), t = selTrack();

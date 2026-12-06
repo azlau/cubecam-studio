@@ -145,6 +145,23 @@ export function predictFaces(pose, { minFacing = 0.12 } = {}) {
   return out;
 }
 
+// How directly face f points at the camera with this pose (cosine; negative: facing away).
+export function faceFacing(pose, f) {
+  const n = mv(pose.R, faceNormal(f)), c = mv(pose.R, scale(faceNormal(f), 0.5)), v = [c[0] + pose.t[0], c[1] + pose.t[1], c[2] + pose.t[2]];
+  return -dot(n, v) / norm(v);
+}
+// The 12 cube edges in the image: [{ a, b (normalized), hidden (both faces along it point away) }].
+export function cubeEdges(pose) {
+  const out = [], cx = pose.W / 2, cy = pose.H / 2, AX = ['RL', 'UD', 'FB'], facing = Object.fromEntries(FACES.split('').map(f => [f, faceFacing(pose, f) > 0]));
+  for (let ax = 0; ax < 3; ax++) for (const s1 of [-0.5, 0.5]) for (const s2 of [-0.5, 0.5]) {
+    const o = [0, 1, 2].filter(k => k !== ax), A = [0, 0, 0], B = [0, 0, 0];
+    A[ax] = -0.5; B[ax] = 0.5; A[o[0]] = B[o[0]] = s1; A[o[1]] = B[o[1]] = s2;
+    const pa = project(pose, A, cx, cy), pb = project(pose, B, cx, cy); if (!pa || !pb) continue;
+    const f1 = AX[o[0]][s1 > 0 ? 0 : 1], f2 = AX[o[1]][s2 > 0 ? 0 : 1];
+    out.push({ a: [pa[0] / pose.W, pa[1] / pose.H], b: [pb[0] / pose.W, pb[1] / pose.H], hidden: !facing[f1] && !facing[f2] });
+  }
+  return out;
+}
 // Focal length for a whole recording: the median of free fits on frames with 2 or more faces. frames: list of face lists
 // (as for fitPose). Returns { focal, n } or null. Fits that do not fit well (rms over maxRms px) are left out.
 export function estimateFocal(frames, { W, H, maxRms = 4, maxFrames = 60 } = {}) {

@@ -56,8 +56,21 @@ const FRAMES = [20, 50, 80, 110, 140];
   // P hides predictions
   await go(60); 
   await p.locator('#annStage').hover(); await p.keyboard.press('p'); await p.waitForTimeout(150);
-  check(/hides|shows/.test(await p.locator('#poseSec').textContent()) && /shows predicted/.test(await p.locator('#poseSec').textContent()), 'P hides the predicted faces');
+  check(/hides|shows/.test(await p.locator('#poseSec').textContent()) && /shows the cube outline/.test(await p.locator('#poseSec').textContent()), 'P hides the cube outline and predicted faces');
   await p.keyboard.press('p'); await p.waitForTimeout(150);
+  // 3D view: drawn as the camera sees it; dragging turns it, double-click goes back
+  await go(80);
+  const snap3 = () => p.evaluate(() => document.getElementById('cube3d').toDataURL());
+  const v0 = await snap3();
+  const lit = await p.evaluate(() => { const c = document.getElementById('cube3d'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 0 && (d[i] > 120 || d[i + 1] > 120 || d[i + 2] > 120)) n++; return n / (d.length / 4); });
+  check(lit > 0.1 && /As the camera sees it/.test(await p.locator('#cube3dCap').textContent()), `3D view drawn (${Math.round(lit * 100)}% colored) as the camera sees it`);
+  await p.screenshot({ path: SP + '/pose_3d.png' });
+  const cb = await p.locator('#cube3d').boundingBox();
+  await p.mouse.move(cb.x + cb.width / 2, cb.y + cb.height / 2); await p.mouse.down(); await p.mouse.move(cb.x + cb.width / 2 + 120, cb.y + cb.height / 2 + 30, { steps: 5 }); await p.mouse.up();
+  const v1 = await snap3();
+  check(v1 !== v0 && /Turned by dragging/.test(await p.locator('#cube3dCap').textContent()), 'dragging turns the 3D view');
+  await p.locator('#cube3d').dblclick(); check(await snap3() === v0, 'double-click returns to the camera view');
+  await p.screenshot({ path: SP + '/pose_3d.png' });
   // a turned face is reported
   await go(110);
   await p.evaluate(() => { const A = window.__ann, k = A.labels.tracks.find(t => t.face === 'F').keyframes.find(k => k.f === 110); k.corners = [...k.corners.slice(1), k.corners[0]]; });
