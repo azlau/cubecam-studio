@@ -160,21 +160,34 @@ for (const id of ['libDemo', 'emptyDemo']) { const b = $('#' + id); if (b) b.onc
 // The hosted app caches itself so it opens without internet. A local copy (start scripts) is not cached:
 // it is already offline, and caching would hide code changes.
 if ('serviceWorker' in navigator && !$('#appVer').textContent.includes('local')) {
+  // Reload: hand over to the waiting new version, then reload the page. The new version may already be running here
+  // (another window of the app, e.g. the installed app and a browser tab, pressed Reload first): then there is nothing
+  // to hand over and a plain reload loads it. Look at the registration when clicked, not when the banner appeared.
   let reloading = false;
-  const offer = w => {
-    if (!navigator.serviceWorker.controller) return; // first install: nothing old is running
-    $('#appUpdate').hidden = false;
-    $('#appReload').onclick = async () => {
-      if (recorder.rec) return toast('Stop the recording first.', 'error');
-      if (view === 'annotate') await closeAnnotator(); // saves pending label edits
-      reloading = true; w.postMessage('skipWaiting');
-    };
+  const hadController = !!navigator.serviceWorker.controller;
+  const offer = () => { if (navigator.serviceWorker.controller) $('#appUpdate').hidden = false; }; // first install: nothing old is running
+  const reload = () => { reloading = true; location.reload(); };
+  $('#appReload').onclick = async () => {
+    if (recorder.rec) return toast('Stop the recording first.', 'error');
+    if (view === 'annotate') { // save pending label edits first
+      let err = null;
+      try { await Promise.race([closeAnnotator(), new Promise((_, no) => setTimeout(() => no(new Error('saving took too long')), 8000))]); } catch (e) { err = e; }
+      if (err && !await confirmDialog({ title: 'Reload anyway?', body: `The labels could not be saved (${err.message}). Reloading now loses the latest changes.`, ok: 'Reload', danger: true })) return;
+    }
+    const reg = await navigator.serviceWorker.getRegistration().catch(() => null), w = reg?.waiting;
+    if (!w) return reload();
+    reloading = true; w.postMessage('skipWaiting');
+    setTimeout(() => location.reload(), 4000); // if the switch is never reported, reload anyway
   };
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloading) location.reload(); });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloading) return location.reload();
+    // another window switched to the new version: this page still runs the old code, so offer to reload it
+    if (hadController) $('#appUpdate').hidden = false;
+  });
   if (params.has('signin')) { params.delete('signin'); history.replaceState(null, '', location.pathname + (params.size ? '?' + params : '')); }
   navigator.serviceWorker.register('./sw.js').then(reg => {
-    if (reg.waiting) offer(reg.waiting);
-    reg.addEventListener('updatefound', () => { const w = reg.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed') offer(w); }); });
+    if (reg.waiting) offer();
+    reg.addEventListener('updatefound', () => { const w = reg.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed') offer(); }); });
     // behind a login (Cloudflare Access) the app still opens from its cache after the sign-in expires,
     // but updates are redirected to the login page: notice that and offer to sign in again
     const signedIn = async () => { try { const r = await fetch(`./robots.txt?${Date.now()}`, { cache: 'no-store', redirect: 'manual' }); $('#appSignin').hidden = r.type !== 'opaqueredirect'; $('#appSignin a').href = location.pathname + (location.search ? location.search + '&' : '?') + 'signin=1'; } catch { /* offline */ } };
@@ -188,7 +201,7 @@ if ('serviceWorker' in navigator && !$('#appVer').textContent.includes('local'))
       try {
         await reg.update();
         if (reg.installing) { toast('Downloading the new version…'); await new Promise(r => { const w = reg.installing; w.addEventListener('statechange', () => { if (w.state !== 'installing') r(); }); }); }
-        if (reg.waiting) { offer(reg.waiting); toast('A new version is ready: click Reload.', 'ok'); }
+        if (reg.waiting) { offer(); toast('A new version is ready: click Reload.', 'ok'); }
         else toast(`You have the latest version (${$('#appVer').textContent.replace('Version ', '')}).`, 'ok');
       } catch { toast('Could not reach the update server. Try again in a moment.', 'error'); }
       btn.disabled = false; btn.textContent = 'Check for updates';

@@ -3,6 +3,9 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 38, date: '2026-12-06', title: 'Reload works in every window', items: [
+    '<b>Reload</b> (“A new version is ready”) did nothing in a window when the update had already been applied in another one, for example the installed app with a browser tab open. It now reloads in every window, and if the open recording’s labels cannot be saved first, it says so and asks.',
+  ] },
   { id: 37, date: '2026-12-06', title: 'Track the cube by its colors', items: [
     '<b>Track cube</b> (B) no longer needs labeled faces to start: when the cube state and its moves are known, it finds the cube by its colors, follows it through the video and adds keyframes (not reviewed) for every face it sees. On the stickerless demo solve it finds a correct face on about 80% of the frames between moves.',
   ] },

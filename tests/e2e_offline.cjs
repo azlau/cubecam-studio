@@ -58,6 +58,10 @@ const srv = http.createServer((q, r) => {
   await p.goto('http://127.0.0.1:8766/?storage=opfs'); await p.waitForSelector('#v-library:not([hidden])');
   await p.click('#appCheck'); await p.waitForTimeout(800);
   check(/latest version \(aaa1111\)/.test(await p.textContent('#toasts')) && await p.isHidden('#appUpdate'), 'Check for updates: says when the app is up to date');
+  // a second window (the installed app and a browser tab, say), with a recording open in the annotator
+  const q = await ctx.newPage(); q.on('pageerror', e => errs.push(e.message));
+  await q.goto('http://127.0.0.1:8766/?try&demo'); await q.waitForSelector('dialog.demo-dlg[open]');
+  await q.click('dialog.demo-dlg [data-demo=clip]'); await q.waitForFunction(() => window.__ann, null, { timeout: 20000 });
   build('bbb2222');
   await p.click('#appCheck');
   await p.waitForSelector('#appUpdate:not([hidden])', { timeout: 15000 });
@@ -65,6 +69,11 @@ const srv = http.createServer((q, r) => {
   await Promise.all([p.waitForNavigation({ timeout: 15000 }), p.click('#appReload')]);
   await p.waitForSelector('#v-library:not([hidden])');
   check((await p.textContent('#appVer')).includes('bbb2222'), 'Reload switches to the new version');
+  // the other window: the new version is already running there under it; its Reload still has to reload the page
+  await q.waitForSelector('#appUpdate:not([hidden])', { timeout: 15000 });
+  const qnav = await Promise.all([q.waitForNavigation({ timeout: 8000 }).then(() => true).catch(() => false), q.click('#appReload')]);
+  await q.waitForSelector('#appVer', { timeout: 5000 }).catch(() => {});
+  check(qnav[0] && (await q.textContent('#appVer')).includes('bbb2222'), 'Reload in a second window (annotator open) after the update was applied in the first one also switches it');
   const keys = await p.evaluate(() => caches.keys());
   check(keys.length === 1 && keys[0] === 'cubecam-bbb2222', `old version's cache removed: ${keys}`);
   check(!errs.length, `no page errors ${JSON.stringify(errs)}`);
