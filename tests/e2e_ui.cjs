@@ -253,6 +253,28 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   await p.keyboard.press('c'); await p.waitForTimeout(250);
   check(!(await p.$eval('#dlg', d => d.open)) && await stateNow() === bad, 'C never changes known colors, and does not interrupt with a dialog');
   check((await toasts()).includes('kept the known colors'), 'it reports stickers that look different');
+
+  // ---- live color check ----
+  await setC(0, false); await go(36); await p.waitForTimeout(400);
+  let cc = await p.$eval('#colorCheck', e => ({ cls: e.className, text: e.textContent })).catch(() => null);
+  check(cc && cc.cls.includes('good') && /(\d) of \1 stickers match/.test(cc.text), `a well-placed face passes the live color check: ${cc?.text}`);
+  check(await p.$$eval('.mini button[data-det]', b => b.length) >= 8, 'the sticker grid shows the color the camera sees for each sticker');
+  await p.screenshot({ path: SP + '/u8_check_good.png' });
+  await p.keyboard.press('r'); await p.waitForTimeout(400);
+  cc = await p.$eval('#colorCheck', e => ({ cls: e.className, text: e.textContent }));
+  check(cc.cls.includes('bad') && cc.text.includes('look') && await p.$$eval('.mini button.ck-bad', b => b.length) >= 2, `a face rotated a quarter turn off fails it and names the stickers: ${cc.text}`);
+  await p.screenshot({ path: SP + '/u9_check_bad.png' });
+  await p.keyboard.press('Shift+R');
+  // dragging a corner well off updates the check live
+  const cq = await A(() => window.__ann.labels.tracks[0].keyframes.find(k => k.f === 40).corners);
+  await go(40); await p.waitForTimeout(300);
+  const c2 = await scr(cq[2]); await p.mouse.move(...c2); await p.mouse.down(); await p.mouse.move(c2[0] + 90, c2[1] + 70, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(400);
+  cc = await p.$eval('#colorCheck', e => ({ cls: e.className, text: e.textContent }));
+  check(!cc.cls.includes('good'), `dragging a corner badly off is caught by the check: ${cc.text}`);
+  await p.keyboard.press('Control+z'); await p.waitForTimeout(300);
+  await p.keyboard.press('v'); await p.waitForTimeout(200);
+  check(!(await p.$('#colorCheck')) && !(await p.$('.mini button[data-det]')), 'V hides the color check');
+  await p.keyboard.press('v');
   console.log(fails ? `${fails} FAILURES` : 'ALL CHECKS PASSED', 'errors:', errs);
   await b.close(); process.exit(fails ? 1 : 0);
 })();

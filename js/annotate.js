@@ -4,7 +4,7 @@ import { store, LABELS_FORMAT } from './store.js';
 import { FACES, COLORS, COLOR_KEYS, FACE_NAMES, faceStickers, setFaceFromLocal, localToCanon, validate, solved, centersOnly, applyAlg, remapAlg, orientationText, DEFAULT_ORIENTATION, rgb2lab, dE, REF_LAB } from './cube.js';
 import { orientPicker } from './orient-ui.js';
 
-let opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), wacc = 0;
+let opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
 const video = $('#annVideo'), cv = $('#annCanvas'), ctx = cv.getContext('2d'), stage = $('#annStage');
 const tl = $('#timeline'), tctx = tl.getContext('2d');
 const grab = document.createElement('canvas'), gctx = grab.getContext('2d', { willReadFrequently: true });
@@ -225,7 +225,7 @@ function visibleTracks(f = A.cur) { return A.labels.tracks.map(t => ({ t, at: tr
 function sampleCells(corners) {
   const vw = video.videoWidth, vh = video.videoHeight;
   if (grab.width !== vw || grab.height !== vh) { grab.width = vw; grab.height = vh; }
-  gctx.drawImage(video, 0, 0, vw, vh);
+  if (grabSeq !== frameSeq || grab.dataset.src !== video.src) { gctx.drawImage(video, 0, 0, vw, vh); grabSeq = frameSeq; grab.dataset.src = video.src; }
   const H = homog(corners.map(([x, y]) => [x * vw, y * vh]));
   const side = (dist(H(0, 0), H(1, 0)) + dist(H(0, 1), H(1, 1)) + dist(H(0, 0), H(0, 1)) + dist(H(1, 0), H(1, 1))) / 12;
   const rad = Math.max(1, Math.round(side * 0.16)), out = [];
@@ -238,6 +238,35 @@ function sampleCells(corners) {
   }
   return out;
 }
+// Live color check: reads each sticker of a labeled face on the displayed frame and compares it with its label.
+// status: 'ok' (clear match), 'close' (matches, but another color is nearly as close), 'bad' (looks like another
+// color), 'unknown' (label is ?; det is what the image shows), 'covered' (marked covered, not checked).
+const POS = ['top left', 'top', 'top right', 'left', 'center', 'right', 'bottom left', 'bottom', 'bottom right'];
+const ccache = new Map();
+function colorCheck(t, at) {
+  if (!video.videoWidth || video.readyState < 2) return null;
+  const key = `${frameSeq}|${t.rot}|${A.labels.cube.state}|${JSON.stringify(at.corners)}|${at.occ.join()}`, hit = ccache.get(t.id);
+  if (hit?.key === key) return hit.res;
+  const labs = sampleCells(at.corners), cols = faceStickers(A.labels.cube.state, t.face, t.rot), occ = new Set(at.occ);
+  const res = labs.map((lab, k) => {
+    if (occ.has(k)) return { status: 'covered' };
+    if (!lab) return { status: 'glare' };
+    const d = COLOR_KEYS.map(c => [c, dE(lab, REF_LAB[c])]).sort((a, b) => a[1] - b[1]), det = d[0][0], c = cols[k];
+    if (c === '?') return { status: 'unknown', det };
+    const dl = dE(lab, REF_LAB[c]), other = Math.min(...d.filter(x => x[0] !== c).map(x => x[1]));
+    return { det, status: dl >= other ? 'bad' : other - dl < 8 ? 'close' : 'ok' };
+  });
+  ccache.set(t.id, { key, res });
+  return res;
+}
+function checkSummary(res) {
+  const n = s => res.filter(r => r.status === s).length, bad = res.map((r, k) => r.status === 'bad' ? k : -1).filter(k => k >= 0);
+  const known = n('ok') + n('close') + bad.length;
+  if (!known) return { cls: '', text: n('unknown') ? `Colors unknown: the image shows ${res.filter(r => r.status === 'unknown').length} readable stickers. Press C to fill them in.` : 'No stickers readable on this frame.' };
+  if (!bad.length) return { cls: n('close') ? 'warn' : 'good', text: `${n('ok') + n('close')} of ${known} stickers match the image${n('close') ? ` (${n('close')} close call${n('close') > 1 ? 's' : ''})` : ''}. Good enough for automatic colors.` };
+  return { cls: 'bad', text: `${bad.length} of ${known} sticker${known > 1 ? 's' : ''} look${bad.length === 1 ? 's' : ''} like a different color: ${bad.map(k => `${POS[k]} (looks ${COLORS[res[k].det].name.toLowerCase()})`).join(', ')}. Check the corners, the rotation (R), or whether ${bad.length === 1 ? 'it is' : 'they are'} covered or in glare.` };
+}
+function toggleCheck() { checkOn = !checkOn; prefs.set('colorCheck', checkOn); toast(checkOn ? 'Live color check on.' : 'Live color check off.'); requestRender(); renderSide(); }
 const nearestColor = lab => COLOR_KEYS.reduce((b, k) => dE(lab, REF_LAB[k]) < dE(lab, REF_LAB[b]) ? k : b, 'W');
 function suggest(corners, excludeFaces) {
   const labs = sampleCells(corners), st = A.labels.cube.state;
@@ -267,8 +296,17 @@ function render() {
     for (let i = 1; i < 3; i++) { ctx.moveTo(...Hm(i / 3, 0)); ctx.lineTo(...Hm(i / 3, 1)); ctx.moveTo(...Hm(0, i / 3)); ctx.lineTo(...Hm(1, i / 3)); }
     ctx.stroke();
     const cols = faceStickers(st, t.face, t.rot), occ = new Set(at.occ), cell = Math.min(dist(S[0], S[1]), dist(S[0], S[3])) / 3, r = clamp(cell * 0.2, 3.5, 13);
+    const chk = checkOn && (video.paused || sel) ? colorCheck(t, at) : null;
     cols.forEach((c, k) => {
-      const [x, y] = Hm((k % 3 + 0.5) / 3, (Math.floor(k / 3) + 0.5) / 3), o = occ.has(k);
+      const [x, y] = Hm((k % 3 + 0.5) / 3, (Math.floor(k / 3) + 0.5) / 3), o = occ.has(k), ck = chk?.[k];
+      if (ck?.det) { // outer ring: the color the camera sees here
+        ctx.beginPath(); ctx.arc(x, y, r + 3.2, 0, 7); ctx.lineWidth = 3.4; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.stroke();
+        ctx.lineWidth = 2.4; ctx.strokeStyle = COLORS[ck.det].hex; ctx.stroke();
+        if (ck.status === 'bad' || ck.status === 'close') {
+          ctx.beginPath(); ctx.arc(x, y, r + 6.6, 0, 7); ctx.lineWidth = 2.2; ctx.strokeStyle = ck.status === 'bad' ? '#ff4757' : '#ffb020';
+          if (ck.status === 'close') ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]);
+        }
+      }
       ctx.globalAlpha = o ? 0.45 : 1;
       ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = COLORS[c].hex; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.stroke();
       if (o) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x - r * 1.2, y - r * 1.2); ctx.lineTo(x + r * 1.2, y + r * 1.2); ctx.moveTo(x + r * 1.2, y - r * 1.2); ctx.lineTo(x - r * 1.2, y + r * 1.2); ctx.stroke(); }
@@ -586,6 +624,7 @@ function seek(i) {
 function onVideoFrame(now, md) {
   if (!A || !video.src) return;
   // while paused, the frame chosen by seek() is authoritative: a late callback for an earlier frame must not move the playhead
+  frameSeq++;
   const i = nearestFrame(md.mediaTime);
   if (!video.paused && i !== A.cur) { A.cur = i; updateTransport(); drawTimeline(); }
   requestRender(); // redraw the magnifier, which shows pixels of the displayed frame
@@ -746,7 +785,7 @@ function bindKeys() {
       a: () => seek(A.cur - 1), A: () => seek(A.cur - 10), d: () => seek(A.cur + 1), D: () => seek(A.cur + 10),
       Home: () => seek(0), End: () => seek(A.frames.length - 1),
       '+': () => zoomKey(1.4), '=': () => zoomKey(1.4), '-': () => zoomKey(1 / 1.4), '_': () => zoomKey(1 / 1.4),
-      z: zoomToFace, Z: zoomToFace, l: toggleLoupe, L: toggleLoupe,
+      z: zoomToFace, Z: zoomToFace, l: toggleLoupe, L: toggleLoupe, v: toggleCheck, V: toggleCheck,
       n: startNew, N: startNew, Escape: () => A.mode === 'new' ? cancelNew() : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
       r: () => rotate(1), R: () => rotate(-1), k: addKey, K: addKey, g: toggleGap, G: toggleGap,
       Delete: () => e.shiftKey ? delTrack() : delKey(), Backspace: () => e.shiftKey ? delTrack() : delKey(),
@@ -768,7 +807,7 @@ function showHelp() {
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],
     ['Wheel / pinch on video', 'Zoom at the pointer (+ / − keys too)'], ['Drag empty area', 'Pan when zoomed (or right-drag)'], ['Z', 'Zoom to the selected face'], ['F', 'Fit the whole video'],
-    ['L', 'Corner magnifier on / off'], ['Ctrl Z / Ctrl Shift Z', 'Undo / redo']];
+    ['L', 'Corner magnifier on / off'], ['V', 'Live color check on / off (ring = color the camera sees)'], ['Ctrl Z / Ctrl Shift Z', 'Undo / redo']];
   d.innerHTML = `<form method="dialog"><h3>Labeling shortcuts</h3><dl class="keys">${rows.map(([a, b]) => `<dt>${a.split(' / ').map(x => `<kbd>${esc(x)}</kbd>`).join(' / ')}</dt><dd>${esc(b)}</dd>`).join('')}</dl>
     <p class="mut sm" style="margin-top:14px">Labels are interpolated between keyframes. Add a keyframe whenever the overlay drifts off the stickers; every 10–20 frames is typical for slow motion.</p>
     <div class="dlg-actions"><button class="btn primary" value="ok">Got it</button></div></form>`;
@@ -796,12 +835,13 @@ function renderFaces() {
   if (t) {
     const cols = faceStickers(st, t.face, t.rot), occ = new Set(at?.occ || []), ks = t.keyframes;
     const status = at ? (at.key ? 'Keyframe on this frame' : 'Interpolated on this frame') : 'Not labeled on this frame';
+    const chk = checkOn && at ? colorCheck(t, at) : null, sum = chk && checkSummary(chk);
     ed = `<div class="sec editor">
       <h3>${esc(FACE_NAMES[t.face])} face · ${esc(COLORS[centerOf(t.face)].name)} center <span class="mut sm">${ks.length} key${ks.length === 1 ? '' : 's'} · ${ks[0].f}–${ks.at(-1).f}</span></h3>
       <div class="face-pick" role="group" aria-label="Which face is this">${FACES.split('').map((f, i) => { const c = COLORS[centerOf(f)]; return `<button data-face="${f}" aria-pressed="${f === t.face}" class="${used.has(f) ? 'used' : ''}" style="background:${c.hex};color:${c.ink}" title="${FACE_NAMES[f]} (${i + 1})">${f}<br>${i + 1}</button>`; }).join('')}</div>
       <p class="mut sm" style="margin:-4px 0 10px">${(() => { const sk = selectedKeys(t), seg = sk || segmentKeys(t, A.cur); return sk ? `Moves the ${sk.length} selected keyframe${sk.length === 1 ? '' : 's'}` : seg.length === ks.length ? 'Changes the whole track' : `Moves this appearance only (frames ${seg[0].f}–${seg.at(-1).f})`; })()}. Drag keyframes on the timeline to move them too.</p>
       <div class="ed-row">
-        <div class="mini" role="group" aria-label="Stickers as seen in the image; click to mark covered">${cols.map((c, k) => `<button data-occ="${k}" class="${occ.has(k) ? 'occ' : ''}" style="background:${COLORS[c].hex};color:${COLORS[c].ink}" aria-pressed="${occ.has(k)}" title="${COLORS[c].name}${occ.has(k) ? ' (covered)' : ''}" ${at ? '' : 'disabled'}>${c}</button>`).join('')}</div>
+        <div class="mini" role="group" aria-label="Stickers as seen in the image; click to mark covered">${cols.map((c, k) => `<button data-occ="${k}" class="${occ.has(k) ? 'occ' : ''} ${chk?.[k] ? 'ck-' + chk[k].status : ''}" ${chk?.[k]?.det ? `data-det="${chk[k].det}"` : ''} style="background:${COLORS[c].hex};color:${COLORS[c].ink}" aria-pressed="${occ.has(k)}" title="${COLORS[c].name}${occ.has(k) ? ' (covered)' : ''}" ${at ? '' : 'disabled'}>${c}</button>`).join('')}</div>
         <div class="ed-actions">
           <div class="row"><button class="btn sm" data-act="rotL" title="Rotate left (Shift R)" aria-label="Rotate left"><svg style="transform:scaleX(-1)"><use href="#i-rot"/></svg></button><button class="btn sm" data-act="rotR" title="Rotate right (R)" aria-label="Rotate right"><svg><use href="#i-rot"/></svg></button></div>
           <button class="btn sm" data-act="fill" title="Turn this appearance to match the known colors and fill unknown stickers from the image (C)" ${at ? '' : 'disabled'}>Read colors <kbd>C</kbd></button>
@@ -810,7 +850,8 @@ function renderFaces() {
           <button class="btn sm danger" data-act="delTrack"><svg><use href="#i-trash"/></svg>Delete track</button>
         </div>
       </div>
-      <p class="mut sm" style="margin:10px 0 0">${status}. Click a sticker to mark it covered by a finger.</p>
+      ${sum ? `<p class="ccheck ${sum.cls}" id="colorCheck"><b>Color check</b> · ${esc(sum.text)}</p>` : ''}
+      <p class="mut sm" style="margin:10px 0 0">${status}. Click a sticker to mark it covered by a finger.${checkOn ? ' Outer rings show the color the camera sees (V hides them).' : ''}</p>
     </div>`;
   }
   $('#tab-faces').innerHTML = `
