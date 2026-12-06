@@ -163,17 +163,21 @@ def main():
     args = ap.parse_args()
     root = Path(args.path)
     recs = [root] if (root / "labels.json").exists() else sorted(p for p in (root / "recordings").iterdir() if (p / "labels.json").exists())
-    rows, total_s, edit_rows = [], 0.0, []
+    rows, total_s, edit_rows, label_s = [], 0.0, [], 0.0
     for r in recs:
         meta = json.loads((r / "meta.json").read_text()) if (r / "meta.json").exists() else {}
         total_s += (meta.get("video") or {}).get("duration_s") or 0
         rr = expand(r)
         faces = {fc["face"] for row in rr for fc in row["faces"]}
-        print(f"{r.name}: {len(rr)} labeled frames, faces {''.join(sorted(faces, key=FACES.index)) or '-'}", file=sys.stderr)
+        spent = (json.loads((r / "labels.json").read_text()).get("annotation_time") or {}).get("active_s") or 0
+        label_s += spent
+        print(f"{r.name}: {len(rr)} labeled frames, faces {''.join(sorted(faces, key=FACES.index)) or '-'}"
+              + (f", {spent / 60:.0f} min labeling" if spent else ""), file=sys.stderr)
         rows += rr
         edit_rows += [{"recording": r.name, **e} for e in edits(r)]
     print(f"{len(recs)} recordings, {total_s / 60:.1f} min of video, {len(rows)} labeled frames, "
-          f"{sum(len(x['faces']) for x in rows)} face instances", file=sys.stderr)
+          f"{sum(len(x['faces']) for x in rows)} face instances"
+          + (f", {label_s / 60:.0f} min active labeling time ({label_s / total_s:.0f} min per minute of video)" if label_s and total_s else ""), file=sys.stderr)
     by_src = {}
     for e in edit_rows:
         by_src.setdefault(e["src"] or "unknown", []).append(e)

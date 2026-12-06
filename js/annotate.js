@@ -18,6 +18,11 @@ export function initAnnotator(o) {
   opts = o;
   if (bound) return; bound = true;
   bindStage(); bindTransport(); bindTimeline(); bindKeys();
+  // capture phase: counted before the input's own handler changes the frame or makes an edit
+  const view = $('#v-annotate');
+  ['pointerdown', 'wheel'].forEach(ev => view.addEventListener(ev, activity, { capture: true, passive: true }));
+  view.addEventListener('pointermove', e => { if (e.buttons) activity(); }, { capture: true, passive: true });
+  document.addEventListener('keydown', () => { if (A && !view.hidden) activity(); }, true);
   $('#annBack').onclick = () => opts.onClose?.();
   $('#annHelp').onclick = showHelp;
   $('#annUndo').onclick = () => undo(false); $('#annRedo').onclick = () => undo(true);
@@ -35,6 +40,7 @@ export async function openAnnotator({ id, dir }) {
     id, dir, meta: meta || {}, labels: normalize(labels, id), frames: fr?.timestamps_us || null, url: URL.createObjectURL(file),
     cur: 0, sel: null, mode: 'select', pending: [], mouse: null, undo: [], redo: [], view: { z: 1, tx: 0, ty: 0 }, ksel: null, tlv: { z: 1, v0: 0 }, hoverHandle: false, paint: 'W', tab: A?.tab || 'faces', dirty: false,
   };
+  A.time = { active_s: +labels?.annotation_time?.active_s || 0, by: { ...(labels?.annotation_time?.by || {}) } }; A.timeSaved = A.time.active_s;
   video.src = A.url;
   await new Promise((res, rej) => { video.onloadedmetadata = res; video.onerror = () => rej(new Error('This browser cannot play the video file.')); });
   if (!A.frames) { // recordings from elsewhere: assume constant frame rate
@@ -55,6 +61,7 @@ export async function openAnnotator({ id, dir }) {
 
 export async function closeAnnotator() {
   if (!A) return;
+  if (A.time.active_s - A.timeSaved >= 1) A.dirty = true; // keep the labeling time even if nothing else changed
   await saveNow.flush();
   video.pause(); video.removeAttribute('src'); video.load();
   URL.revokeObjectURL(A.url); A = null;
@@ -102,6 +109,19 @@ function provIn(k, t) {
   if (k.by) o.by = k.by;
   return o;
 }
+// Active labeling time for the whole recording: every input in the annotator (click, drag, key, wheel), and every
+// frame shown while the video plays, adds the time since the previous one. Gaps are capped, so a break counts as at
+// most IDLE_CAP seconds. Kept outside the labels, so undo doesn't change it; saved with them, per annotator if named.
+const IDLE_CAP = 20;
+function activity() {
+  if (!A) return;
+  const now = performance.now(), dt = A.lastAct == null ? 0 : Math.min((now - A.lastAct) / 1000, A.idleCap ?? IDLE_CAP);
+  A.lastAct = now;
+  if (!dt) return;
+  const who = annotator() || null;
+  A.time.active_s += dt;
+  if (who) A.time.by[who] = (A.time.by[who] || 0) + dt;
+}
 // a person changed or confirmed keyframe k
 function touch(k) {
   k.updated = new Date().toISOString();
@@ -136,13 +156,14 @@ function serialize(a) {
     format: LABELS_FORMAT, version: 1, recording: a.id, updated: new Date().toISOString(),
     frame_count: a.frames.length, frame_times: a.approx ? 'estimated (no frames.json)' : 'frames.json',
     cube: { ...a.labels.cube, valid: v.ok, unknown_stickers: v.unknown },
+    ...(a.time.active_s ? { annotation_time: { active_s: Math.round(a.time.active_s), ...(Object.keys(a.time.by).length ? { by: Object.fromEntries(Object.entries(a.time.by).map(([k, s]) => [k, Math.round(s)])) } : {}) } } : {}),
     tracks,
   };
 }
 const saveNow = debounce(async () => {
   if (!A?.dirty) return;
   const a = A; a.dirty = false; setSave('busy', 'Saving…');
-  try { await store.writeJSON(a.dir, 'labels.json', serialize(a)); if (A === a && !a.dirty) setSave('', 'Saved'); }
+  try { const t = a.time.active_s; await store.writeJSON(a.dir, 'labels.json', serialize(a)); a.timeSaved = t; if (A === a && !a.dirty) setSave('', 'Saved'); }
   catch (e) { a.dirty = true; setSave('err', 'Not saved'); toast('Could not save labels: ' + e.message, 'error'); }
 }, 600);
 // Undo history: each entry holds the labels before an edit, what the edit was, and the frame it was made on.
@@ -899,6 +920,7 @@ function onVideoFrame(now, md) {
   // while paused, the frame chosen by seek() is authoritative: a late callback for an earlier frame must not move the playhead
   frameSeq++;
   const i = nearestFrame(md.mediaTime);
+  if (!video.paused) activity(); // watching the video play is review work
   if (!video.paused && i !== A.cur) { A.cur = i; updateTransport(); drawTimeline(); }
   requestRender(); // redraw the magnifier, which shows pixels of the displayed frame
   video.requestVideoFrameCallback(onVideoFrame);
@@ -1176,6 +1198,7 @@ function mountOrient() {
   });
   $('#scr').oninput = e => { A.scrDraft = e.target.value; };
 }
+const fmtActive = s => s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min`;
 function renderDetails() {
   const m = A.meta, v = m.video || {}, c = m.conditions || {}, L = opts.lists || {};
   const sel = (id, list, val) => `<select data-cond="${id}">${list.map(x => `<option ${x === val ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
@@ -1185,6 +1208,8 @@ function renderDetails() {
       <dt>Resolution</dt><dd>${v.width || '–'}×${v.height || '–'} @ ${v.fps_nominal || '–'} fps</dd><dt>Codec</dt><dd>${esc(v.encoder?.codec || '–')}</dd><dt>Bitrate</dt><dd>${v.encoder ? (v.encoder.bitrate / 1000) + ' kbps' : '–'}</dd>
       <dt>Size</dt><dd>${fmtBytes(v.size_bytes)}</dd><dt>Dropped frames</dt><dd>${v.dropped_frames ?? '–'}</dd><dt>Audio</dt><dd>${v.encoder?.audio ? 'Opus' : 'None'}</dd>
       <dt>Camera</dt><dd>${esc(m.camera?.label || '–')}</dd><dt>Auto adjust</dt><dd>${esc(m.camera?.auto_adjust || '–')}</dd><dt>Folder</dt><dd>${esc(A.id)}</dd></dl></div>
+    <div class="sec"><h3>Labeling time</h3><p id="annTime">${fmtActive(A.time.active_s)}</p>
+      <p class="mut sm" style="margin:-4px 0 0">Active time spent labeling this recording, all sessions together. Pauses longer than ${IDLE_CAP} seconds count as ${IDLE_CAP} seconds, so breaks barely count.${Object.keys(A.time.by).length > 1 ? ` By person: ${Object.entries(A.time.by).map(([k, s]) => `${esc(k)} ${fmtActive(s)}`).join(', ')}.` : ''}</p></div>
     <div class="sec"><h3>Annotator</h3>
       <label class="field"><span>Your name or initials (optional)</span><input id="annotatorName" value="${esc(annotator())}" placeholder="e.g. AL" maxlength="60"></label>
       <p class="mut sm" style="margin:-4px 0 0">Saved on this computer and written into the labels of keyframes you add or change, so labels from several people can be told apart. Leave empty to record no name.</p></div>

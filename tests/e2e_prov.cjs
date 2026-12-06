@@ -96,6 +96,30 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   await p.keyboard.press('Control+z'); await p.waitForTimeout(80);
   L = await save();
   check(keyOf(L, 45).by === 'AL', 'undo restores the previous provenance');
+  // ---- active labeling time ----
+  await A(() => { window.__ann.idleCap = 0.5; window.__ann.time = { active_s: 0, by: {} }; window.__ann.lastAct = null; });
+  await p.click('.ann-side .tabs button[data-tab="details"]');
+  await p.fill('#annotatorName', 'AL'); await p.press('#annotatorName', 'Tab');
+  await p.click('.ann-side .tabs button[data-tab="faces"]');
+  await A(() => { window.__ann.time = { active_s: 0, by: {} }; window.__ann.lastAct = null; });
+  await p.keyboard.press('d'); await p.waitForTimeout(300); await p.keyboard.press('a'); // 0.3 s
+  await p.waitForTimeout(2000); await p.keyboard.press('d'); // a 2 s pause counts as 0.5 s
+  let T = await A(() => window.__ann.time);
+  check(T.active_s > 0.7 && T.active_s < 1.0 && Math.abs(T.by.AL - T.active_s) < 1e-9, `active time counts inputs and caps pauses (${T.active_s.toFixed(2)} s for 0.3 s + a 2 s pause)`);
+  const t0 = T.active_s;
+  await p.keyboard.press('Space'); await p.waitForTimeout(1200); await p.keyboard.press('Space'); await p.waitForTimeout(200);
+  T = await A(() => window.__ann.time);
+  check(T.active_s - t0 > 0.9, `playback counts as active time (+${(T.active_s - t0).toFixed(2)} s for 1.2 s of playback)`);
+  const t1 = T.active_s;
+  await p.keyboard.press('Control+z'); await p.waitForTimeout(100);
+  check((await A(() => window.__ann.time.active_s)) >= t1, 'undo does not take time away');
+  L = await save();
+  check(L.annotation_time && L.annotation_time.active_s === Math.round(await A(() => window.__ann.time.active_s)) && L.annotation_time.by.AL >= 1 && !L.tracks.flatMap(t => t.keyframes).some(k => 'edit_s' in k), `labels.json stores the total time (${JSON.stringify(L.annotation_time)}), nothing per keyframe`);
+  check(/Labeling time/.test(await (async () => { await p.click('.ann-side .tabs button[data-tab="details"]'); return p.textContent('#tab-details'); })()), 'Details tab shows the labeling time');
+  await A(() => { window.__ann.time.active_s += 100; window.__ann.dirty = false; });
+  await p.click('#annBack'); await p.waitForTimeout(600);
+  const L2 = await A(async () => { const d = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('recordings')).getDirectoryHandle('prov'); return JSON.parse(await (await (await d.getFileHandle('labels.json')).getFile()).text()); });
+  check(L2.annotation_time.active_s >= 100, 'leaving the recording saves the time even without other changes');
   check(!errs.length, `no page errors ${JSON.stringify(errs)}`);
   await b.close();
   console.log(fails ? `${fails} FAILED` : 'ALL CHECKS PASSED');

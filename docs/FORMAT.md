@@ -98,6 +98,10 @@ The exact presentation time of every encoded frame. Webcams deliver a slightly v
 
 `cube.source` is `solved`, `scramble` (applied to a solved cube) or `manual` (painted or read from the video). `cube.orientation` gives the center colors on top and in front for `solved` and the scramble; the app's default is white top, green front (`{"top": "W", "front": "G"}`), the csTimer/WCA convention, which is also what label files written before this field existed used. To compare scrambles across recordings held differently, rewrite the moves so each one turns the face with the same center color. `valid` is true only when all 54 stickers are known and the state is reachable: every color appears 9 times, all pieces are real and unique, and the corner twist, edge flip and permutation parity are consistent.
 
+### Labeling time
+
+`annotation_time` (optional): `active_s` is the active time spent labeling the recording in the app, all sessions together, in seconds. Every input (click, drag, key, wheel) and every frame shown during playback adds the time since the previous one; pauses longer than 20 seconds count as 20 seconds, so breaks barely count. `by` splits it per annotator name, for the time a name was set. Undo does not change it.
+
 ### Face tracks
 
 A **track** follows one physical face of the cube through time. There is at most one track per face; a face that leaves the view and comes back stays in the same track, with a `gap` on the keyframe where it reappears.
