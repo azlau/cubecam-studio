@@ -108,7 +108,10 @@ A **track** follows one physical face of the cube through time. There is at most
 - `keyframes[].corners`: the face's outer corners as `[TL, TR, BR, BL]`, in the face's image-local order. When the face reappears turned differently in the image, its keyframes list the corners starting from a different image corner, so `rot` stays valid for the whole track.
 - `keyframes[].occluded`: image-local sticker indices (0..8) that are covered (fingers, glare) from this keyframe until the next one.
 - `keyframes[].gap`: the face is not labeled between the previous keyframe and this one (it left the view or was hidden).
-- `keyframes[].auto`: present (`true`) on keyframes the face detector added without anyone checking them. It disappears when a person accepts, edits or marks the keyframe reviewed. Treat these as lower-confidence labels, or drop them.
+- `keyframes[].src`: how the keyframe was made. `human`: corners placed by a person (N, or dragging on an interpolated frame). `interp`: a person added it on an interpolated frame with K without moving anything. `detect`: the face detector. `track`: the face tracker. Missing in files from before this field existed, meaning unknown.
+- `keyframes[].reviewed`: only on `detect` and `track` keyframes. `false` until a person accepts, edits or marks the keyframe reviewed (K). Treat unreviewed keyframes as lower-confidence labels, or drop them. Older files used `"auto": true` for an unreviewed detector keyframe.
+- `keyframes[].proposal`: only on `detect` and `track` keyframes that a person changed afterwards: the tool's original `face`, `corners` and `occluded`. Unlike the keyframe's own fields, these use the face's fixed order: `corners` are the corners at facelets 0, 2, 8 and 6 of that face (clockwise in the net), and `occluded` lists facelet indices. So listing the same corners differently (merging tracks, lining up corners) does not count as a change, while a moved corner, a turn (R) or a move to another face does. `tools/cubecam_labels.py --edits` turns this into the amount of editing per keyframe.
+- `keyframes[].updated`, `keyframes[].by`: when a person last changed or confirmed the keyframe, and who, if an annotator name was set in the app (Details tab). Both are optional.
 
 **Interpolation:** a track is labeled on every frame from its first to its last keyframe, except inside gaps. Between two keyframes, the corners are interpolated linearly and `occluded` is taken from the earlier keyframe. Sticker centers are found by mapping cell centers `((c + 0.5) / 3, (r + 0.5) / 3)` of the unit square through the homography defined by the four corners.
 
@@ -128,6 +131,15 @@ python3 tools/cubecam_labels.py /path/to/my-cube-dataset --frames frames.jsonl
             "stickers": [{"x": 0.40, "y": 0.22, "color": "O", "occluded": false}, ...]}]}
 ```
 
-`reviewed` is false when the frame comes from a keyframe the detector added automatically (or lies between two keyframes, either of which was added automatically).
+`reviewed` is false when the frame comes from a keyframe a tool added that nobody has checked yet (or lies between two keyframes, either of which is unchecked). Keyframe rows also carry `src`.
+
+`--edits edits.jsonl` writes one line per keyframe with its source, review state, annotator, and, for corrected tool keyframes, how much was changed:
+
+```json
+{"recording": "20261205_193012_desk-lamp", "track": "byxef02r", "face": "U", "frame": 60, "src": "track", "reviewed": true, "by": "AL",
+ "edit": {"face_changed": false, "turn": 0, "corner_px_max": 3.4, "corner_px_mean": 1.9, "occluded_changed": 1}}
+```
+
+`turn` is how many quarter turns the sticker layout was turned; corner distances are in video pixels after taking out that turn. The summary printed at the end gives, per source, how many keyframes were corrected and the mean corner correction: a direct measure of how well the detector and tracker do on your footage.
 
 To get the image for a frame, decode `video.webm` and pick the frame whose timestamp equals `t_us` (e.g. with PyAV or `ffmpeg -ss`). Seeking is cheap because of the 1 s keyframe interval.

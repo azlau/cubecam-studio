@@ -68,12 +68,59 @@ function normalize(l, id) {
   const legacy = l.cube?.source === 'scramble' ? { top: 'W', front: 'G' } : DEFAULT_ORIENTATION;
   try { if (!out.cube.orientation) throw 0; solved(out.cube.orientation); } catch { out.cube.orientation = legacy; }
   if (!out.cube.state || out.cube.state.length !== 54) out.cube.state = centersOnly(out.cube.orientation);
-  const tracks = (l.tracks || []).map(t => ({ id: t.id || uid(), face: FACES.includes(t.face) ? t.face : 'F', rot: t.rot & 3, keyframes: (t.keyframes || []).map(k => ({ f: k.f, corners: k.corners, occluded: k.occluded || [], ...(k.gap ? { gap: true } : {}), ...(k.auto ? { auto: true } : {}) })).sort((a, b) => a.f - b.f) }));
+  const tracks = (l.tracks || []).map(t => ({ id: t.id || uid(), face: FACES.includes(t.face) ? t.face : 'F', rot: t.rot & 3, keyframes: (t.keyframes || []).map(k => ({ f: k.f, corners: k.corners, occluded: k.occluded || [], ...(k.gap ? { gap: true } : {}), ...provIn(k, t) })).sort((a, b) => a.f - b.f) }));
   // one track per face: older files could hold several tracks for the same face
   out.tracks = [];
   for (const t of tracks) { const ex = out.tracks.find(x => x.face === t.face); if (ex) mergeInto(ex, t); else out.tracks.push(t); }
   sortTracks(out.tracks);
   return out;
+}
+
+/* ================= provenance ================= */
+// Every keyframe remembers where it came from and what a person did to it, so the dataset can tell human labels from
+// tool output and measure how much each tool's proposals had to be corrected.
+//   src       'human' (corners placed by a person), 'interp' (K on an interpolated frame), 'detect', 'track'
+//   reviewed  tool keyframes only: false until a person accepts, edits or marks it (K)
+//   proposal  tool keyframes only: the tool's face, corners and covered stickers, written in the face's own fixed
+//             order (corner at facelet 0, 2, 8, 6) so that re-listing corners (merging tracks, lining up) is no edit
+//   updated, by  when a person last changed or confirmed it, and who (if an annotator name is set)
+const TOOL = new Set(['detect', 'track']);
+const CORNER_CELLS = [0, 2, 8, 6];
+const annotator = () => String(prefs.get('annotator', '') || '').trim().slice(0, 60);
+function canonPose(k, face, rot) {
+  const corners = new Array(4);
+  k.corners.forEach((p, i) => { corners[CORNER_CELLS.indexOf(ltcK(CORNER_CELLS[i], rot))] = p.slice(); });
+  return { face, corners, occluded: (k.occluded || []).map(c => ltcK(c, rot)).sort((a, b) => a - b) };
+}
+function provIn(k, t) {
+  const o = {};
+  if (k.src) o.src = k.src; else if (k.auto) o.src = 'detect';
+  if (TOOL.has(o.src)) o.reviewed = k.auto ? false : k.reviewed !== false;
+  if (k.proposal) o.proposal = k.proposal;
+  else if (TOOL.has(o.src) && t) o.proposal = canonPose(k, t.face, t.rot & 3); // unchanged so far
+  if (k.updated) o.updated = k.updated;
+  if (k.by) o.by = k.by;
+  return o;
+}
+// a person changed or confirmed keyframe k
+function touch(k) {
+  k.updated = new Date().toISOString();
+  const by = annotator(); if (by) k.by = by; else delete k.by;
+  if (TOOL.has(k.src)) k.reviewed = true;
+}
+const unreviewed = k => TOOL.has(k.src) && k.reviewed === false;
+function provOut(k, t) {
+  const o = {}, r5 = v => Math.round(v * 1e5) / 1e5;
+  if (k.src) o.src = k.src;
+  if (TOOL.has(k.src)) o.reviewed = k.reviewed !== false;
+  if (k.proposal) {
+    const now = canonPose(k, t.face, t.rot), P = k.proposal;
+    const same = P.face === now.face && P.corners.every((p, i) => Math.hypot(p[0] - now.corners[i][0], p[1] - now.corners[i][1]) < 1e-6) && P.occluded.join() === now.occluded.join();
+    if (!same) o.proposal = { face: P.face, corners: P.corners.map(p => [r5(p[0]), r5(p[1])]), occluded: P.occluded };
+  }
+  if (k.updated) o.updated = k.updated;
+  if (k.by) o.by = k.by;
+  return o;
 }
 
 /* ================= saving & undo ================= */
@@ -82,7 +129,7 @@ function serialize(a) {
   const st = a.labels.cube.state, r5 = v => Math.round(v * 1e5) / 1e5;
   const tracks = a.labels.tracks.filter(t => t.keyframes.length).map(t => ({
     id: t.id, face: t.face, rot: t.rot, colors: faceStickers(st, t.face, t.rot).join(''),
-    keyframes: t.keyframes.map(k => ({ f: k.f, t_us: a.frames[k.f], corners: k.corners.map(p => [r5(p[0]), r5(p[1])]), occluded: [...k.occluded].sort((x, y) => x - y), ...(k.gap ? { gap: true } : {}), ...(k.auto ? { auto: true } : {}) })),
+    keyframes: t.keyframes.map(k => ({ f: k.f, t_us: a.frames[k.f], corners: k.corners.map(p => [r5(p[0]), r5(p[1])]), occluded: [...k.occluded].sort((x, y) => x - y), ...(k.gap ? { gap: true } : {}), ...provOut(k, t) })),
   }));
   const v = validate(st);
   return {
@@ -176,10 +223,12 @@ function trackAt(t, f) {
   const u = (f - a.f) / (b.f - a.f);
   return { corners: a.corners.map((p, j) => [p[0] + (b.corners[j][0] - p[0]) * u, p[1] + (b.corners[j][1] - p[1]) * u]), occ: a.occluded, key: false };
 }
-function setKey(t, f, corners, occ) {
+// setKey is only used for edits made by a person; src applies to a keyframe it creates.
+function setKey(t, f, corners, occ, src = 'human') {
   let k = t.keyframes.find(x => x.f === f);
-  if (k) { k.corners = corners; if (occ) k.occluded = occ; delete k.auto; } // an edited keyframe counts as reviewed
-  else { k = { f, corners, occluded: (occ || []).slice() }; t.keyframes.push(k); t.keyframes.sort((a, b) => a.f - b.f); }
+  if (k) { k.corners = corners; if (occ) k.occluded = occ; } // an edited keyframe counts as reviewed
+  else { k = { f, corners, occluded: (occ || []).slice(), src }; t.keyframes.push(k); t.keyframes.sort((a, b) => a.f - b.f); }
+  touch(k);
   return k;
 }
 function nearestKey(t, f) { return t.keyframes.reduce((b, k) => !b || Math.abs(k.f - f) < Math.abs(b.f - f) ? k : b, null); }
@@ -217,7 +266,7 @@ function lineUp() {
   const fix = seg.filter((k, i) => R[i] !== ref);
   if (!fix.length) return toast('The corners of this appearance already line up.');
   snap('Line up corners');
-  seg.forEach((k, i) => { if (R[i] !== ref) Object.assign(k, shiftKey(k, R[i] - ref)); });
+  seg.forEach((k, i) => { if (R[i] !== ref) { Object.assign(k, shiftKey(k, R[i] - ref)); touch(k); } });
   changed();
   toast(`Turned ${fix.length} keyframe${fix.length > 1 ? 's' : ''} (frame${fix.length > 1 ? 's' : ''} ${fix.map(k => k.f).join(', ')}) to line up with the rest. If all stickers now look turned, press R.`, 'ok');
 }
@@ -645,8 +694,11 @@ function finishNew() {
   setTab('faces'); changed();
 }
 // Adds a keyframe for `face` on the current frame, into that face's track (made if needed). True if the track existed.
-function addFace(corners, face, rot, extra) {
-  const t = { id: uid(), face, rot, keyframes: [{ f: A.cur, corners, occluded: [], ...extra }] };
+function addFace(corners, face, rot, src = 'human', reviewed = true) {
+  const t = { id: uid(), face, rot, keyframes: [{ f: A.cur, corners, occluded: [], src }] };
+  const done = (k, tr) => { // record the tool's proposal as it was placed; a person who accepted it reviewed it
+    if (TOOL.has(src)) { k.proposal = canonPose(k, tr.face, tr.rot); k.reviewed = reviewed; if (reviewed) touch(k); } else touch(k);
+  };
   const ex = A.labels.tracks.find(x => x.face === face);
   if (ex) {
     mergeInto(ex, t); A.sel = ex.id;
@@ -654,8 +706,9 @@ function addFace(corners, face, rot, extra) {
     const ks = ex.keyframes, i = ks.findIndex(k => k.f === A.cur), k = ks[i];
     const nb = [!k.gap && ks[i - 1], ks[i + 1] && !ks[i + 1].gap && ks[i + 1]].filter(Boolean).sort((a, b) => Math.abs(a.f - A.cur) - Math.abs(b.f - A.cur))[0];
     if (nb) Object.assign(k, shiftKey(k, cornerShift(nb.corners, k.corners, false)));
-    return true;
+    done(k, ex); return true;
   }
+  done(t.keyframes[0], t);
   A.labels.tracks.push(t); sortTracks(A.labels.tracks); A.sel = t.id; return false;
 }
 
@@ -693,7 +746,7 @@ function detect() {
 function accept(list, auto = false) {
   if (!list?.length) return;
   snap(list.length === 1 ? `Accept detected ${FACE_NAMES[list[0].face]} face` : `Accept ${list.length} detected faces`);
-  for (const p of list) addFace(p.corners, p.face, p.rot, auto ? { auto: true } : undefined);
+  for (const p of list) addFace(p.corners, p.face, p.rot, 'detect', !auto);
   A.props.list = A.props.list.filter(p => !list.includes(p));
   if (!auto) toast(list.length === 1 ? `Added ${FACE_NAMES[list[0].face]} face. Check the colors; R rotates, 1–6 changes the face.` : `Added ${list.map(p => FACE_NAMES[p.face]).join(', ')}.`);
   setTab('faces'); changed();
@@ -708,6 +761,7 @@ function rotate(d) {
   const seg = selectedKeys(t) || segmentKeys(t, A.cur);
   if (seg.length === t.keyframes.length) t.rot = (t.rot + d + 4) % 4;
   else seg.forEach(k => Object.assign(k, reexpress(k, t.rot + d, t.rot))); // each appearance can be turned differently in the image
+  seg.forEach(touch);
   changed();
 }
 // 1-6 / face buttons: move the selected keyframes, or else the current appearance (keyframes between gaps), to another face.
@@ -733,6 +787,7 @@ function moveKeys(src, keys, face) {
   const set = new Set(keys), n = keys.length, all = n === src.keyframes.length;
   snap(`Move ${all ? 'all' : n} keyframe${n === 1 ? '' : 's'} to ${FACE_NAMES[face]}`);
   const moved = src.keyframes.filter(k => set.has(k)).map(k => ({ ...k, corners: k.corners.map(c => c.slice()), occluded: [...k.occluded] }));
+  moved.forEach(touch);
   // what stays on the old face is not interpolated across the frames that were moved away
   const rest = []; let removed = false;
   for (const k of src.keyframes) { if (set.has(k)) { removed = true; continue; } if (removed && rest.length) k.gap = true; removed = false; rest.push(k); }
@@ -751,11 +806,11 @@ function addKey() {
   const at = trackAt(t, A.cur);
   if (at?.key) {
     const k = t.keyframes.find(x => x.f === A.cur);
-    if (!k.auto) return toast('There is already a keyframe here.');
-    snap('Mark keyframe reviewed'); delete k.auto; changed(); return toast('Marked reviewed.');
+    if (!unreviewed(k)) return toast('There is already a keyframe here.');
+    snap('Mark keyframe reviewed'); touch(k); changed(); return toast('Marked reviewed.');
   }
   snap('Add keyframe'); const src = at || nearestKey(t, A.cur);
-  setKey(t, A.cur, src.corners.map(q => q.slice()), (at ? at.occ : src.occluded).slice()); changed();
+  setKey(t, A.cur, src.corners.map(q => q.slice()), (at ? at.occ : src.occluded).slice(), at ? 'interp' : 'human'); changed();
 }
 function delKey() {
   const t = selTrack(); if (!t) return;
@@ -811,7 +866,7 @@ async function fillFromImage() {
   if (rot === t.rot && !n) return toast(conflicts ? note.trim() : 'The colors seen here match the cube state: nothing to change.');
   snap(rot !== t.rot ? 'Turn appearance to match colors' : 'Read colors from image');
   const d = (rot - t.rot + 4) % 4;
-  if (d) { if (whole) t.rot = rot; else seg.forEach(k => Object.assign(k, reexpress(k, rot, t.rot))); }
+  if (d) { if (whole) t.rot = rot; else seg.forEach(k => Object.assign(k, reexpress(k, rot, t.rot))); seg.forEach(touch); }
   if (n) { A.labels.cube.state = setFaceFromLocal(st, t.face, t.rot, write.map((g, k) => g)); A.labels.cube.source = 'manual'; }
   changed();
   const range = whole ? '' : ` (frames ${seg[0].f}–${seg.at(-1).f})`;
@@ -917,7 +972,7 @@ function drawTimeline() {
     for (const f of twists(ks)) { const j = ks.findIndex(k => k.f === f); c.fillRect(X(ks[j - 1].f), y + rowH / 2 - bh / 2 - 1, Math.max(2, X(f) - X(ks[j - 1].f)), bh + 2); }
     const ksel = A.ksel?.id === t.id ? A.ksel : null;
     if (ksel) { c.fillStyle = 'rgba(91,140,255,.22)'; c.fillRect(X(ksel.a), y, Math.max(2, X(ksel.b) - X(ksel.a)), rowH - 2); }
-    ks.forEach(k => { const x = X(k.f), m = y + rowH / 2, s = Math.min(5, rowH / 2 - 1); if (x < x0 - 8 || x > x1 + 8) return; c.beginPath(); c.moveTo(x, m - s); c.lineTo(x + s, m); c.lineTo(x, m + s); c.lineTo(x - s, m); c.closePath(); c.fillStyle = ksel?.fs.includes(k.f) ? '#5b8cff' : k.auto ? '#ffb020' : '#fff'; c.fill(); c.strokeStyle = '#000'; c.lineWidth = 1; c.stroke(); });
+    ks.forEach(k => { const x = X(k.f), m = y + rowH / 2, s = Math.min(5, rowH / 2 - 1); if (x < x0 - 8 || x > x1 + 8) return; c.beginPath(); c.moveTo(x, m - s); c.lineTo(x + s, m); c.lineTo(x, m + s); c.lineTo(x - s, m); c.closePath(); c.fillStyle = ksel?.fs.includes(k.f) ? '#5b8cff' : unreviewed(k) ? '#ffb020' : '#fff'; c.fill(); c.strokeStyle = '#000'; c.lineWidth = 1; c.stroke(); });
   });
   if (tlDrag?.kind === 'move' && tlDrag.target) { // where the dragged keyframes will land
     const r = tlDrag.target, same = r.face === tlDrag.t.face, m = r.y + rowH / 2, s = Math.min(5, rowH / 2 - 1);
@@ -1056,8 +1111,8 @@ function renderFaces() {
   let ed = '';
   if (t) {
     const cols = faceStickers(st, t.face, t.rot), occ = new Set(at?.occ || []), ks = t.keyframes;
-    const kHere = ks.find(k => k.f === A.cur), nAuto = ks.filter(k => k.auto).length;
-    const status = at ? (at.key ? kHere.auto ? 'Detected automatically on this frame, not reviewed yet (K or any edit marks it reviewed)' : 'Keyframe on this frame' : 'Interpolated on this frame') : 'Not labeled on this frame';
+    const kHere = ks.find(k => k.f === A.cur), nAuto = ks.filter(unreviewed).length;
+    const status = at ? (at.key ? unreviewed(kHere) ? `${kHere.src === 'track' ? 'Tracked' : 'Detected'} automatically on this frame, not reviewed yet (K or any edit marks it reviewed)` : 'Keyframe on this frame' : 'Interpolated on this frame') : 'Not labeled on this frame';
     const chk = checkOn && at ? colorCheck(t, at) : null, sum = chk && checkSummary(chk);
     ed = `<div class="sec editor">
       <h3>${esc(FACE_NAMES[t.face])} face · ${esc(COLORS[centerOf(t.face)].name)} center <span class="mut sm">${ks.length} key${ks.length === 1 ? '' : 's'}${nAuto ? ` (${nAuto} not reviewed)` : ''} · ${ks[0].f}–${ks.at(-1).f}</span></h3>
@@ -1130,6 +1185,9 @@ function renderDetails() {
       <dt>Resolution</dt><dd>${v.width || '–'}×${v.height || '–'} @ ${v.fps_nominal || '–'} fps</dd><dt>Codec</dt><dd>${esc(v.encoder?.codec || '–')}</dd><dt>Bitrate</dt><dd>${v.encoder ? (v.encoder.bitrate / 1000) + ' kbps' : '–'}</dd>
       <dt>Size</dt><dd>${fmtBytes(v.size_bytes)}</dd><dt>Dropped frames</dt><dd>${v.dropped_frames ?? '–'}</dd><dt>Audio</dt><dd>${v.encoder?.audio ? 'Opus' : 'None'}</dd>
       <dt>Camera</dt><dd>${esc(m.camera?.label || '–')}</dd><dt>Auto adjust</dt><dd>${esc(m.camera?.auto_adjust || '–')}</dd><dt>Folder</dt><dd>${esc(A.id)}</dd></dl></div>
+    <div class="sec"><h3>Annotator</h3>
+      <label class="field"><span>Your name or initials (optional)</span><input id="annotatorName" value="${esc(annotator())}" placeholder="e.g. AL" maxlength="60"></label>
+      <p class="mut sm" style="margin:-4px 0 0">Saved on this computer and written into the labels of keyframes you add or change, so labels from several people can be told apart. Leave empty to record no name.</p></div>
     <div class="sec"><h3>Conditions</h3>
       <label class="field"><span>Name</span><input data-meta="name" value="${esc(m.name || '')}"></label>
       <label class="field"><span>Lighting</span>${sel('lighting', L.lighting || [], c.lighting)}</label>
@@ -1171,6 +1229,7 @@ $('.ann-side').addEventListener('change', e => {
   if (!A) return;
   if (e.target.dataset.act === 'gap') toggleGap();
   if (e.target.dataset.act === 'autoAccept') toggleAuto(e.target.checked);
+  if (e.target.id === 'annotatorName') { prefs.set('annotator', e.target.value.trim().slice(0, 60)); toast(e.target.value.trim() ? `Labels you add or change will name “${e.target.value.trim()}”.` : 'No annotator name will be recorded.'); }
   const k = e.target.dataset.cond, m = e.target.dataset.meta;
   if (k) { (A.meta.conditions = A.meta.conditions || {})[k] = e.target.value || null; saveMeta(); }
   if (m) { A.meta[m] = e.target.value || null; $('#annTitle').textContent = A.meta.name || A.id; saveMeta(); }

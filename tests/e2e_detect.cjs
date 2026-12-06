@@ -30,7 +30,7 @@ const cornerErr = (a, b) => Math.min(...[0, 1, 2, 3].map(s => Math.max(...a.map(
   const scr = ([x, y]) => A(([x, y]) => { const A = window.__ann, r = document.querySelector('#annCanvas').getBoundingClientRect(); return [r.left + A.view.tx + A.view.z * (A.L.ox + x * A.L.dw), r.top + A.view.ty + A.view.z * (A.L.oy + y * A.L.dh)]; }, [x, y]);
   const go = async f => { await p.fill('#tFrame', String(f)); await p.press('#tFrame', 'Enter'); await p.waitForTimeout(400); };
   const props = () => A(() => window.__ann.props?.f === window.__ann.cur ? window.__ann.props.list.map(x => ({ face: x.face, rot: x.rot, corners: x.corners, confident: x.confident })) : []);
-  const tracks = () => A(() => window.__ann.labels.tracks.map(t => ({ face: t.face, rot: t.rot, keys: t.keyframes.map(k => ({ f: k.f, auto: !!k.auto, corners: k.corners })) })));
+  const tracks = () => A(() => window.__ann.labels.tracks.map(t => ({ face: t.face, rot: t.rot, keys: t.keyframes.map(k => ({ f: k.f, auto: k.reviewed === false, src: k.src, corners: k.corners })) })));
   // the stickers each labeled face shows match the rendered truth
   const stickersOk = (f, face) => A(async ([f, face, T]) => {
     const C = await import('/js/cube.js'); const A = window.__ann, t = A.labels.tracks.find(t => t.face === face), q = t.keyframes.find(k => k.f === f).corners;
@@ -57,7 +57,7 @@ const cornerErr = (a, b) => Math.min(...[0, 1, 2, 3].map(s => Math.max(...a.map(
   const c = first.corners.reduce((s, q) => [s[0] + q[0] / 4, s[1] + q[1] / 4], [0, 0]);
   await p.mouse.click(...await scr(c)); await p.waitForTimeout(150);
   let T = await tracks();
-  check(T.length === 1 && T[0].face === first.face && T[0].keys[0].f === F1 && !T[0].keys[0].auto, `click accepts that face as a reviewed keyframe: ${JSON.stringify(T.map(t => t.face))}`);
+  check(T.length === 1 && T[0].face === first.face && T[0].keys[0].f === F1 && !T[0].keys[0].auto && T[0].keys[0].src === 'detect', `click accepts that face as a reviewed keyframe: ${JSON.stringify(T.map(t => t.face))}`);
   check(await stickersOk(F1, first.face), 'accepted face has the right stickers and rotation');
   check((await props()).length === P.length - 1, 'the accepted proposal is no longer shown');
 
@@ -103,16 +103,17 @@ const cornerErr = (a, b) => Math.min(...[0, 1, 2, 3].map(s => Math.max(...a.map(
   check(!T.find(t => t.face === fa).keys.find(k => k.f === F2).auto, 'K marks an auto keyframe reviewed');
   // dragging a corner of another auto keyframe also marks it reviewed
   // dragging a corner of an auto keyframe also marks it reviewed
-  await A(([face, f]) => { window.__ann.labels.tracks.find(t => t.face === face).keyframes.find(k => k.f === f).auto = true; }, [fa, F2]);
+  await A(([face, f]) => { window.__ann.labels.tracks.find(t => t.face === face).keyframes.find(k => k.f === f).reviewed = false; }, [fa, F2]);
   const k = T.find(t => t.face === fa).keys.find(k => k.f === F2), s0 = await scr(k.corners[0]);
   await p.mouse.move(...s0); await p.mouse.down(); await p.mouse.move(s0[0] + 3, s0[1] + 2, { steps: 3 }); await p.mouse.up(); await p.waitForTimeout(100);
   T = await tracks();
   check(!T.find(t => t.face === fa).keys.find(k => k.f === F2).auto, 'editing an auto keyframe marks it reviewed');
   // saved file keeps the flag for keyframes still unreviewed
-  await A(() => { const A = window.__ann; const t = A.labels.tracks[0]; t.keyframes.push({ f: 170, corners: t.keyframes[0].corners, occluded: [], auto: true }); });
+  await A(() => { const A = window.__ann; const t = A.labels.tracks[0]; t.keyframes.push({ f: 170, corners: t.keyframes[0].corners, occluded: [], src: 'track', reviewed: false }); });
   await p.keyboard.press('Control+s'); await p.waitForTimeout(400);
   const saved = await A(async () => { const d = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('recordings')).getDirectoryHandle('det'); return JSON.parse(await (await (await d.getFileHandle('labels.json')).getFile()).text()); });
-  check(saved.tracks[0].keyframes.some(k => k.f === 170 && k.auto === true) && saved.tracks.flatMap(t => t.keyframes).filter(k => k.auto).length === 1, 'labels.json stores auto: true only on unreviewed keyframes');
+  const allK = saved.tracks.flatMap(t => t.keyframes);
+  check(allK.some(k => k.f === 170 && k.reviewed === false) && allK.filter(k => k.reviewed === false).length === 1 && !allK.some(k => 'auto' in k), 'labels.json stores reviewed: false only on unreviewed keyframes (no old auto flag)');
   fs.writeFileSync(SP + '/labels_detect.json', JSON.stringify(saved, null, 1));
   check(!errs.length, `no page errors ${JSON.stringify(errs)}`);
   await b.close();
