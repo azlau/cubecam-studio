@@ -17,9 +17,9 @@ On the start screen, click **Try it without a folder**, or open the app with `?t
   - **An 8-second clip**, served with the app (`demo/gtd1s/`, 1 MB, 480×640 at 60 fps, made by `tools/make_demo.py`): the scrambled cube and its first 13 moves. It is WebM with frame times, so tracking works on it too.
   - **The whole solve** (48 s, 91 moves), downloaded from Hugging Face when chosen: the original 1080×1920 H.264 video at 120 fps, 42 MB.
 
-  Labels made on either are adapted material: share them under CC BY-SA 4.0 with the attribution. The cube in these videos is stickerless, which today's color-grid detector handles poorly (it finds a face on few frames); label by hand, then track.
+  Labels made on either are adapted material: share them under CC BY-SA 4.0 with the attribution. The cube in these videos is stickerless; after **Load the true moves**, Detect fits the whole cube to the frame (see below).
 - **Record:** in Chrome or Edge on a computer, and Chrome on Android, the Record tab records as usual, into memory. On a touch screen, **Record with the camera app** opens the phone's camera instead (also on iPhone and iPad, where in-browser recording is not available).
-- **Detect** (the scan button, or S) outlines the faces it finds on the current frame; tap one to accept it, or **Accept all**. **Detect faces live** on the Record tab does the same on the camera preview. Today's detector looks for the 3×3 grid of sticker colors; the trained detector on the roadmap will take its place.
+- **Detect** (the scan button, or S) outlines the faces it finds on the current frame; tap one to accept it, or **Accept all**. **Detect faces live** on the Record tab does the same on the camera preview. The detector looks for the 3×3 grid of sticker colors; on stickerless cubes, where neighboring tiles of one color merge, it splits them along the thin dark seams between tiles and checks the grid lines. When the cube state on the frame is fully known (the start state plus the moves before it, and no move in progress), Detect also fits the whole cube: it searches for the 3D pose whose faces show the grid and the state's colors, and outlines the faces the color grid missed (it takes about a second). On real frames of the stickerless demo cube, between moves, it finds a correct face on about half the frames (the color grid alone: about a quarter). A color-grid face that matches no face of the state is kept, since the moves may not be labeled yet, but it is never added automatically; on those frames it is usually a misread. The trained detector on the roadmap will take its place.
 - Label faces, fit the cube and so on as in a dataset. Tracking (T, B) needs a WebM video recorded or captured in the app.
 - Everything is gone when the page is closed or reloaded (the app asks first). **Annotate → Details → Download labels** (and Download video) keeps them; bring both into a dataset later.
 
@@ -141,7 +141,8 @@ tools/bench_tracker.cjs     run the tracker test on a dataset folder
 js/addvideo.js, js/clip.js  Add video dialog; capturing a clip played in the page
 js/bench.js, js/trackrun.js tracker test; the tracking loop shared with T
 sw.js                       offline cache of the hosted app (service worker)
-js/detect.js                face detector (sticker colours → 3×3 grid → corners)
+js/detect.js                face detector (sticker colours → 3×3 grid → corners; seams for stickerless cubes)
+js/cubefit.js               whole-cube fit: the 3D pose that explains the frame, checked against the cube state
 js/tracker.js               face tracker (feature flow + alignment to the face's appearance)
 js/framesrc.js              exact frame reader (WebM demuxer + WebCodecs decoder) for the tracker
 js/cube.js                  cube model: moves, scrambles, validation, colours

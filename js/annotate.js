@@ -4,6 +4,7 @@ import { store, LABELS_FORMAT } from './store.js';
 import { FACES, COLORS, COLOR_KEYS, FACE_NAMES, faceStickers, setFaceFromLocal, localToCanon, validate, solved, centersOnly, applyAlg, invertAlg, remapAlg, orientationText, DEFAULT_ORIENTATION, rgb2lab, dE, REF_LAB } from './cube.js';
 import { orientPicker } from './orient-ui.js';
 import { detectFaces } from './detect.js';
+import { detectAll } from './cubefit.js';
 import { FrameSource } from './framesrc.js';
 import { calibrate, faceEvidence, defaultModel, loadModel, saveModel, toLin, best as bestColor } from './colors.js';
 import { followFace, smoothPath } from './trackrun.js';
@@ -1577,20 +1578,33 @@ let autoAccept = prefs.get('autoAccept', false);
 const dgrab = document.createElement('canvas'), dctx = dgrab.getContext('2d', { willReadFrequently: true });
 const centroid = q => [q.reduce((s, p) => s + p[0], 0) / q.length, q.reduce((s, p) => s + p[1], 0) / q.length];
 const props = () => A.props?.f === A.cur ? A.props.list : null;
-function detect() {
-  if (!A) return;
+// Detection: the sticker-blob detector (js/detect.js); when the cube state on this frame is fully known (and no move
+// is turning), also the cube fit (js/cubefit.js), which finds the cube's pose and reads its faces, and is what works
+// on stickerless cubes. The frame is scaled to 640 px on its longer side.
+let detecting = false;
+async function detect() {
+  if (!A || detecting) return;
   video.pause(); if (A.mode === 'new') cancelNew();
   if (!video.videoWidth || video.readyState < 2) return toast('The video frame is not ready yet. Try again in a moment.');
-  const vw = video.videoWidth, vh = video.videoHeight, sc = Math.min(1, 640 / vw), w = Math.round(vw * sc), h = Math.round(vh * sc);
+  const vw = video.videoWidth, vh = video.videoHeight, sc = Math.min(1, 640 / Math.max(vw, vh)), w = Math.round(vw * sc), h = Math.round(vh * sc);
   dgrab.width = w; dgrab.height = h; dctx.drawImage(video, 0, 0, w, h);
-  const found = detectFaces(dctx.getImageData(0, 0, w, h).data, w, h, calibrated() ? { refs: Object.fromEntries(COLOR_KEYS.map(k => [k, cmodel().colors[k].mean])) } : {});
+  const refs = calibrated() ? Object.fromEntries(COLOR_KEYS.map(k => [k, cmodel().colors[k].mean])) : null, rgba = dctx.getImageData(0, 0, w, h).data, a = A, f0 = A.cur;
+  const st = stateAt(A.cur), useCube = !/\?/.test(st) && !moveAt(A.cur);
+  let found;
+  if (useCube) {
+    detecting = true; toast('Fitting the cube…');
+    await new Promise(r => setTimeout(r, 30)); // let the message show: the fit takes about a second
+    const rf = recFocalFixed(A);
+    try { found = detectAll(rgba, w, h, { state: st, refs, detect: detectFaces, ...(rf ? { focal: rf * sc } : {}) }); } finally { detecting = false; }
+    if (A !== a || A.cur !== f0) return;
+  } else found = detectFaces(rgba, w, h, refs ? { refs } : {});
   const vis = visibleTracks(), used = new Set(vis.map(x => x.t.face)), list = [];
   for (const d of found) {
     const corners = orderCorners(d.corners.map(([x, y]) => [clamp(x / w, 0, 1), clamp(y / h, 0, 1)])), c = centroid(corners);
     // skip faces that are already labeled on this frame
     if (vis.some(({ at }) => inPoly(c, at.corners) || inPoly(centroid(at.corners), corners)) || list.some(p => inPoly(c, p.corners))) continue;
     const g = suggest(corners, used); used.add(g.face);
-    list.push({ corners, face: g.face, rot: g.rot, stickers: d.stickers, confident: d.stickers >= 7 && d.fit > 0.75 && d.cells[4] === centerOf(g.face) });
+    list.push({ corners, face: g.face, rot: g.rot, stickers: d.stickers, src: d.src || 'blobs', confident: !d.offState && d.stickers >= 7 && (d.src === 'cube' || d.fit > 0.75) && d.cells[4] === centerOf(g.face) });
   }
   A.props = { f: A.cur, list };
   const auto = autoAccept ? list.filter(p => p.confident) : [];
