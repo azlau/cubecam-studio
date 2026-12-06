@@ -117,10 +117,11 @@ async function openVideoFile(file, demo = null) {
     const dir = await store.createRecording(id);
     putFile(dir, 'video.webm', file);
     if (info.thumb) await store.writeBlob(dir, 'thumb.jpg', info.thumb);
+    if (demo?.frames) await store.writeJSON(dir, 'frames.json', demo.frames);
     if (demo?.reference) await store.writeJSON(await dir.getDirectoryHandle('reference', { create: true }), 'moves.json', demo.reference);
     await store.writeJSON(dir, 'labels.json', { format: LABELS_FORMAT, version: 1, recording: id, updated: new Date().toISOString(), cube: demo?.cube || { state: centersOnly(DEFAULT_ORIENTATION), source: 'manual', scramble: null, orientation: DEFAULT_ORIENTATION }, tracks: [] });
     await store.writeJSON(dir, 'meta.json', { format: META_FORMAT, version: 1, id, name, created: new Date(demo ? Date.now() : file.lastModified || Date.now()).toISOString(), app: demo ? 'CubeCam Studio (demo)' : 'CubeCam Studio (opened file)',
-      video: { width: info.width, height: info.height, fps_nominal: info.fps, duration_s: +info.duration.toFixed(3), size_bytes: file.size, frames: Math.round(info.duration * info.fps), encoder: { codec: file.type || null, container: file.type || null } },
+      video: { width: info.width, height: info.height, fps_nominal: info.fps, duration_s: +info.duration.toFixed(3), size_bytes: file.size, frames: demo?.frames?.count || Math.round(info.duration * info.fps), encoder: demo?.frames ? { codec: 'vp09', container: 'webm' } : { codec: file.type || null, container: file.type || null } },
       camera: { label: demo ? 'Phone (cubed-data-v1)' : 'Video file' }, conditions: demo?.conditions || {}, source: demo?.source || { kind: 'file', title: file.name } });
     await openRecording(id);
     if (view === 'annotate') toast(demo?.reference ? `The cube state is the scrambled start. Cube state tab → Load the true moves (${demo.reference.moves.length}) shows the cube's moves; Detect (S) finds the faces.` : 'Press Detect (S, or the scan button) to find the cube’s faces on this frame.', 'ok');

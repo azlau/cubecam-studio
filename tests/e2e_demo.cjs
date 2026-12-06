@@ -1,5 +1,6 @@
 // Load a demo video: the start screen and the try-mode Library offer it; the dialog names the dataset, its licence
-// and the download size; Load downloads the video and data from Hugging Face (mocked here: a VP9 MP4 stands in for
+// and the sizes. The built-in clip (demo/gtd1s/) opens with exact frame times, the scrambled start and its 13 true
+// moves, and the tracker runs on it. The whole capture from Hugging Face: Load downloads the video and data from Hugging Face (mocked here: a VP9 MP4 stands in for
 // the real H.264 one, which Playwright's Chromium cannot play) with a progress bar, and the video opens in the
 // annotator at the dataset's frame rate, with the scrambled start as the cube state, the dataset as its source and the
 // cube's true moves ready to load. A failed download says so and can be retried.
@@ -38,6 +39,29 @@ const FACE = { W: 'U', R: 'R', G: 'F', Y: 'D', O: 'L', B: 'B' };
   const txt = await p.textContent('dialog.demo-dlg');
   check(/cubed-data-v1/.test(txt) && /CC BY-SA 4\.0/.test(txt) && /Manas/.test(txt) && /41\.6 MB|39\.7 MB|42 MB/.test(txt), `the dialog names the dataset, licence, author and download size`);
   await p.screenshot({ path: SP + '/d1_demo_dialog.png' });
+  // ---- the built-in clip ----
+  check(/1 MB|979 KB|0\.98 MB|956 KB/.test(txt) && (await p.$$('dialog.demo-dlg [data-demo]')).length === 2, 'it offers the built-in clip (about 1 MB) and the whole capture');
+  await p.click('dialog.demo-dlg [data-demo=clip]');
+  await p.waitForFunction(() => window.__ann && document.querySelector('#annVideo').readyState >= 2, null, { timeout: 20000 });
+  const c = await p.evaluate(() => ({ n: window.__ann.frames.length, approx: !!window.__ann.approx, st: window.__ann.labels.cube.state, ref: window.__ann.ref?.moves?.length, w: window.__ann.meta.video.width, lic: window.__ann.meta.source?.license }));
+  check(c.n === 480 && !c.approx && c.w === 480 && c.ref === 13 && c.lic === 'CC BY-SA 4.0' && /^[WYROGB]{54}$/.test(c.st) && c.st !== 'WWWWWWWWWRRRRRRRRRGGGGGGGGGYYYYYYYYYOOOOOOOOOBBBBBBBBB',
+    `the clip opens with its frame times (${c.n} frames), the scrambled start, its ${c.ref} true moves and the licence`);
+  // detect on a frame and track a few frames: works because it is WebM with frame times
+  await p.fill('#tFrame', '280'); await p.press('#tFrame', 'Enter'); await p.waitForTimeout(500); // the stickerless cube defeats the color-grid detector on most frames; 280 works
+  await p.click('#tDetect'); await p.waitForTimeout(400);
+  const nd = await p.evaluate(() => window.__ann.props?.list.length || 0);
+  check(nd >= 1, `Detect finds a face on frame 280 of the clip (${nd})`);
+  if (nd) {
+    await p.click('#modePill [data-pact=all]'); await p.waitForTimeout(300);
+    await p.fill('#tFrame', '300'); await p.press('#tFrame', 'Enter'); await p.waitForTimeout(400);
+    await p.click('#tTrack'); await p.waitForFunction(() => !window.__ann.trk, null, { timeout: 30000 }).catch(() => {});
+    const toasts = await p.evaluate(() => [...document.querySelectorAll('#toasts > *')].map(t => t.textContent).join(' | '));
+    const kf = await p.evaluate(() => Math.max(...window.__ann.labels.tracks.map(t => t.keyframes.length)));
+    check(!/WebM/.test(toasts) && kf > 1, `the tracker runs on it (${kf} keyframes on a face; ${toasts})`);
+  }
+  await p.screenshot({ path: SP + '/d0_demo_clip.png' });
+  await p.click('.navbtn[data-view=library]'); await p.waitForFunction(() => document.querySelectorAll('.rcard').length >= 1);
+  await p.click('#libDemo'); await p.waitForSelector('dialog.demo-dlg[open]');
   // ---- a failed download ----
   await p.click('dialog.demo-dlg [data-demo=gtD1s]');
   await p.waitForFunction(() => /Could not load/.test(document.querySelector('dialog.demo-dlg [data-st]')?.textContent || ''), null, { timeout: 10000 });
@@ -61,8 +85,8 @@ const FACE = { W: 'U', R: 'R', G: 'F', Y: 'D', O: 'L', B: 'B' };
   check(/^U@\d+ R@\d+ U'@\d+ R'@\d+$/.test(mv), `Load the true moves puts them on the timeline (${mv})`);
   await p.screenshot({ path: SP + '/d2_demo_open.png' });
   // ---- the Library offers it too ----
-  await p.click('.navbtn[data-view=library]'); await p.waitForSelector('.rcard');
-  check(await p.isVisible('#libDemo'), 'the try-mode Library has "Load a demo…"');
+  await p.click('.navbtn[data-view=library]'); await p.waitForFunction(() => document.querySelectorAll('.rcard').length >= 2, null, { timeout: 5000 }).catch(() => {});
+  check(await p.isVisible('#libDemo') && (await p.$$('.rcard')).length === 2, 'the try-mode Library has "Load a demo…" and lists both demos');
   await p.click('#libDemo'); await p.waitForSelector('dialog.demo-dlg[open]');
   await p.click('dialog.demo-dlg [data-close]');
   check(!(await p.$('dialog.demo-dlg')), 'Close closes the dialog');

@@ -3,6 +3,9 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 35, date: '2026-12-06', title: 'A quick demo clip', items: [
+    '<b>Load a demo video</b> now offers an 8-second clip served with the app (1 MB): it opens at once, also on a phone, and tracking works on it. The whole 42 MB solve from Hugging Face is still there.',
+  ] },
   { id: 34, date: '2026-12-06', title: 'Load a demo video', items: [
     'No cube video at hand? <b>Load a demo video</b> (start screen, or Library in try mode) downloads a real solve from the cubed-data-v1 dataset on Hugging Face (by Manas, CC BY-SA 4.0) and opens it to try detection and labeling.',
     'It starts from the scrambled cube state, and <b>Cube state → Load the true moves</b> shows the 91 moves the smart cube logged, on the timeline.',

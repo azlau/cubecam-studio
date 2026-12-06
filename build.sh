@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 # version: the argument, else the commit Cloudflare Pages builds, else "dev"
 OUT="${1:-_site}"; VER="${2:-$(printf %s "${CF_PAGES_COMMIT_SHA:-dev}" | cut -c1-7)}"
 rm -rf "$OUT"; mkdir -p "$OUT"
-cp -r index.html sw.js manifest.webmanifest icon.svg icon-192.png icon-512.png css js vendor "$OUT"/
+cp -r index.html sw.js manifest.webmanifest icon.svg icon-192.png icon-512.png css js vendor demo "$OUT"/
 mkdir -p "$OUT/tools" && cp tools/add_video.py "$OUT/tools/"   # downloadable from the Add video dialog
 touch "$OUT/.nojekyll"
 printf 'User-agent: *\nDisallow: /\n' > "$OUT/robots.txt"

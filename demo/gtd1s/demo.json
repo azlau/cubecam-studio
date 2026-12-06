@@ -1,0 +1,81 @@
+{
+ "format": "cubecam-demo",
+ "version": 1,
+ "name": "Demo: an 8-second solve clip (cubed-data-v1 gtD1s)",
+ "about": "The first 8 seconds of capture gtD1s: the scrambled cube, then its first moves.",
+ "start_state": "OYYGWOBWYGGOBRBGBGYORGGWWGRBRWRYRBOWGYRYOWOWRBRYYBOOBW",
+ "scramble": "R' L2 F L2 U R D F' U2 L B2 D2 F2 L2 B2 R2 U F2 B2 L2 D",
+ "fps": 60.0,
+ "width": 480,
+ "height": 640,
+ "cube": "GAN 12 ui (smart cube)",
+ "moves": [
+  {
+   "move": "U",
+   "frame": 60
+  },
+  {
+   "move": "F",
+   "frame": 89
+  },
+  {
+   "move": "L",
+   "frame": 106
+  },
+  {
+   "move": "B'",
+   "frame": 126
+  },
+  {
+   "move": "L'",
+   "frame": 181
+  },
+  {
+   "move": "B'",
+   "frame": 223
+  },
+  {
+   "move": "B'",
+   "frame": 242
+  },
+  {
+   "move": "D'",
+   "frame": 259
+  },
+  {
+   "move": "R",
+   "frame": 284
+  },
+  {
+   "move": "R",
+   "frame": 292
+  },
+  {
+   "move": "L",
+   "frame": 406
+  },
+  {
+   "move": "B'",
+   "frame": 423
+  },
+  {
+   "move": "L'",
+   "frame": 438
+  }
+ ],
+ "moves_note": "True moves from the smart cube’s log; frame: the dataset’s estimate (reconstruction onset), in this clip’s frames.",
+ "source": {
+  "dataset": "cubed-core/cubed-data-v1",
+  "capture_id": "bef12b32179b4409bbb45a032f2fec7a",
+  "tag": "gtD1s",
+  "url": "https://huggingface.co/datasets/cubed-core/cubed-data-v1/tree/main/captures/bef12b32179b4409bbb45a032f2fec7a",
+  "original": {
+   "width": 1080,
+   "height": 1920,
+   "fps": 120.0
+  },
+  "adapted": "source frames 0–959, every 2nd, cropped to 1080×1440 at y 320, scaled to 480×640, VP9"
+ },
+ "license": "CC BY-SA 4.0",
+ "attribution": "Manas (https://github.com/KingBobJoeIV)"
+}
