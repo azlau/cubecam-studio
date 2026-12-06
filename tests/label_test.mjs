@@ -63,28 +63,31 @@ async function* frames() {
 
 const t0 = performance.now(), tracker = cubeTracker(focal ? { focal } : {}), tpath = [], status = {}, raw = new Map(), line = [];
 let processed = 0;
-for await (const { i, rgba } of frames()) {
+const PATHF = opt('--path', null); // cache of the tracked path (--path file: reused if it exists, else written)
+if (PATHF && fs.existsSync(PATHF)) { const c = JSON.parse(fs.readFileSync(PATHF, 'utf8')); tpath.push(...c.tpath); for (const x of c.tpath) raw.set(x.f, x); Object.assign(status, c.status); processed = c.processed; }
+else for await (const { i, rgba } of frames()) {
   if (i < FA || i > FB) continue;
   if ((i - FA) % STEP && !truthFrames.has(i)) continue;
   processed++;
   const near = L.moves.filter(m => i >= m.f0 - NEAR && i < m.f1 + NEAR), alt = near.flatMap(m => [stateAt(m.f0 - 1), stateAt(m.f1)]);
   const r = tracker.step(rgba, W, H, { state: stateAt(i), moving: moving(i), alt });
   status[r.status] = (status[r.status] || 0) + 1;
-  if ((r.status === 'tracked' || r.status === 'acquired') && r.faces.length) { const p = tracker.pose; const pose = { R: p.R, t: p.t, focal: p.focal, W, H }, faces = Object.fromEntries(r.faces.map(q => [q.face, q.corners])); tpath.push({ f: i, pose, faces }); raw.set(i, { pose, faces }); }
+  if ((r.status === 'tracked' || r.status === 'acquired') && r.faces.length) { const p = tracker.pose; const pose = { R: p.R, t: p.t, focal: p.focal, W, H }, faces = Object.fromEntries(r.faces.map(q => [q.face, q.fixed.map(([x, y]) => [x / W, y / H])])); tpath.push({ f: i, pose, faces }); raw.set(i, { pose, faces }); }
   if (VERBOSE) line.push(`${i}:${r.status[0]}${r.faces?.length ?? 0}`);
 }
 const secs = (performance.now() - t0) / 1000;
+if (PATHF && !fs.existsSync(PATHF)) fs.writeFileSync(PATHF, JSON.stringify({ tpath, status, processed }));
 
 // B's labels: keyframes chosen on the tracked poses (as the annotator adds them), interpolated
-const lab = trackedLabels(tpath, { fps, W, H, legacy: process.argv.includes('--legacy') });
+const lab = trackedLabels(tpath, { fps, W, H, legacy: process.argv.includes('--legacy'), ...(process.env.LAB ? JSON.parse(process.env.LAB) : {}) });
 const labPose = f => lab.poseAt(f);
 
 const rows = truth.map(x => {
   const sq = squash(x.corners), sz = size(x.corners), steep = sq < STEEP;
   const one = p => { if (!p) return null; const q = predictFaces(p, { minFacing: 0.15 }).find(y => y.face === x.face); return q ? outlineErr(q.corners.map(([u, v]) => [u * W, v * H]), x.corners) : null; };
-  const fromFaces = fc => fc?.[x.face] ? outlineErr(fc[x.face], x.corners) : null; // the tracker's refined outline
-  const lp = labPose(x.f), key = REFINED ? lab.keyAt(x.f) : null, rw = raw.get(x.f);
-  const e = (key && fromFaces(key.faces)) || one(lp), re = (REFINED && fromFaces(rw?.faces)) || one(rw?.pose);
+  const fromFaces = fc => fc?.[x.face] ? outlineErr(fc[x.face].map(([u, v]) => [u * W, v * H]), x.corners) : null; // refined outlines (normalized)
+  const lp = labPose(x.f), rw = raw.get(x.f);
+  const e = REFINED ? (lp && fromFaces(lab.facesAt(x.f))) : one(lp), re = (REFINED && fromFaces(rw?.faces)) || one(rw?.pose);
   const st = e ? 'found' : lp ? 'face not shown' : moving(x.f) ? 'during a move' : 'cube not followed';
   return { f: x.f, face: x.face, status: st, squash: +sq.toFixed(2), steep, face_px: +sz.toFixed(1), err_px: e && +e.px.toFixed(1), err_st: e && +e.st.toFixed(3), raw_err_px: re && +re.px.toFixed(1), raw_err_st: re && +re.st.toFixed(3) };
 });
@@ -93,6 +96,22 @@ const q90 = xs => { if (!xs.length) return null; const v = xs.slice().sort((a, b
 const r3 = v => v == null ? null : Math.round(v * 1000) / 1000;
 const acc = rows.filter(r => !r.steep), found = rows.filter(r => r.status === 'found'), accF = acc.filter(r => r.status === 'found');
 const est = accF.map(r => r.err_st), rawSt = acc.filter(r => r.raw_err_st != null).map(r => r.raw_err_st);
+// wobble: what B's labels show on every frame of their stretches (a keyframe's refined outline, else the interpolated
+// pose), and per face corner the second difference over 3 consecutive frames, in stickers of that face (1/3 of its side)
+const shown = f => { const p = lab.poseAt(f); if (!p) return null; const fc = REFINED ? lab.facesAt(f) : null, out = {};
+  for (const q of predictFaces(p, { minFacing: 0.3 })) out[q.face] = (fc?.[q.face] || q.corners).map(([u, v]) => [u * W, v * H]);
+  return out; };
+const wob = [];
+for (const [f0, f1] of lab.stretches) {
+  let a = shown(f0), b = shown(f0 + 1);
+  for (let f = f0 + 2; f <= f1; f++) {
+    const c = shown(f);
+    if (a && b && c) for (const face in c) { if (!a[face] || !b[face]) continue;
+      const side = (Math.hypot(b[face][1][0] - b[face][0][0], b[face][1][1] - b[face][0][1]) + Math.hypot(b[face][2][0] - b[face][1][0], b[face][2][1] - b[face][1][1])) / 2;
+      for (let k = 0; k < 4; k++) wob.push(Math.hypot(c[face][k][0] - 2 * b[face][k][0] + a[face][k][0], c[face][k][1] - 2 * b[face][k][1] + a[face][k][1]) / (side / 3)); }
+    a = b; b = c;
+  }
+}
 const summary = {
   truth_faces: rows.length, truth_frames: truthFrames.size, steep_faces: rows.length - acc.length,
   found: r3(found.length / rows.length),
@@ -101,10 +120,11 @@ const summary = {
   within_0_3_st: r3(acc.filter(r => r.status === 'found' && r.err_st <= 0.3).length / (acc.length || 1)),
   median_px: med(accF.map(r => r.err_px)),
   tracker_median_st: r3(med(rawSt)), tracker_faces: rawSt.length,
+  wobble_st: r3(med(wob)), wobble_p90_st: r3(q90(wob)),
   frames_processed: processed, followed: tpath.length, keyframes: lab.keyframes, stretches: lab.stretches, s: +secs.toFixed(1), ms_per_frame: +(1000 * secs / processed).toFixed(0),
 };
 if (VERBOSE) { console.log(line.join(' ')); for (const r of rows) console.log(`${String(r.f).padStart(4)} ${r.face} ${r.status.padEnd(17)} ${r.err_st ?? '–'} st (${r.err_px ?? '–'} px)  tracker ${r.raw_err_st ?? '–'} st  squash ${r.squash}${r.steep ? ' steep' : ''}`); }
 console.log(`statuses: ${Object.entries(status).map(([k, v]) => `${k} ${v}`).join(', ')}`);
-console.log(`found ${Math.round(100 * summary.found)}% of ${rows.length} faces; error (not steep, ${accF.length}): median ${summary.median_st} st, 90% ${summary.p90_st} st (median ${summary.median_px} px); readable (≤ 0.5 st) ${Math.round(100 * summary.within_half_st)}%, ≤ 0.3 st ${Math.round(100 * summary.within_0_3_st)}%; tracker alone median ${summary.tracker_median_st} st on ${summary.tracker_faces}; ${summary.keyframes} keyframes; ${summary.s} s (${summary.ms_per_frame} ms/frame)`);
+console.log(`found ${Math.round(100 * summary.found)}% of ${rows.length} faces; error (not steep, ${accF.length}): median ${summary.median_st} st, 90% ${summary.p90_st} st (median ${summary.median_px} px); readable (≤ 0.5 st) ${Math.round(100 * summary.within_half_st)}%, ≤ 0.3 st ${Math.round(100 * summary.within_0_3_st)}%; tracker alone median ${summary.tracker_median_st} st on ${summary.tracker_faces}; wobble ${summary.wobble_st} st (90% ${summary.wobble_p90_st}); ${summary.keyframes} keyframes; ${summary.s} s (${summary.ms_per_frame} ms/frame)`);
 const out = opt('--json', null);
 if (out) fs.writeFileSync(out, JSON.stringify({ labels: path.basename(path.dirname(LABELS)), track: TRACK, align: ALIGN, summary, rows }, null, 1));

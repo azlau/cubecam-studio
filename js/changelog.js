@@ -3,6 +3,10 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 47, date: '2026-12-06', title: 'Steadier outlines from B', items: [
+    'Track cube by colors (B) no longer copies each frame\'s own fit of a face\'s outline: it smooths how the outlines differ from the cube\'s pose over about a fifth of a second (ignoring stray fits) and smooths the pose a little more, so the outlines between and on keyframes hold still. Frame-to-frame jitter of the corners on a real recording: 0.07 → 0.02 sticker (90%: 0.33 → 0.08), with the same accuracy.',
+    'The cube tracking test scores exactly what B shows on each frame and reports this jitter as <b>wobble</b>.',
+  ] },
   { id: 46, date: '2026-12-06', title: 'Other faces in the corner view', items: [
     'The corner view (Q) also shows the other faces labeled on the frame: their outlines, and a ring at each of their corners with the face\'s letter (white on a keyframe, amber when interpolated), so corners the faces share can be placed consistently. <b>O</b> hides or shows them.',
   ] },

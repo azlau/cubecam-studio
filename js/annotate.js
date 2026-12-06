@@ -8,7 +8,7 @@ import { detectAll, cubeTracker } from './cubefit.js';
 import { FrameSource } from './framesrc.js';
 import { calibrate, faceEvidence, defaultModel, loadModel, saveModel, toLin, best as bestColor } from './colors.js';
 import { followFace, smoothPath } from './trackrun.js';
-import { followCube, smoothPoses, choosePoseKeys, trackedLabels } from './cuberun.js';
+import { followCube, smoothPoses, choosePoseKeys, trackedLabels, labelWobble } from './cuberun.js';
 import { benchmark, stretches, summaryText, isTruth, outlineError, squash, STEEP } from './bench.js';
 import { fitPose, fitPoints, predictFaces, estimateFocal, rotvec, rodrigues, fovDeg, cubeEdges, interpPose, cornerPoints, faceFacing, CUBE_CORNERS } from './pose.js';
 import { drawCube3D, turn, mm, layerTurn, turnProgress, turnedStickers, turnedLayerEdges, poseStickers } from './cube3d.js';
@@ -1791,8 +1791,8 @@ async function runCubeTest() {
       return pose ? predictFaces({ ...pose, W, H }, { minFacing: 0.15 }).find(x => x.face === face)?.corners || null : null;
     };
     const rows = truth.map(({ t, k }) => {
-      const T = px(k.corners), sq = squash(T), steep = sq < STEEP, p = lab.poseAt(k.f), key = lab.keyAt(k.f);
-      const q = p ? outline(key ? key.pose : p, key?.faces, t.face) : null, rp = raw.get(k.f), rq = rp ? outline(rp.pose, rp.faces, t.face) : null;
+      const T = px(k.corners), sq = squash(T), steep = sq < STEEP, p = lab.poseAt(k.f);
+      const q = p ? lab.facesAt(k.f)?.[t.face] || null : null, rp = raw.get(k.f), rq = rp ? outline(rp.pose, rp.faces, t.face) : null;
       const faces = p ? predictFaces({ ...p, W, H }, { minFacing: 0.15 }) : [], c = centroid(k.corners), other = !q && faces.find(x => inPoly(c, x.corners));
       const status = q ? 'found' : other ? 'wrong face' : !p ? (moving(k.f) ? 'during a move' : 'cube not followed') : 'face not shown';
       const e = q && outlineError(px(q), T), re = rq && outlineError(px(rq), T);
@@ -1802,6 +1802,7 @@ async function runCubeTest() {
     const acc = rows.filter(r => !r.steep), found = rows.filter(r => r.status === 'found'), accF = acc.filter(r => r.status === 'found');
     const est = accF.map(r => r.err_st), rawSt = acc.filter(r => r.raw_err_st != null).map(r => r.raw_err_st);
     const by = {}; for (const r of rows) by[r.status] = (by[r.status] || 0) + 1;
+    const wob = labelWobble(lab, W, H);
     a.cubeTestRep = {
       format: CUBE_TEST_FORMAT, version: 2, created: new Date().toISOString(), app_version: APP_VERSION,
       recording: { frames: n, width: W, height: H, fps: a.meta.video?.fps_nominal || null, source: a.meta.source ? { kind: a.meta.source.kind, dataset: a.meta.source.dataset || null, capture_id: a.meta.source.capture_id || null } : null, demo: a.meta.demo || null, moves: a.labels.moves.length },
@@ -1810,7 +1811,8 @@ async function runCubeTest() {
       summary: { truth_faces: rows.length, truth_frames: new Set(rows.map(r => r.f)).size, steep_faces: rows.length - acc.length, found: found.length, ...Object.fromEntries(Object.entries(by).map(([k, v]) => [k.replace(/ /g, '_'), v])),
         found_share: r3(found.length / (rows.length || 1)), median_st: r3(median(est)), p90_st: r3(quantile(est, 0.9)),
         readable: r3(accF.filter(r => r.err_st <= 0.5).length / (acc.length || 1)), within_0_3_st: r3(accF.filter(r => r.err_st <= 0.3).length / (acc.length || 1)),
-        median_px: accF.length ? r1(median(accF.map(r => r.err_px))) : null, tracker_median_st: r3(median(rawSt)), tracker_faces: rawSt.length },
+        median_px: accF.length ? r1(median(accF.map(r => r.err_px))) : null, tracker_median_st: r3(median(rawSt)), tracker_faces: rawSt.length,
+        wobble_st: r3(median(wob)), wobble_p90_st: r3(quantile(wob, 0.9)) },
       rows: rows.map(({ pred_n, ...r }) => r), _pred: rows.map(r => r.pred_n),
     };
     try { localStorage.setItem(cubeTestKey(a), JSON.stringify(a.cubeTestRep)); } catch { /* storage full or off */ }
@@ -1829,7 +1831,7 @@ function showCubeTest() {
       Errors are in <b>stickers</b> on your labeled face (a face is 3 stickers wide), on the ${s.truth_faces - s.steep_faces} faces not seen at a steep angle:
       median <b class="${ok(s.median_st, 0.15)}">${stk(s.median_st)}</b> (target 0.15), 90% <b class="${ok(s.p90_st, 0.3)}">${stk(s.p90_st)}</b> (target 0.3).
       Readable (within half a sticker, so colors are read from the right sticker): <b>${pct(s.readable)}</b>; within 0.3 sticker: ${pct(s.within_0_3_st)}.</p>
-    <p class="sm">Not shown: ${['wrong_face', 'cube_not_followed', 'during_a_move', 'face_not_shown'].filter(k => s[k]).map(k => `${k.replace(/_/g, ' ')} ${s[k]}`).join(', ') || 'none'}. The tracker on the frames it followed: median ${stk(s.tracker_median_st)} (${s.tracker_faces} faces). Followed on ${rep.tracking.frames_followed} frames in ${rep.tracking.stretches.length} stretch${rep.tracking.stretches.length === 1 ? '' : 'es'}, ${rep.tracking.keyframes} keyframes, ${rep.timing.s} s.</p>
+    <p class="sm">Not shown: ${['wrong_face', 'cube_not_followed', 'during_a_move', 'face_not_shown'].filter(k => s[k]).map(k => `${k.replace(/_/g, ' ')} ${s[k]}`).join(', ') || 'none'}. The tracker on the frames it followed: median ${stk(s.tracker_median_st)} (${s.tracker_faces} faces). Followed on ${rep.tracking.frames_followed} frames in ${rep.tracking.stretches.length} stretch${rep.tracking.stretches.length === 1 ? '' : 'es'}, ${rep.tracking.keyframes} keyframes, ${rep.timing.s} s.${s.wobble_st != null ? ` Wobble (how much an outline's corners jitter from one frame to the next): median ${stk(s.wobble_st)}, 90% ${stk(s.wobble_p90_st)}.` : ''}</p>
     <table class="bench-t"><thead><tr><th>Frame</th><th>Face</th><th>B's label</th><th>Tracker</th><th></th></tr></thead><tbody>
       ${rep.rows.map((r, i) => `<tr${r.steep ? ' class="mut" title="Seen at a steep angle: counts for found, not for accuracy"' : ''}><td>${r.f}</td><td>${FACE_NAMES[r.face]}${r.steep ? ' (steep)' : ''}</td><td>${esc(st(r))}</td><td>${stk(r.raw_err_st)}</td><td><button class="btn sm" data-ct="${i}">Show</button></td></tr>`).join('')}</tbody></table>
     <div class="dlg-actions"><button class="btn" id="ctDl" value="">Download report</button><button class="btn primary" value="ok">Close</button></div></form>`;

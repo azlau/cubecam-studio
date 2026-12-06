@@ -111,24 +111,81 @@ export function smoothPoses(path, h = 4) {
 }
 
 // Labels from color tracking (js/cubefit.js cubeTracker run over frames, as B and the cube tracking test run it):
-// path [{ f, pose: { R, t, focal } }] (video px) → stretches where the cube was followed (split where it was not for
-// more than `gap` frames), each with the keyframes the annotator adds: the fewest whose 3D interpolation stays within
-// tol px of the tracked poses, plus where a face comes into or leaves view. poseAt(f) is the pose the labels give on
-// frame f (interpolated between the keyframes; null outside the stretches). opts: { fps, W, H, tol, smooth, legacy }.
-export function trackedLabels(path, { fps = 30, W, H, tol = 3, gap = null, smooth = 4, legacy = false } = {}) {
+// path [{ f, pose: { R, t, focal } (video px), faces: { face: corners (normalized, the face's own order) } }] →
+// stretches where the cube was followed (split where it was not for more than `gap` frames), each with the keyframes the
+// annotator adds: the fewest whose 3D interpolation stays within tol px of the tracked poses, plus where a face comes
+// into or leaves view.
+// Wobble: the poses are smoothed over time (smoothPoses, ±`smooth` tracked frames), and so is each face's refinement:
+// its corners' offsets from where the pose puts them, averaged over ±`smoothFaces` s (outliers left out), so the
+// outlines follow the cube's motion and not each frame's fitting noise.
+// poseAt(f): the labels' pose on frame f; facesAt(f): the outlines they show ({ face: corners, normalized }): on a
+// keyframe its (smoothed) faces, between keyframes the interpolated pose plus the offsets interpolated between the two
+// keyframes. opts: { fps, W, H, tol, gap, smooth, smoothFaces, legacy }.
+export function trackedLabels(path, { fps = 30, W, H, tol = 3, gap = null, smooth = 6, smoothFaces = 0.2, legacy = false } = {}) {
   const step = Math.max(1, Math.round(fps / 30)); gap ??= Math.max(3 * step, Math.round(0.4 * fps));
   const P = path.map(p => ({ ...p, pose: legacy ? { R: p.pose.R, t: p.pose.t, focal: p.pose.focal } : { ...p.pose, W, H } })).sort((a, b) => a.f - b.f), segs = [];
   for (const p of P) { if (!segs.length || p.f - segs.at(-1).at(-1).f > gap) segs.push([]); segs.at(-1).push(p); }
+  const proj = p => Object.fromEntries(predictFaces({ ...p.pose, W, H }, { minFacing: 0.05 }).map(q => [q.face, q.corners]));
   const facingAt = p => new Set(predictFaces({ ...p.pose, W, H }, { minFacing: 0.15 }).map(q => q.face));
   const out = segs.filter(sg => sg.length >= 2).map(sg => {
     const sorted = (smooth ? smoothPoses(sg, smooth) : sg).slice().sort((a, b) => a.f - b.f), force = [];
+    // each face's refinement as offsets from the (smoothed) pose's outline, smoothed over time
+    const pr = sorted.map(proj), off = sorted.map((p, i) => Object.fromEntries(Object.entries(p.faces || {}).filter(([f]) => pr[i][f]).map(([f, c]) => [f, c.map((v, k) => [v[0] - pr[i][f][k][0], v[1] - pr[i][f][k][1]])])));
+    const win = smoothFaces * fps;
+    sorted.forEach((p, i) => {
+      if (!p.faces || legacy) return;
+      const faces = {};
+      for (const f in off[i]) {
+        const near = []; // offsets of this face within the window, weighted by closeness in time
+        for (let j = i; j >= 0 && p.f - sorted[j].f <= win; j--) if (off[j][f]) near.push([off[j][f], 1 - (p.f - sorted[j].f) / (win + 1)]);
+        for (let j = i + 1; j < sorted.length && sorted[j].f - p.f <= win; j++) if (off[j][f]) near.push([off[j][f], 1 - (sorted[j].f - p.f) / (win + 1)]);
+        const mean = ws => [0, 1, 2, 3].map(k => [0, 1].map(a => { let s = 0, w = 0; for (const [o, wt] of ws) { s += wt * o[k][a]; w += wt; } return s / w; }));
+        let m = mean(near); // leave out offsets far from the first mean (a frame where the face was fitted wrong), once
+        const d = o => Math.max(...o.map((v, k) => Math.hypot(v[0] - m[k][0], v[1] - m[k][1]))), ds = near.map(([o]) => d(o)).sort((x, y) => x - y), cut = 2.5 * (ds[ds.length >> 1] || 0) + 1e-4;
+        const kept = near.filter(([o]) => d(o) <= cut); if (kept.length) m = mean(kept);
+        faces[f] = pr[i][f].map((v, k) => [v[0] + m[k][0], v[1] + m[k][1]]); off[i][f]._s = m;
+      }
+      p.faces = faces;
+    });
     for (let i = 1; i < sorted.length; i++) { const A0 = facingAt(sorted[i - 1]), B0 = facingAt(sorted[i]); for (const f of B0) if (!A0.has(f)) force.push(sorted[i]); for (const f of A0) if (!B0.has(f)) force.push(sorted[i - 1]); }
     const keys = [...new Set([...choosePoseKeys(sorted, interpPose, { tol, max: Math.max(60, sorted.length) }), ...force, sorted[0], sorted.at(-1)])].sort((a, b) => a.f - b.f);
-    return { f0: sorted[0].f, f1: sorted.at(-1).f, sorted, keys, nodes: keys.map(k => ({ f: k.f, ...k.pose, W, H })) };
+    const koff = keys.map(k => { const i = sorted.indexOf(k); return Object.fromEntries(Object.entries(off[i]).map(([f, o]) => [f, o._s || o])); });
+    return { f0: sorted[0].f, f1: sorted.at(-1).f, sorted, keys, koff, nodes: keys.map(k => ({ f: k.f, ...k.pose, W, H })) };
   });
+  const segAt = f => out.find(x => f >= x.f0 && f <= x.f1);
   return {
     stretches: out.map(s => [s.f0, s.f1]), keyframes: out.reduce((n, s) => n + s.keys.length, 0), segments: out,
-    poseAt: f => { const s = out.find(x => f >= x.f0 && f <= x.f1); return s ? interpPose(s.nodes, f) : null; },
+    poseAt: f => { const s = segAt(f); return s ? interpPose(s.nodes, f) : null; },
     keyAt: f => { for (const s of out) { const k = s.keys.find(x => x.f === f); if (k) return k; } return null; },
+    facesAt: f => {
+      const s = segAt(f); if (!s) return null;
+      const i = s.keys.findIndex(k => k.f >= f), k1 = s.keys[i];
+      if (k1?.f === f) return { ...proj(k1), ...(k1.faces || {}) };
+      const k0 = s.keys[i - 1], p = interpPose(s.nodes, f); if (!p || !k0 || !k1) return null;
+      const pp = Object.fromEntries(predictFaces(p, { minFacing: 0.05 }).map(q => [q.face, q.corners])), u = (f - k0.f) / (k1.f - k0.f), o0 = s.koff[i - 1], o1 = s.koff[i];
+      for (const face in pp) { const a = o0[face], b = o1[face]; if (!a && !b) continue; const A = a || b, B = b || a; pp[face] = pp[face].map((v, k) => [v[0] + A[k][0] + (B[k][0] - A[k][0]) * u, v[1] + A[k][1] + (B[k][1] - A[k][1]) * u]); }
+      return pp;
+    },
   };
+}
+
+// How much the outlines trackedLabels shows (lab.facesAt over its stretches, faces facing ≥ 0.3) jitter from frame to
+// frame: per face corner the second difference over 3 consecutive frames, in stickers of that face (a third of its side).
+// Returns the list of values (empty if nothing was followed).
+export function labelWobble(lab, W, H) {
+  const shown = f => { const p = lab.poseAt(f); if (!p) return null; const fc = lab.facesAt(f), out = {};
+    for (const q of predictFaces({ ...p, W, H }, { minFacing: 0.3 })) out[q.face] = (fc?.[q.face] || q.corners).map(([u, v]) => [u * W, v * H]);
+    return out; };
+  const wob = [];
+  for (const [f0, f1] of lab.stretches) {
+    let a = shown(f0), b = shown(f0 + 1);
+    for (let f = f0 + 2; f <= f1; f++) {
+      const c = shown(f);
+      if (a && b && c) for (const face in c) { if (!a[face] || !b[face]) continue;
+        const B = b[face], side = (Math.hypot(B[1][0] - B[0][0], B[1][1] - B[0][1]) + Math.hypot(B[2][0] - B[1][0], B[2][1] - B[1][1])) / 2;
+        for (let k = 0; k < 4; k++) wob.push(Math.hypot(c[face][k][0] - 2 * B[k][0] + a[face][k][0], c[face][k][1] - 2 * B[k][1] + a[face][k][1]) / (side / 3)); }
+      a = b; b = c;
+    }
+  }
+  return wob;
 }
