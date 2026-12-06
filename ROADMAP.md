@@ -27,8 +27,14 @@ One rigid cube pose per frame instead of separate face outlines. Planned order:
      but the state is known): a whole-cube fit locked to the cube state, followed from the predicted pose (and the last one,
      each moved onto the colored region and turned up to 0.5 rad), found again by a full fit as soon as a frame is weak. On
      `tests/real_track.mjs`: a right face on 81% of the frames between moves (single-frame fit: ~45%), no wrong faces.
-     Next: run it in a worker (about 0.25 s per frame); fit during moves with the turning layer; feed its poses to the
-     camera calibration (focal length, lens distortion) from many frames.
+   - Done: **aligned to the expected colors** (December 2026): with the state known, each pose is scored by the likelihood
+     of every cell's color on a dense grid (colors learned on the video), the tile gaps and the rim, and one-cell shifts
+     are tried; each face is then refined in the image on its own (a layer left a little turned, lens). Keyframes are
+     chosen on the tracked poses (they were not: the poses lacked the video size). Measured offline against hand labels
+     (`tests/label_test.mjs`, labels in the data repository) on the demo clip: found 75% → 88% of the labeled faces,
+     readable (≤ 0.5 sticker) 44% → 78–82%, median error 0.46 → ~0.2 sticker (target 0.15); real_track.mjs 81% → 84%.
+     Next: track lost stretches backwards too (forward–backward), a constant-velocity filter on the pose with gating
+     (rejects wrong locks), a smoother for the labels; run it in a worker; fit during moves with the turning layer.
    - Next for cube tracking: a selected range instead of keyframe to keyframe; less drift where one face carries the pose (fix the face tracker's covered-column failure; a constant-velocity motion prior for the pose); re-detect faces that were lost (detector + pose) instead of only predicting them; run it in a worker.
 7. **Layer turns and the cube state during a solve:** see *Solves: turning layers and the cube state* below.
 

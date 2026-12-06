@@ -10,8 +10,8 @@
 // (the cube looks the same under its 24 rotations, so view directions in one octant and every in-plane roll cover all
 // cases), each placed on the region and scored; the best few are refined by a local search over rotation, position
 // and distance. Which face is which is not known from geometry alone: faces are returned with their cells' colors.
-import { classify, seamMask, DEFAULT_SEAMS } from './detect.js';
-import { REF_LAB, FACES, faceNormal, facePos } from './cube.js';
+import { classify, seamMask, DEFAULT_SEAMS, labImage, labAt } from './detect.js';
+import { REF_LAB, FACES, faceNormal, facePos, dE } from './cube.js';
 import { project, rodrigues } from './pose.js';
 
 const KEYS = 'WYROGB';
@@ -273,12 +273,224 @@ export function detectAll(rgba, w, h, { state = null, refs, detect, focal, cente
   return out;
 }
 
+// ---- Alignment with the cube state known ----
+// The fit's score counts sample points (a cell is one color, a line lies on an edge), so it is flat over about ±0.2
+// sticker around the true pose and cannot tell the true pose from one shifted by a cell. With the cube state known,
+// every cell's color is known, and a pose is scored by how likely the image is under it: the likelihood of each cell's
+// expected color over a grid of points on its tile, minus that color in the gaps between tiles and on the rim at the
+// cube's edge, plus, beyond the outline where no other visible face continues, points that should not have the color
+// of the cell next to them. The likelihood comes from per-pixel color maps (bilinear, so the score changes with
+// fractions of a pixel). The colors are learned on the video itself (each color's mean over the cell centers where
+// accepted poses put it), so the light, the camera and the cube's plastic do not matter much.
+export let ALIGN = { floor: -0.1, minFacing: 0.3, rampW: 0.4, base: 0.35, sigma: 14, other: 30, grid: 5, extent: 0.85, band: [0.2, 0.4], outW: 0.5, borderW: 0.3, border: [0.47, 0.5], learn: 0.3, levels: 5, ang: 0.04, px: 4, iters: 6, keep: 4, shifts: true };
+export const setAlign = o => { ALIGN = { ...ALIGN, ...o }; };
+const NEIGH = Object.fromEntries(FACES.split('').map(f => {
+  const F = FRAME[f], dirOf = v => { const n = Math.hypot(...v); return FACES.split('').find(g => dot(faceNormal(g), v) / n > 0.9); };
+  return [f, { ap: dirOf(F.u), an: dirOf(F.u.map(x => -x)), bp: dirOf(F.v), bn: dirOf(F.v.map(x => -x)) }];
+}));
+const REFS0 = [...KEYS].map(k => REF_LAB[k]);
+// the box around the cube at these poses (the corners' bounding box, grown by `grow` of its size), clipped to the image
+export function cubeBox(poses, w, h, cx, cy, grow = 0.25) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of poses) for (const X of CORNERS) { const q = project(p, X, cx, cy); if (!q) continue; x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
+  if (!(x1 > x0)) return null;
+  const m = grow * Math.max(x1 - x0, y1 - y0);
+  const b = [Math.max(0, Math.floor(x0 - m)), Math.max(0, Math.floor(y0 - m)), Math.min(w, Math.ceil(x1 + m)), Math.min(h, Math.ceil(y1 + m))];
+  return b[2] - b[0] >= 8 && b[3] - b[1] >= 8 ? b : null;
+}
+// per-pixel likelihood of each color in the box: exp(−ΔE²/2σ²) normalized over the 6 colors and "something else"
+export function colorMaps(rgba, w, box, R) {
+  const [x0, y0, x1, y1] = box, bw = x1 - x0, bh = y1 - y0, n = bw * bh, lab = labImage(rgba, w, x0, y0, x1, y1);
+  const maps = new Float32Array(6 * n), s2 = 2 * ALIGN.sigma * ALIGN.sigma, eps = Math.exp(-ALIGN.other * ALIGN.other / s2), P = new Float64Array(6);
+  for (let p = 0, o = 0; p < n; p++, o += 3) {
+    let tot = eps;
+    for (let k = 0; k < 6; k++) { const a = lab[o] - R[k][0], b = lab[o + 1] - R[k][1], c = lab[o + 2] - R[k][2]; P[k] = Math.exp(-(a * a + b * b + c * c) / s2); tot += P[k]; }
+    for (let k = 0; k < 6; k++) maps[k * n + p] = P[k] / tot;
+  }
+  return { maps, x0, y0, bw, bh, n };
+}
+function mapAt(M, k, x, y) {
+  const fx = x - M.x0, fy = y - M.y0, ix = Math.floor(fx), iy = Math.floor(fy);
+  if (ix < 0 || iy < 0 || ix >= M.bw - 1 || iy >= M.bh - 1) return 0;
+  const u = fx - ix, v = fy - iy, o = k * M.n + iy * M.bw + ix, m = M.maps;
+  return (m[o] * (1 - u) + m[o + 1] * u) * (1 - v) + (m[o + M.bw] * (1 - u) + m[o + M.bw + 1] * u) * v;
+}
+// the colors as they look at this pose: each color's mean Lab over the cell centers where the pose expects it (samples
+// further than 40 from the current estimate left out: fingers, highlights); colors not seen keep their estimate
+export function measureColors(rgba, w, h, pose, state, cx, cy, R) {
+  const acc = R.map(() => [0, 0, 0, 0]);
+  for (const f of FACES) {
+    if (facing(pose, f) < 0.35) continue;
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+      const k = KEYS.indexOf(state[FACES.indexOf(f) * 9 + 3 * r + c]); if (k < 0) continue;
+      for (const [da, db] of [[0, 0], [-0.2, -0.2], [0.2, -0.2], [-0.2, 0.2], [0.2, 0.2]]) {
+        const q = project(pose, facePt(f, c - 1 + da, r - 1 + db), cx, cy); if (!q) continue;
+        const x = Math.round(q[0]), y = Math.round(q[1]); if (x < 0 || y < 0 || x >= w || y >= h) continue;
+        const L = labAt(rgba, w, x, y); if (dE(L, R[k]) > 40) continue;
+        acc[k][0] += L[0]; acc[k][1] += L[1]; acc[k][2] += L[2]; acc[k][3]++;
+      }
+    }
+  }
+  return R.map((r, k) => acc[k][3] >= 3 ? [acc[k][0] / acc[k][3], acc[k][1] / acc[k][3], acc[k][2] / acc[k][3]] : r);
+}
+const ramp = fc => Math.max(0, Math.min(1, (fc - ALIGN.minFacing) / ALIGN.rampW));
+const GRID3 = [-0.25, 0, 0.25];
+// score of a pose (see above); norm: per visible cell (about −0.5 … 1; ~0.6 and more when the pose is right);
+// with `read`, also each face's mean cell likelihood and which of its cells show their color
+export function alignScore(pose, M, state, cx, cy, { light = false, read = false } = {}) {
+  const G = light ? 3 : ALIGN.grid, vis = {}, faces = []; let s = 0, wsum = 0;
+  for (const f of FACES) vis[f] = ramp(facing(pose, f));
+  for (const f of FACES) {
+    const wf = vis[f]; if (!wf) continue;
+    const base = FACES.indexOf(f) * 9, nb = NEIGH[f], cellP = [];
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+      const k = KEYS.indexOf(state[base + 3 * r + c]); if (k < 0) { cellP.push(null); continue; }
+      let cs = 0;
+      for (let i = 0; i < G; i++) for (let j = 0; j < G; j++) {
+        const q = project(pose, facePt(f, c - 1 + ((i + 0.5) / G - 0.5) * ALIGN.extent, r - 1 + ((j + 0.5) / G - 0.5) * ALIGN.extent), cx, cy); if (q) cs += mapAt(M, k, q[0], q[1]);
+      }
+      cs /= G * G; cellP.push(cs); s += wf * Math.max(ALIGN.floor, cs - ALIGN.base); wsum += wf;
+      if (ALIGN.borderW) { // gaps between tiles, rim at the cube's edge
+        let bs = 0, nn = 0;
+        for (const d of light ? [0.5] : ALIGN.border) for (const t of GRID3) for (const [a, b] of [[d, t], [-d, t], [t, d], [t, -d]]) {
+          const q = project(pose, facePt(f, c - 1 + a, r - 1 + b), cx, cy); if (q) { bs += mapAt(M, k, q[0], q[1]); nn++; }
+        }
+        if (nn) s -= ALIGN.borderW * wf * bs / nn;
+      }
+      if (light || !ALIGN.outW) continue;
+      const out = []; // outline band: beyond the face's edge next to this cell, where no visible face continues
+      if (c === 2) out.push([nb.ap, (d, t) => [1.5 + d, r - 1 + t]]); if (c === 0) out.push([nb.an, (d, t) => [-1.5 - d, r - 1 + t]]);
+      if (r === 2) out.push([nb.bp, (d, t) => [c - 1 + t, 1.5 + d]]); if (r === 0) out.push([nb.bn, (d, t) => [c - 1 + t, -1.5 - d]]);
+      for (const [g, at] of out) {
+        const wo = wf * (1 - vis[g]); if (wo <= 0) continue;
+        let bs = 0, nn = 0;
+        for (const d of ALIGN.band) for (const t of GRID3) { const [a, b] = at(d, t), q = project(pose, facePt(f, a, b), cx, cy); if (q) { bs += mapAt(M, k, q[0], q[1]); nn++; } }
+        if (nn) s -= ALIGN.outW * wo * bs / nn;
+      }
+    }
+    if (read) faces.push({ face: f, facing: facing(pose, f), cellP, mean: cellP.reduce((a, v) => a + (v ?? 0), 0) / 9 });
+  }
+  // match: the visible cells' mean likelihood of their colors (0 … 1), weighted by how directly each face is seen
+  let mw = 0, ms = 0; for (const f of faces) { const w2 = vis[f.face]; mw += w2; ms += w2 * f.mean; }
+  return { score: s, norm: wsum ? s / wsum : 0, match: mw ? ms / mw : 0, faces };
+}
+// the cube moved by one cell along each of its axes, either way (a grid fitted one cell off fits the geometry nearly
+// as well; the colors decide)
+const shiftsOf = p => [p, ...[0, 1, 2].flatMap(i => [1, -1].map(sg => ({ ...p, t: p.t.map((v, k) => v + sg * p.R[k][i] / 3) })))];
+// pattern search on alignScore from a pose: 3 small rotations about the camera axes, position across the image (px)
+// and distance, halving the steps over ALIGN.levels levels
+export function alignPose(pose, M, state, cx, cy, { levels = ALIGN.levels, ang = ALIGN.ang, px = ALIGN.px } = {}) {
+  let best = pose, bs = alignScore(pose, M, state, cx, cy).score;
+  for (let lv = 0; lv < levels; lv++) {
+    for (let it = 0, improved = true; improved && it < ALIGN.iters; it++) {
+      improved = false;
+      for (let k = 0; k < 6; k++) for (const sg of [1, -1]) {
+        const z = best.t[2];
+        const cand = k < 3 ? { ...best, R: mm(rodrigues([0, 1, 2].map(j => j === k ? sg * ang : 0)), best.R) }
+          : { ...best, t: best.t.map((v, j) => j !== k - 3 ? v : j < 2 ? v + sg * px * z / best.focal : v * (1 + sg * px / best.focal * 4)) };
+        const sc = alignScore(cand, M, state, cx, cy).score;
+        if (sc > bs + 1e-7) { best = cand; bs = sc; improved = true; }
+      }
+    }
+    ang /= 2; px /= 2;
+  }
+  return { pose: best, score: bs };
+}
+// the best pose near some starting poses: all scored roughly, the best few also shifted by a cell, the best of those
+// aligned; returns { pose, score, norm, faces } (alignScore with read)
+export function searchPose(starts, M, state, cx, cy) {
+  const rank = ps => ps.map(p => ({ p, s: alignScore(p, M, state, cx, cy, { light: true }).score })).sort((a, b) => b.s - a.s);
+  let top = rank(starts).slice(0, ALIGN.keep).map(x => x.p);
+  if (ALIGN.shifts) top = rank(top.flatMap(shiftsOf)).slice(0, ALIGN.keep).map(x => x.p);
+  let best = null;
+  for (const p of top) { const r = alignPose(p, M, state, cx, cy); if (!best || r.score > best.score) best = r; }
+  return { ...best, ...alignScore(best.pose, M, state, cx, cy, { read: true }) };
+}
+// ---- One face's outline refined on its own ----
+// The rigid cube pose places all faces at once; a layer left a little turned between moves, the lens or a small error
+// in the focal length then leave a face's outline a few pixels off. Each face given by the tracker is refined in the
+// image: its 4 corners move freely (a homography of the face's 3×3 grid), scored like alignScore on that face alone
+// (its cells' expected colors on the tiles, not in the gaps and on the rim, not beyond the outline). Corners move at
+// most `maxMove` cells from where the pose put them.
+export let REFINE = { on: true, maxMove: 0.35, levels: 4, step: 3, iters: 6, outW: 0.5 };
+export const setRefine = o => { REFINE = { ...REFINE, ...o }; };
+function homog4(q) { // unit square corners (0,0) (1,0) (1,1) (0,1) → quad q
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q, dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2, sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3;
+  const den = dx1 * dy2 - dx2 * dy1, g = (sx * dy2 - dx2 * sy) / den, h = (dx1 * sy - sx * dy1) / den;
+  const a = x1 - x0 + g * x1, b = x3 - x0 + h * x3, d = y1 - y0 + g * y1, e = y3 - y0 + h * y3;
+  return (u, v) => { const w = g * u + h * v + 1; return [(a * u + b * v + x0) / w, (d * u + e * v + y0) / w]; };
+}
+// score of a face outline q (corners in the order of cells: q[0] at cell 0's outer corner, q[1] at cell 2's, q[2] at
+// cell 8's, q[3] at cell 6's); colors: the 9 color indexes (−1 unknown)
+function quadScore(q, M, colors) {
+  const Hq = homog4(q), G = ALIGN.grid, E = ALIGN.extent; let s = 0;
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+    const k = colors[3 * r + c]; if (k < 0) continue;
+    let cs = 0;
+    for (let i = 0; i < G; i++) for (let j = 0; j < G; j++) { const p = Hq((c + 0.5 + ((i + 0.5) / G - 0.5) * E) / 3, (r + 0.5 + ((j + 0.5) / G - 0.5) * E) / 3); cs += mapAt(M, k, p[0], p[1]); }
+    s += Math.max(ALIGN.floor, cs / (G * G) - ALIGN.base);
+    if (ALIGN.borderW) {
+      let bs = 0, nn = 0;
+      for (const d of ALIGN.border) for (const t of GRID3) for (const [a, b] of [[d, t], [-d, t], [t, d], [t, -d]]) { const p = Hq((c + 0.5 + a) / 3, (r + 0.5 + b) / 3); bs += mapAt(M, k, p[0], p[1]); nn++; }
+      s -= ALIGN.borderW * bs / nn;
+    }
+    if (REFINE.outW) { // beyond the outline next to this cell
+      let bs = 0, nn = 0;
+      for (const d of ALIGN.band) for (const t of GRID3) {
+        const pts = []; if (c === 0) pts.push([-d, r + 0.5 + t]); if (c === 2) pts.push([3 + d, r + 0.5 + t]); if (r === 0) pts.push([c + 0.5 + t, -d]); if (r === 2) pts.push([c + 0.5 + t, 3 + d]);
+        for (const [u, v] of pts) { const p = Hq(u / 3, v / 3); bs += mapAt(M, k, p[0], p[1]); nn++; }
+      }
+      if (nn) s -= REFINE.outW * bs / nn;
+    }
+  }
+  return s;
+}
+// refine one face outline (corners as quadScore wants them); returns { corners, score, gain }
+export function refineQuad(q0, M, colors) {
+  const size = Math.sqrt(Math.abs((q0[2][0] - q0[0][0]) * (q0[3][1] - q0[1][1]) - (q0[3][0] - q0[1][0]) * (q0[2][1] - q0[0][1])) / 2), lim = REFINE.maxMove * size / 3;
+  let q = q0.map(p => p.slice()), bs = quadScore(q, M, colors); const s0 = bs;
+  let st = REFINE.step;
+  for (let lv = 0; lv < REFINE.levels; lv++) {
+    for (let it = 0, improved = true; improved && it < REFINE.iters; it++) {
+      improved = false;
+      for (let k = 0; k < 4; k++) for (let a = 0; a < 2; a++) for (const sg of [1, -1]) {
+        const c = q.map(p => p.slice()); c[k][a] += sg * st;
+        if (Math.hypot(c[k][0] - q0[k][0], c[k][1] - q0[k][1]) > lim) continue;
+        const sc = quadScore(c, M, colors); if (sc > bs + 1e-7) { q = c; bs = sc; improved = true; }
+      }
+    }
+    st /= 2;
+  }
+  return { corners: q, score: bs, gain: bs - s0 };
+}
+// the faces of a pose refined one by one (faces facing the camera at least minFacing); [{ face, corners }] with
+// corners in facePt's order (cell 0, 2, 8, 6 outer corners), px
+export function refineFaces(pose, M, state, cx, cy, { minFacing = 0.3 } = {}) {
+  const out = [];
+  for (const f of FACES) {
+    if (facing(pose, f) < minFacing) continue;
+    const q0 = [[-1.5, -1.5], [1.5, -1.5], [1.5, 1.5], [-1.5, 1.5]].map(([a, b]) => project(pose, facePt(f, a, b), cx, cy)); if (q0.some(p => !p)) continue;
+    const colors = [...state.slice(FACES.indexOf(f) * 9, FACES.indexOf(f) * 9 + 9)].map(ch => KEYS.indexOf(ch));
+    const r = REFINE.on ? refineQuad(q0, M, colors) : { corners: q0 };
+    out.push({ face: f, corners: r.corners, pose: q0 });
+  }
+  return out;
+}
+
+// One frame: the best pose near `starts` with colors R ([6 Lab], KEYS order); returns searchPose's result and the box
+export function alignFrame(rgba, w, h, starts, state, { center = null, R = REFS0 } = {}) {
+  const [cx, cy] = center || [w / 2, h / 2], box = cubeBox(starts, w, h, cx, cy, 0.3); if (!box) return null;
+  const M = colorMaps(rgba, w, box, R);
+  return { ...searchPose(starts, M, state, cx, cy), M };
+}
+
 // ---- Tracking the cube over frames ----
 // Once a fit is locked to the cube state (which of the cube's 24 rotations makes its faces show the state's colors),
-// each next frame starts from the pose predicted by the last two frames and only refines it locally, so a frame where
-// the grid is hard to read (fingers, highlights) keeps a good pose instead of searching from scratch. The tracker knows
-// which face is which, and accepts a face when the cells read where the pose puts them agree with that face of the
-// state. Frames during a move are skipped (the turning layer breaks the rigid fit); the pose is kept.
+// each next frame starts from the pose predicted by the last two frames and is aligned to the expected colors (see
+// "Alignment" above), so a frame where the grid is hard to read (fingers, highlights) keeps a good pose instead of
+// searching from scratch. The tracker knows which face is which; each face it gives is refined in the image on its
+// own. Frames during a move are skipped (the turning layer breaks the rigid fit); the pose is kept.
+// Measured with tests/label_test.mjs against hand labels (Details → Cube tracking test, offline).
 const det3 = M => M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) - M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0]) + M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]);
 const tr3 = M => [0, 1, 2].map(i => [0, 1, 2].map(j => M[j][i]));
 const SYM = (() => {
@@ -310,70 +522,107 @@ export function lockPose(pose, ev, state) {
   }
   return best;
 }
-export let TRACK = { minScore: 0.3, minAgree: 0, lostAfter: 1, retryEvery: 1, lockAgree: 5, rounds: 3, refineTop: 5, turns: [0.15, 0.3, 0.5] };
+export let TRACK = { minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true };
 // R and R turned by each of TRACK.turns (radians) either way about each camera axis
-const turnsOf = R => [R, ...[0, 1, 2].flatMap(k => TRACK.turns.flatMap(a => [a, -a].map(sg => mm(rodrigues([0, 1, 2].map(j => j === k ? sg : 0)), R))))];
+const turnsOf = (R, big = false) => [R, ...[0, 1, 2].flatMap(k => (big ? [...TRACK.turns, ...TRACK.bigTurns] : TRACK.turns).flatMap(a => [a, -a].map(sg => mm(rodrigues([0, 1, 2].map(j => j === k ? sg : 0)), R))))];
 export const setTrack = o => { TRACK = { ...TRACK, ...o }; };
-// faces in detectFaces form from a locked pose: accepted where the read cells agree with that face of the state
-function trackedFaces(faces) {
-  const out = [];
+// faces in detectFaces form from an aligned pose (alignScore's faces): a face is given where it faces the camera and
+// its cells show their colors on average; its cells are the state's colors where they show, else null
+function alignedFaces(pose, faces, state, cx, cy, M) {
+  const out = [], ref = M ? new Map(refineFaces(pose, M, state, cx, cy).map(r => [r.face, r.corners])) : new Map();
   for (const f of faces) {
-    if (f.facing < 0.3 || !((f.match >= 4 && f.miss === 0) || (f.match >= 6 && f.miss <= 1))) continue;
-    let corners = f.corners, cells = f.cells;
+    if (f.facing < 0.3 || f.mean < TRACK.faceMean) continue;
+    const k = FACES.indexOf(f.face);
+    let corners = ref.get(f.face) || [[-1.5, -1.5], [1.5, -1.5], [1.5, 1.5], [-1.5, 1.5]].map(([a, b]) => project(pose, facePt(f.face, a, b), cx, cy));
+    let cells = f.cellP.map((p, i) => p != null && p >= TRACK.cellP ? state[k * 9 + i] : null);
+    const fixed = corners.map(p => p.slice()); // the face's own corner order (cells 0, 2, 8, 6), as pose.js predictFaces
     const [a, b, , d] = corners, cr = (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]);
-    if (cr < 0) { corners = [corners[0], corners[3], corners[2], corners[1]]; cells = [0, 3, 6, 1, 4, 7, 2, 5, 8].map(i => f.cells[i]); }
-    out.push({ corners, cells, stickers: f.match, face: f.face, fit: f.score / 2.5, cube: true, src: 'track' });
+    if (cr < 0) { corners = [corners[0], corners[3], corners[2], corners[1]]; cells = [0, 3, 6, 1, 4, 7, 2, 5, 8].map(i => cells[i]); }
+    out.push({ corners, cells, stickers: cells.filter(Boolean).length, face: f.face, fit: f.mean, cube: true, src: 'track', fixed });
   }
   return out;
 }
+// the image at half size (2×2 box average): the rough steps (where the colored region is, the whole-cube fit) run on it
+function halfImage(rgba, w, h) {
+  const w2 = w >> 1, h2 = h >> 1, out = new Uint8ClampedArray(w2 * h2 * 4);
+  for (let y = 0; y < h2; y++) for (let x = 0; x < w2; x++) {
+    const o = (y * w2 + x) * 4, a = ((2 * y) * w + 2 * x) * 4, b = a + w * 4;
+    for (let c = 0; c < 3; c++) out[o + c] = (rgba[a + c] + rgba[a + 4 + c] + rgba[b + c] + rgba[b + 4 + c] + 2) >> 2;
+    out[o + 3] = 255;
+  }
+  return { rgba: out, w: w2, h: h2 };
+}
 // A tracker for one video: call step() on frames in order (any spacing; a large gap only makes the prediction worse).
+// Each frame starts from the pose predicted by the last two (and the last pose), each also moved onto the colored
+// region and turned a little about each axis, and keeps the best aligned pose (alignment above). Where the cube is
+// lost it is found again by a whole-cube fit (fitCube), locked to the state by the colors: of the cube's 24 rotations,
+// the one whose expected colors fit best. The colors are learned along the way.
 export function cubeTracker({ focal, center, refs, seams } = {}) {
-  let pose = null, prev = null, weak = 0, sinceTry = Infinity;
+  let pose = null, prev = null, weak = 0, sinceTry = Infinity, R = refs ? [...KEYS].map(k => refs[k]) : REFS0;
   const predict = () => {
     if (!prev) return pose;
     const dR = mm(pose.R, tr3(prev.R));
     return { ...pose, R: mm(dR, pose.R), t: pose.t.map((v, k) => v + (v - prev.t[k])) };
   };
+  const accept = (r, rgba, w, h, state, cx, cy) => {
+    const m = measureColors(rgba, w, h, r.pose, state, cx, cy, R);
+    R = R.map((v, k) => v.map((x, i) => x + ALIGN.learn * (m[k][i] - x)));
+    return alignedFaces(r.pose, r.faces, state, cx, cy, r.M);
+  };
   return {
     get pose() { return pose; },
+    get colors() { return Object.fromEntries([...KEYS].map((k, i) => [k, R[i]])); },
     reset() { pose = prev = null; weak = 0; sinceTry = Infinity; },
-    step(rgba, w, h, { state, moving = false } = {}) {
+    step(rgba, w, h, { state, moving = false, alt = [] } = {}) {
       if (!state || /\?/.test(state)) return { status: 'no-state', faces: [] };
       if (moving) { prev = null; return { status: 'move', faces: [] }; }
-      const ev = evidence(rgba, w, h, { refs: refs || REF_LAB, seams: seams || DEFAULT_SEAMS });
-      [ev.cx, ev.cy] = center || [w / 2, h / 2];
+      const [cx, cy] = center || [w / 2, h / 2];
       sinceTry++;
+      let ev = null;
       if (pose) {
-        // hands turn the cube fast (at 24–30 fps it can move a sixth of the frame and turn 20° between frames): start
-        // from the predicted and the last pose, each also moved onto the colored region, and turned a little about
-        // each axis; score them roughly, refine the best few
-        const reg = cubeRegion(ev), starts = [];
-        for (const p of prev ? [predict(), pose] : [pose]) {
-          const z = p.t[2], ctr = project(p, [0, 0, 0], ev.cx, ev.cy);
-          const moved = reg && ctr ? { ...p, t: [p.t[0] + (reg.x - ctr[0]) / p.focal * z, p.t[1] + (reg.y - ctr[1]) / p.focal * z, z] } : null;
-          for (const R of turnsOf(p.R)) { starts.push({ ...p, R }); if (moved) starts.push({ ...moved, R }); }
+        const starts = [], bases = prev ? [predict(), pose] : [pose];
+        if (TRACK.moved) { // the colored region's center (hands move the cube fast: it can be a sixth of the frame away)
+          let reg;
+          if (TRACK.half) { const hf = halfImage(rgba, w, h), r2 = cubeRegion(evidence(hf.rgba, hf.w, hf.h, { refs: refs || REF_LAB, seams: null })); reg = r2 && { x: 2 * r2.x + 0.5, y: 2 * r2.y + 0.5, area: 4 * r2.area }; }
+          else { ev = evidence(rgba, w, h, { refs: refs || REF_LAB, seams: seams || DEFAULT_SEAMS }); reg = cubeRegion(ev); }
+          if (reg) for (const p of bases.slice()) { const z = p.t[2], c = project(p, [0, 0, 0], cx, cy); if (c && Math.hypot(reg.x - c[0], reg.y - c[1]) > 4) bases.push({ ...p, t: [p.t[0] + (reg.x - c[0]) / p.focal * z, p.t[1] + (reg.y - c[1]) / p.focal * z, z] }); }
         }
-        const ranked = starts.map(p => ({ p, s: scorePose(p, ev, { light: true }).score })).sort((a, b) => b.s - a.s);
-        let best = null;
-        for (const { p } of ranked.slice(0, TRACK.refineTop)) {
-          const r = refine(p, ev, { rounds: TRACK.rounds }), l = lockedFaces(r.pose, ev, state);
-          const total = r.score + STATE_WEIGHT * l.agree;
-          if (!best || total > best.total) best = { ...r, ...l, total };
+        for (const p of bases) for (const Rr of turnsOf(p.R, !prev)) starts.push({ ...p, R: Rr }); // no motion known (after a move): larger turns too
+        let r = alignFrame(rgba, w, h, starts, state, { center: [cx, cy], R });
+        // near a move the video may still show the state before it (or already the one after): try those too
+        if (!(r?.match >= TRACK.minMatch)) for (const st2 of alt) {
+          if (!st2 || st2 === state || /\?/.test(st2)) continue;
+          const r2 = alignFrame(rgba, w, h, starts, st2, { center: [cx, cy], R });
+          if (r2 && r2.match > (r?.match ?? -1)) { r = r2; state = st2; }
         }
-        if (best.score >= TRACK.minScore && best.agree >= TRACK.minAgree) {
-          prev = pose; pose = best.pose; weak = 0;
-          return { status: 'tracked', score: best.score, agree: best.agree, faces: trackedFaces(best.faces) };
+        if (r && r.match >= TRACK.minMatch) {
+          prev = pose; pose = r.pose; weak = 0;
+          return { status: 'tracked', score: r.score, match: r.match, faces: accept(r, rgba, w, h, state, cx, cy) };
         }
         weak++; prev = null;
-        if (weak < TRACK.lostAfter || sinceTry < TRACK.retryEvery) return { status: 'weak', score: best.score, agree: best.agree, faces: trackedFaces(best.faces) };
+        if (weak < TRACK.lostAfter || sinceTry < TRACK.retryEvery) return { status: 'weak', match: r?.match, faces: [] };
       } else if (sinceTry < TRACK.retryEvery) return { status: 'lost', faces: [] };
-      // (re)acquire: a full fit with the state, locked to it
+      // (re)acquire: a whole-cube fit, locked to the state by the colors, then aligned
       sinceTry = 0;
-      const fit = fitCube(rgba, w, h, { state, ...(focal ? { focal } : {}), ...(center ? { center } : {}), ...(refs ? { refs } : {}), ...(seams ? { seams } : {}) });
-      const l = fit && lockPose(fit.pose, ev, state);
-      if (!l || l.agree < TRACK.lockAgree) { if (!pose) return { status: 'lost', faces: [] }; return { status: 'weak', faces: [] }; }
-      pose = l.pose; prev = null; weak = 0;
-      return { status: 'acquired', score: fit.score, agree: l.agree, faces: trackedFaces(l.faces) };
+      let fit;
+      if (TRACK.half) { // at half size (same pose with half the focal length and center), then aligned at full size
+        const hf = halfImage(rgba, w, h), F = focal || 0.8 * Math.max(w, h);
+        fit = fitCube(hf.rgba, hf.w, hf.h, { state, focal: F / 2, center: [cx / 2, cy / 2], ...(refs ? { refs } : {}), ...(seams ? { seams } : {}) });
+        if (fit) fit.pose = { ...fit.pose, focal: F };
+      } else fit = fitCube(rgba, w, h, { state, ...(focal ? { focal } : {}), ...(center ? { center } : {}), ...(refs ? { refs } : {}), ...(seams ? { seams } : {}) });
+      if (!fit) return { status: pose ? 'weak' : 'lost', faces: [] };
+      const box = cubeBox([fit.pose], w, h, cx, cy, 0.3); if (!box) return { status: pose ? 'weak' : 'lost', faces: [] };
+      let M = colorMaps(rgba, w, box, R);
+      const locks = SYM.map(G => ({ ...fit.pose, R: mm(fit.pose.R, G) }));
+      const lockOf = n => locks.map(p => ({ p, s: alignScore(p, M, state, cx, cy, { light: true }).score })).sort((a, b) => b.s - a.s).slice(0, n).map(x => x.p);
+      const Rm = measureColors(rgba, w, h, lockOf(1)[0], state, cx, cy, R); // the colors at the best lock, then lock again with them
+      M = colorMaps(rgba, w, box, Rm);
+      let r = null;
+      for (const p0 of lockOf(TRACK.locks)) { const r2 = searchPose([p0], M, state, cx, cy); if (!r || r2.match > r.match) r = r2; }
+      r = { ...r, M };
+      if (r.match < TRACK.lockMatch) return { status: pose ? 'weak' : 'lost', match: r.match, faces: [] };
+      pose = r.pose; prev = null; weak = 0;
+      return { status: 'acquired', score: r.score, match: r.match, faces: accept(r, rgba, w, h, state, cx, cy) };
     },
   };
 }

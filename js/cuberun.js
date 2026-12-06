@@ -4,7 +4,7 @@
 // long as at least one face can be tracked. Tracking stops when no face can be followed, when the faces stop fitting
 // one cube (usually a layer turning), at `end`, or when stop() says so.
 import { pyramid, FaceTracker } from './tracker.js';
-import { fitPose, predictFaces, faceFacing, rotvec, rodrigues } from './pose.js';
+import { fitPose, predictFaces, faceFacing, rotvec, rodrigues, interpPose } from './pose.js';
 
 const START_FACING = 0.3;   // a face gets a tracker once it faces the camera at least this much (cosine)
 const KEEP_FACING = 0.12;   // and loses it below this (too edge-on to track)
@@ -108,4 +108,27 @@ export function smoothPoses(path, h = 4) {
     out[i].pose = { ...path[i].pose, R: mm(rodrigues(v.slice(0, 3)), Ri), t: v.slice(3) };
   }
   return out;
+}
+
+// Labels from color tracking (js/cubefit.js cubeTracker run over frames, as B and the cube tracking test run it):
+// path [{ f, pose: { R, t, focal } }] (video px) → stretches where the cube was followed (split where it was not for
+// more than `gap` frames), each with the keyframes the annotator adds: the fewest whose 3D interpolation stays within
+// tol px of the tracked poses, plus where a face comes into or leaves view. poseAt(f) is the pose the labels give on
+// frame f (interpolated between the keyframes; null outside the stretches). opts: { fps, W, H, tol, smooth, legacy }.
+export function trackedLabels(path, { fps = 30, W, H, tol = 3, gap = null, smooth = 4, legacy = false } = {}) {
+  const step = Math.max(1, Math.round(fps / 30)); gap ??= Math.max(3 * step, Math.round(0.4 * fps));
+  const P = path.map(p => ({ ...p, pose: legacy ? { R: p.pose.R, t: p.pose.t, focal: p.pose.focal } : { ...p.pose, W, H } })).sort((a, b) => a.f - b.f), segs = [];
+  for (const p of P) { if (!segs.length || p.f - segs.at(-1).at(-1).f > gap) segs.push([]); segs.at(-1).push(p); }
+  const facingAt = p => new Set(predictFaces({ ...p.pose, W, H }, { minFacing: 0.15 }).map(q => q.face));
+  const out = segs.filter(sg => sg.length >= 2).map(sg => {
+    const sorted = (smooth ? smoothPoses(sg, smooth) : sg).slice().sort((a, b) => a.f - b.f), force = [];
+    for (let i = 1; i < sorted.length; i++) { const A0 = facingAt(sorted[i - 1]), B0 = facingAt(sorted[i]); for (const f of B0) if (!A0.has(f)) force.push(sorted[i]); for (const f of A0) if (!B0.has(f)) force.push(sorted[i - 1]); }
+    const keys = [...new Set([...choosePoseKeys(sorted, interpPose, { tol, max: Math.max(60, sorted.length) }), ...force, sorted[0], sorted.at(-1)])].sort((a, b) => a.f - b.f);
+    return { f0: sorted[0].f, f1: sorted.at(-1).f, sorted, keys, nodes: keys.map(k => ({ f: k.f, ...k.pose, W, H })) };
+  });
+  return {
+    stretches: out.map(s => [s.f0, s.f1]), keyframes: out.reduce((n, s) => n + s.keys.length, 0), segments: out,
+    poseAt: f => { const s = out.find(x => f >= x.f0 && f <= x.f1); return s ? interpPose(s.nodes, f) : null; },
+    keyAt: f => { for (const s of out) { const k = s.keys.find(x => x.f === f); if (k) return k; } return null; },
+  };
 }

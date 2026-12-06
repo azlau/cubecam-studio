@@ -33,6 +33,16 @@ export function seamMask(rgba, w, h, { r = 2, thr = 3 } = {}) {
   return m;
 }
 
+// Lab of every pixel in the box [x0, x1) × [y0, y1): Float32Array of 3 values per pixel, row by row.
+export function labImage(rgba, w, x0, y0, x1, y1) {
+  const bw = x1 - x0, out = new Float32Array(bw * (y1 - y0) * 3); lab5(0, 0, 0);
+  for (let y = y0, o = 0; y < y1; y++) for (let x = x0, j = (y * w + x0) * 4; x < x1; x++, j += 4, o += 3) { const q = lab5(rgba[j], rgba[j + 1], rgba[j + 2]) * 3; out[o] = LUT[q]; out[o + 1] = LUT[q + 1]; out[o + 2] = LUT[q + 2]; }
+  return out;
+}
+
+// Lab of one pixel.
+export function labAt(rgba, w, x, y) { const j = (y * w + x) * 4, q = lab5(rgba[j], rgba[j + 1], rgba[j + 2]) * 3; return [LUT[q], LUT[q + 1], LUT[q + 2]]; }
+
 export let CLS = { maxD: 60, minChroma: 36 };
 export const setCls = c => { CLS = c; }; // for tuning
 export function classify(rgba, w, h, refs = REF_LAB, seams = null) {

@@ -101,3 +101,33 @@ export function summaryText(rep) {
     `Stopped before the target: ${s.stopped_early} of ${s.runs}${Object.keys(s.stop_reasons).length ? ' (' + Object.entries(s.stop_reasons).map(([k, n]) => `${k}: ${n}`).join('; ') + ')' : ''}`];
   return lines.join('\n');
 }
+
+// ---- outline errors in stickers (the cube tracking test, in the app and offline) ----
+// A predicted face outline against a hand-labeled one (corners in px): the mean corner distance in px, and in stickers
+// on the labeled face (its 3×3 grid, through the perspective of its 4 labeled corners), in the corner order (any start,
+// either direction) that fits best. In stickers an error means the same at any distance and angle; half a sticker is
+// the limit for reading colors.
+function homography(src, dst) { // 4 point pairs → 3×3 (h33 = 1)
+  const A = [], b = [];
+  for (let i = 0; i < 4; i++) { const [x, y] = src[i], [u, v] = dst[i]; A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u); A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v); }
+  for (let c = 0; c < 8; c++) { let p = c; for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r; [A[c], A[p]] = [A[p], A[c]]; [b[c], b[p]] = [b[p], b[c]]; for (let r = 0; r < 8; r++) if (r !== c) { const k = A[r][c] / A[c][c]; for (let j = c; j < 8; j++) A[r][j] -= k * A[c][j]; b[r] -= k * b[c]; } }
+  const h = b.map((v, i) => v / A[i][i]); return [[h[0], h[1], h[2]], [h[3], h[4], h[5]], [h[6], h[7], 1]];
+}
+const hApply = (M, [x, y]) => { const w = M[2][0] * x + M[2][1] * y + M[2][2]; return [(M[0][0] * x + M[0][1] * y + M[0][2]) / w, (M[1][0] * x + M[1][1] * y + M[1][2]) / w]; };
+const SQ = [[0, 0], [3, 0], [3, 3], [0, 3]];
+export function outlineError(pred, truth) {
+  const toGrid = homography(truth, SQ); let best = null;
+  for (const dir of [1, -1]) for (let s = 0; s < 4; s++) {
+    let px = 0, st = 0;
+    for (let n = 0; n < 4; n++) { const p = pred[((s + dir * n) % 4 + 4) % 4], q = truth[n], g = hApply(toGrid, p), t = SQ[n]; px += Math.hypot(p[0] - q[0], p[1] - q[1]); st += Math.hypot(g[0] - t[0], g[1] - t[1]); }
+    if (!best || px < best.px) best = { px: px / 4, st: st / 4 };
+  }
+  return best;
+}
+// how squashed a labeled face is (px corners): the shorter of its two mid-lines over the longer (1: face-on; below
+// 0.5, steeper than about 60°: too steep to read colors, so left out of the accuracy)
+export function squash(q) {
+  const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const m1 = d(mid(q[0], q[1]), mid(q[2], q[3])), m2 = d(mid(q[1], q[2]), mid(q[3], q[0])); return Math.min(m1, m2) / Math.max(m1, m2);
+}
+export const STEEP = 0.5;

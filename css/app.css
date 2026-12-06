@@ -308,6 +308,7 @@ dialog h3 { font-size: 17px; }
 .bench-t { width: 100%; border-collapse: collapse; font-size: 13px; margin: 8px 0 12px; }
 .bench-t th, .bench-t td { text-align: left; padding: 5px 8px; border-bottom: 1px solid rgba(255,255,255,.08); }
 .bench-t th { font-weight: 600; color: var(--mut, #9aa3b2); font-size: 12px; }
+.ct-ok { color: #4ade80; } .ct-bad { color: #fbbf24; }
 .bench h4 { margin: 14px 0 4px; }
 .addv .seg { display: inline-flex; border: 1px solid rgba(255,255,255,.14); border-radius: 9px; padding: 2px; margin: 0 0 12px; }
 .addv .seg-b { background: none; border: 0; color: inherit; padding: 6px 12px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 13px; }

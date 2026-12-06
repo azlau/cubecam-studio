@@ -1,0 +1,107 @@
+// The cube tracking test of the annotator (Details → Cube tracking test), offline: runs the color cube tracker
+// (js/cubefit.js cubeTracker, as B and the in-app test run it) through a recording and compares its outlines with the
+// faces labeled by hand in a labels.json. Labels and recordings are private data and are not in this repository:
+// they come from the data repository (cubecam-data), checked out next to this one by default.
+//
+// Errors are measured in stickers on the hand-labeled face (a face is 3 stickers wide): the predicted corners are mapped
+// into the labeled face's own 3×3 grid through the perspective of its 4 labeled corners, so an error means the same at
+// any distance and angle. Faces squashed to less than half their width (steeper than about 60°) count for "found" but
+// not for accuracy. Targets: median ≤ 0.15 sticker, 90% ≤ 0.3, 95% of the labeled faces found.
+//
+//   node tests/label_test.mjs [--labels path/labels.json] [--video path/video.webm] [--step N] [--json out.json]
+//        [--verbose] [--frames f0-f1]
+// Defaults: the demo clip (demo/gtd1s/video.webm) with ../cubecam-data/demo/gtd1s-clip/labels.json.
+import { spawn } from 'child_process';
+import fs from 'fs'; import path from 'path'; import { fileURLToPath } from 'url';
+import { cubeTracker, setTrack, TRACK, setAlign, ALIGN, setRefine } from '../js/cubefit.js';
+if (process.env.AL) setAlign(JSON.parse(process.env.AL));
+if (process.env.RF) setRefine(JSON.parse(process.env.RF));
+import { predictFaces, interpPose } from '../js/pose.js';
+import { applyAlg } from '../js/cube.js';
+import { isTruth, outlineError, squash, STEEP } from '../js/bench.js';
+import { trackedLabels } from '../js/cuberun.js';
+if (process.env.TRK) setTrack(JSON.parse(process.env.TRK));
+
+const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(HERE, '..');
+const opt = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
+const LABELS = opt('--labels', path.join(ROOT, '..', 'cubecam-data', 'demo', 'gtd1s-clip', 'labels.json'));
+const VIDEO = opt('--video', path.join(ROOT, 'demo', 'gtd1s', 'video.webm'));
+const VERBOSE = process.argv.includes('--verbose'), REFINED = !process.argv.includes('--no-refined');
+const L = JSON.parse(fs.readFileSync(LABELS, 'utf8'));
+const W = L.pose?.camera?.width || +opt('--width'), H = L.pose?.camera?.height || +opt('--height');
+const N = L.frame_count, FT = path.join(path.dirname(VIDEO), 'frames.json'), ts = Array.isArray(L.frame_times) ? L.frame_times : fs.existsSync(FT) ? JSON.parse(fs.readFileSync(FT, 'utf8')).timestamps_us : null;
+const fps = +opt('--fps', ts ? (ts.length - 1) / ((ts.at(-1) - ts[0]) / 1e6) : 30);
+const STEP = +opt('--step', Math.max(1, Math.round(fps / 30)));
+const [FA, FB] = (opt('--frames', `0-${N - 1}`)).split('-').map(Number);
+const focal = L.pose?.camera?.focal_px || null, NEAR = +opt('--near', 0);
+
+// cube state on each frame: the start state with the moves done by then
+const moves = [...L.moves].sort((a, b) => a.f1 - b.f1), steps = []; { let s = L.cube.state; for (const m of moves) { s = applyAlg(s, m.move); steps.push({ f: m.f1, s }); } }
+const stateAt = f => { let s = L.cube.state; for (const x of steps) if (x.f <= f) s = x.s; return s; };
+const moving = f => L.moves.some(m => m.f0 <= f && f < m.f1);
+
+// truth: hand-labeled faces
+const truth = L.tracks.flatMap(t => t.keyframes.filter(k => isTruth(k) && k.corners && k.f >= FA && k.f <= FB).map(k => ({ face: t.face, f: k.f, corners: k.corners.map(([x, y]) => [x * W, y * H]) })));
+const truthFrames = new Set(truth.map(x => x.f));
+
+const outlineErr = outlineError;
+const size = q => { let a = 0; for (let i = 0; i < 4; i++) { const p = q[i], r = q[(i + 1) % 4]; a += p[0] * r[1] - r[0] * p[1]; } return Math.sqrt(Math.abs(a) / 2); };
+
+// ---- frames: decoded by ffmpeg at the video's size, streamed ----
+async function* frames() {
+  const ff = spawn('ffmpeg', ['-loglevel', 'fatal', '-i', VIDEO, '-fps_mode', 'passthrough', '-pix_fmt', 'rgba', '-f', 'rawvideo', '-'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const FS = W * H * 4; let buf = Buffer.alloc(0), i = 0;
+  for await (const chunk of ff.stdout) {
+    buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+    while (buf.length >= FS) { yield { i: i++, rgba: new Uint8ClampedArray(buf.buffer.slice(buf.byteOffset, buf.byteOffset + FS)) }; buf = buf.subarray(FS); }
+    if (i > FB) { ff.kill(); break; }
+  }
+}
+
+const t0 = performance.now(), tracker = cubeTracker(focal ? { focal } : {}), tpath = [], status = {}, raw = new Map(), line = [];
+let processed = 0;
+for await (const { i, rgba } of frames()) {
+  if (i < FA || i > FB) continue;
+  if ((i - FA) % STEP && !truthFrames.has(i)) continue;
+  processed++;
+  const near = L.moves.filter(m => i >= m.f0 - NEAR && i < m.f1 + NEAR), alt = near.flatMap(m => [stateAt(m.f0 - 1), stateAt(m.f1)]);
+  const r = tracker.step(rgba, W, H, { state: stateAt(i), moving: moving(i), alt });
+  status[r.status] = (status[r.status] || 0) + 1;
+  if ((r.status === 'tracked' || r.status === 'acquired') && r.faces.length) { const p = tracker.pose; const pose = { R: p.R, t: p.t, focal: p.focal, W, H }, faces = Object.fromEntries(r.faces.map(q => [q.face, q.corners])); tpath.push({ f: i, pose, faces }); raw.set(i, { pose, faces }); }
+  if (VERBOSE) line.push(`${i}:${r.status[0]}${r.faces?.length ?? 0}`);
+}
+const secs = (performance.now() - t0) / 1000;
+
+// B's labels: keyframes chosen on the tracked poses (as the annotator adds them), interpolated
+const lab = trackedLabels(tpath, { fps, W, H, legacy: process.argv.includes('--legacy') });
+const labPose = f => lab.poseAt(f);
+
+const rows = truth.map(x => {
+  const sq = squash(x.corners), sz = size(x.corners), steep = sq < STEEP;
+  const one = p => { if (!p) return null; const q = predictFaces(p, { minFacing: 0.15 }).find(y => y.face === x.face); return q ? outlineErr(q.corners.map(([u, v]) => [u * W, v * H]), x.corners) : null; };
+  const fromFaces = fc => fc?.[x.face] ? outlineErr(fc[x.face], x.corners) : null; // the tracker's refined outline
+  const lp = labPose(x.f), key = REFINED ? lab.keyAt(x.f) : null, rw = raw.get(x.f);
+  const e = (key && fromFaces(key.faces)) || one(lp), re = (REFINED && fromFaces(rw?.faces)) || one(rw?.pose);
+  const st = e ? 'found' : lp ? 'face not shown' : moving(x.f) ? 'during a move' : 'cube not followed';
+  return { f: x.f, face: x.face, status: st, squash: +sq.toFixed(2), steep, face_px: +sz.toFixed(1), err_px: e && +e.px.toFixed(1), err_st: e && +e.st.toFixed(3), raw_err_px: re && +re.px.toFixed(1), raw_err_st: re && +re.st.toFixed(3) };
+});
+const med = xs => { if (!xs.length) return null; const v = xs.slice().sort((a, b) => a - b), m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
+const q90 = xs => { if (!xs.length) return null; const v = xs.slice().sort((a, b) => a - b); return v[Math.min(v.length - 1, Math.floor(0.9 * v.length))]; };
+const r3 = v => v == null ? null : Math.round(v * 1000) / 1000;
+const acc = rows.filter(r => !r.steep), found = rows.filter(r => r.status === 'found'), accF = acc.filter(r => r.status === 'found');
+const est = accF.map(r => r.err_st), rawSt = acc.filter(r => r.raw_err_st != null).map(r => r.raw_err_st);
+const summary = {
+  truth_faces: rows.length, truth_frames: truthFrames.size, steep_faces: rows.length - acc.length,
+  found: r3(found.length / rows.length),
+  median_st: r3(med(est)), p90_st: r3(q90(est)),
+  within_half_st: r3(acc.filter(r => r.status === 'found' && r.err_st <= 0.5).length / (acc.length || 1)), // found and readable, of the non-steep faces
+  within_0_3_st: r3(acc.filter(r => r.status === 'found' && r.err_st <= 0.3).length / (acc.length || 1)),
+  median_px: med(accF.map(r => r.err_px)),
+  tracker_median_st: r3(med(rawSt)), tracker_faces: rawSt.length,
+  frames_processed: processed, followed: tpath.length, keyframes: lab.keyframes, stretches: lab.stretches, s: +secs.toFixed(1), ms_per_frame: +(1000 * secs / processed).toFixed(0),
+};
+if (VERBOSE) { console.log(line.join(' ')); for (const r of rows) console.log(`${String(r.f).padStart(4)} ${r.face} ${r.status.padEnd(17)} ${r.err_st ?? '–'} st (${r.err_px ?? '–'} px)  tracker ${r.raw_err_st ?? '–'} st  squash ${r.squash}${r.steep ? ' steep' : ''}`); }
+console.log(`statuses: ${Object.entries(status).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+console.log(`found ${Math.round(100 * summary.found)}% of ${rows.length} faces; error (not steep, ${accF.length}): median ${summary.median_st} st, 90% ${summary.p90_st} st (median ${summary.median_px} px); readable (≤ 0.5 st) ${Math.round(100 * summary.within_half_st)}%, ≤ 0.3 st ${Math.round(100 * summary.within_0_3_st)}%; tracker alone median ${summary.tracker_median_st} st on ${summary.tracker_faces}; ${summary.keyframes} keyframes; ${summary.s} s (${summary.ms_per_frame} ms/frame)`);
+const out = opt('--json', null);
+if (out) fs.writeFileSync(out, JSON.stringify({ labels: path.basename(path.dirname(LABELS)), track: TRACK, align: ALIGN, summary, rows }, null, 1));

@@ -46,3 +46,8 @@ export const prefs = {
   get(k, def) { try { const v = localStorage.getItem('cubecam.' + k); return v == null ? def : JSON.parse(v); } catch { return def; } },
   set(k, v) { try { localStorage.setItem('cubecam.' + k, JSON.stringify(v)); } catch { /* storage blocked */ } },
 };
+
+// Lets the page handle input and paint between steps of a long loop, without a timer: browsers slow timers down in
+// hidden or minimized windows (to once a second, later once a minute), which would all but stop B or the cube
+// tracking test there; a message on a MessageChannel is not slowed down.
+export const yieldNow = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); });

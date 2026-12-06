@@ -3,6 +3,12 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 44, date: '2026-12-06', title: 'A more accurate cube tracker', items: [
+    'Track cube by colors (B) now aligns the cube to the colors each sticker should have (learned on the video), tries the cube one sticker over in every direction, and fits each face\'s outline on its own. Measured against your hand labels on the demo: faces found 75% → 88%, outlines close enough to read the colors 44% → about 80%, typical error from half a sticker to a fifth.',
+    'B also adds keyframes wherever the cube moves, not only at the ends of a stretch (a bug left the outlines off between sparse keyframes), and is about twice as fast.',
+    'The cube tracking test reports errors in stickers on your labeled face, so they mean the same at any distance and angle, with the targets (median 0.15 sticker, 90% within 0.3, 95% found); faces seen at a steep angle count for found only.',
+    'B and the cube tracking test keep going at full speed in a minimized or hidden window.',
+  ] },
   { id: 43, date: '2026-12-06', title: 'Corners outside the picture', items: [
     'A face cut by the edge of the picture can now be labeled at its true size: zoom out below 100% (− key or the wheel) to get room around the video, then place the corner outside the picture. Dragging corners and whole faces works there too (up to half the frame\'s size out).',
   ] },
