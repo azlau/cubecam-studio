@@ -190,7 +190,8 @@ export class FrameSource {
   }
   // Frames from `start` onwards (dir 1) or backwards (dir -1), as { i, gray (Float32Array, luma), w, h, bmp }, at most
   // maxWidth wide. bmp is an ImageBitmap of the frame for display (close it when done). Set src.stop = true to end.
-  async *frames(start, dir = 1, { maxWidth = 960, end } = {}) {
+  // With rgba, each frame also has its RGBA pixels (rgba: Uint8ClampedArray, w × h).
+  async *frames(start, dir = 1, { maxWidth = 960, end, rgba = false } = {}) {
     this.stop = false;
     const n = this.times.length;
     end = end ?? (dir > 0 ? n - 1 : 0);
@@ -202,7 +203,7 @@ export class FrameSource {
       g.drawImage(fr, 0, 0, w, h); fr.close();
       const d = g.getImageData(0, 0, w, h).data, gray = new Float32Array(w * h);
       for (let p = 0, q = 0; p < gray.length; p++, q += 4) gray[p] = 0.299 * d[q] + 0.587 * d[q + 1] + 0.114 * d[q + 2];
-      return { i, gray, w, h, scale: s, bmp: await createImageBitmap(cv) };
+      return { i, gray, w, h, scale: s, bmp: await createImageBitmap(cv), ...(rgba ? { rgba: d } : {}) };
     };
     if (dir > 0) {
       const queue = []; let wake = null, done = false, error = null;

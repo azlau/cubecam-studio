@@ -3,6 +3,9 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 37, date: '2026-12-06', title: 'Track the cube by its colors', items: [
+    '<b>Track cube</b> (B) no longer needs labeled faces to start: when the cube state and its moves are known, it finds the cube by its colors, follows it through the video and adds keyframes (not reviewed) for every face it sees. On the stickerless demo solve it finds a correct face on about 80% of the frames between moves.',
+  ] },
   { id: 36, date: '2026-12-06', title: 'Detection on stickerless cubes', items: [
     '<b>Detect</b> (S) now finds faces on stickerless cubes: tiles of one color are split along the thin seams between them.',
     'When the cube state on the frame is known (load the true moves on the demo, for example), Detect also fits the whole cube to the frame and outlines the faces the color grid missed. It takes about a second.',

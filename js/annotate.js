@@ -4,7 +4,7 @@ import { store, LABELS_FORMAT } from './store.js';
 import { FACES, COLORS, COLOR_KEYS, FACE_NAMES, faceStickers, setFaceFromLocal, localToCanon, validate, solved, centersOnly, applyAlg, invertAlg, remapAlg, orientationText, DEFAULT_ORIENTATION, rgb2lab, dE, REF_LAB } from './cube.js';
 import { orientPicker } from './orient-ui.js';
 import { detectFaces } from './detect.js';
-import { detectAll } from './cubefit.js';
+import { detectAll, cubeTracker } from './cubefit.js';
 import { FrameSource } from './framesrc.js';
 import { calibrate, faceEvidence, defaultModel, loadModel, saveModel, toLin, best as bestColor } from './colors.js';
 import { followFace, smoothPath } from './trackrun.js';
@@ -1449,8 +1449,10 @@ const CUBE_TOL = 3;
 async function runCube(dir) {
   if (!A || A.trk) return;
   const N = poseNodes(A).list, rf = recFocalFixed(A);
-  if (!rf) return toast('Tracking the cube needs the recording\'s focal length: label 2 faces together on a few frames first.');
-  const start = dir > 0 ? N.filter(n => n.f <= A.cur).at(-1) : N.find(n => n.f >= A.cur);
+  const start = rf && (dir > 0 ? N.filter(n => n.f <= A.cur).at(-1) : N.find(n => n.f >= A.cur));
+  // no labeled cube pose to start from: with the cube state known, find and follow the cube by its colors
+  if (!start && !/\?/.test(stateAt(A.cur))) return runColorCube(dir);
+  if (!rf) return toast('Tracking the cube needs the recording\'s focal length: label 2 faces together on a few frames first, or enter the cube state (and its moves) so the cube can be found by its colors.');
   if (!start) return toast(dir > 0 ? 'No cube pose on a keyframe at or before this frame. Label 2 faces here (or use Fit cube, M), then press B.' : 'No cube pose on a keyframe at or after this frame. Shift+B tracks back from one.');
   const next = dir > 0 ? N.find(n => n.f > start.f) : N.filter(n => n.f < start.f).at(-1), end = next ? next.f : dir > 0 ? A.frames.length - 1 : 0;
   if (end === start.f) return toast('Already at the end of the video.');
@@ -1479,39 +1481,89 @@ async function runCube(dir) {
     resolve();
   }
 }
+// B without a labeled pose to start from, when the cube state is known: the cube is found by its colors (js/cubefit.js
+// cubeTracker: a whole-cube fit locked to the cube state, then followed frame to frame, found again where it is lost)
+// from this frame to the next cube keyframe or the end, at about 30 frames per second, skipping frames during moves.
+// Stretches where the cube was followed get keyframes as after B; between them the faces get a gap (not interpolated).
+async function runColorCube(dir) {
+  const N = poseNodes(A).list, next = dir > 0 ? N.find(n => n.f > A.cur) : N.filter(n => n.f < A.cur).at(-1);
+  const f0 = A.cur, end = next ? next.f : dir > 0 ? A.frames.length - 1 : 0;
+  if (end === f0) return toast('Already at the end of the video.');
+  video.pause(); if (A.mode === 'new') cancelNew(); if (A.cube) A.cube = null; A.props = null;
+  const { W, H } = vidSize(A), trk = A.trk = { kind: 'cube', colors: true, t: null, dir, f0, f1: end, stop: false, path: [], q: null, bmp: null, pose: null, reason: '' };
+  let resolve; trk.done = new Promise(r => { resolve = r; });
+  renderSide(); requestRender();
+  const a = A, fps = A.meta.video?.fps_nominal || 30, step = Math.max(1, Math.round(fps / 30)), rf = recFocalFixed(A);
+  let tracker = null, last = performance.now();
+  try {
+    a.src ||= await FrameSource.open(a.file, a.frames);
+    for await (const fr of a.src.frames(f0, dir, { end, maxWidth: 640, rgba: true })) {
+      if (trk.stop || A !== a) { fr.bmp.close(); trk.reason = 'stopped'; break; }
+      if ((fr.i - f0) % step) { fr.bmp.close(); continue; }
+      tracker ||= cubeTracker(rf ? { focal: rf * fr.scale } : {});
+      const r = tracker.step(fr.rgba, fr.w, fr.h, { state: stateAt(fr.i, a), moving: !!moveAt(fr.i) });
+      const ok = (r.status === 'tracked' || r.status === 'acquired') && r.faces.length;
+      if (ok) { const p = tracker.pose; trk.path.push({ f: fr.i, pose: { R: p.R, t: p.t, focal: p.focal / fr.scale } }); }
+      trk.bmp?.close(); trk.bmp = fr.bmp; trk.pose = ok ? { ...trk.path.at(-1).pose, W, H } : null; A.cur = fr.i;
+      if (performance.now() - last > 30) { updateTransport(); drawTimeline(); requestRender(); await new Promise(r2 => setTimeout(r2)); last = performance.now(); }
+    }
+  } catch (e) { trk.reason = 'error'; toast(/WebM|frame times/i.test(e.message) ? e.message : 'Tracking failed: ' + e.message, 'error'); }
+  finally {
+    trk.bmp?.close(); trk.bmp = null;
+    if (A === a) {
+      a.trk = null;
+      // split where the cube was not followed for more than 0.4 s (a move alone is shorter)
+      const P = trk.path.slice().sort((x, y) => x.f - y.f), gap = Math.max(3 * step, Math.round(0.4 * fps)), segs = [];
+      for (const p of P) { if (!segs.length || p.f - segs.at(-1).at(-1).f > gap) segs.push([]); segs.at(-1).push(p); }
+      trk.segments = dir > 0 ? segs : segs.map(s2 => s2.reverse()).reverse();
+      applyCube(trk, next);
+    }
+    resolve();
+  }
+}
 function applyCube(trk, next) {
-  const path = smoothPoses(trk.path); // in tracking order: the starting pose (a keyframe's) stays as it is
-  const sorted = path.slice().sort((x, y) => x.f - y.f);
-  if (sorted.length < 2) { renderSide(); requestRender(); return toast(`Could not track the cube from frame ${trk.f0}${trk.reason ? ` (${trk.reason})` : ''}.`); }
+  // in tracking order: the starting pose (a keyframe's) stays as it is; color tracking gives one or more stretches
+  const segs = (trk.segments || [trk.path]).map(sg => smoothPoses(sg).slice().sort((x, y) => x.f - y.f)).filter(sg => sg.length >= 2);
+  if (!segs.length) { renderSide(); requestRender(); return toast(trk.colors ? `Could not find the cube by its colors from frame ${trk.f0}${trk.reason === 'stopped' ? ' (stopped)' : ''}. Try another frame, check the cube state and moves, or label 2 faces and press B.` : `Could not track the cube from frame ${trk.f0}${trk.reason ? ` (${trk.reason})` : ''}.`); }
   const { W, H } = vidSize(A), facingAt = p => new Set(predictFaces({ ...p.pose, W, H }, { minFacing: 0.15 }).map(q => q.face));
-  // frames where a face comes into or leaves view get keyframes too, so each face's stretch starts and ends right
-  const force = [];
-  for (let i = 1; i < sorted.length; i++) { const A0 = facingAt(sorted[i - 1]), B0 = facingAt(sorted[i]); for (const f of B0) if (!A0.has(f)) force.push(sorted[i]); for (const f of A0) if (!B0.has(f)) force.push(sorted[i - 1]); }
-  const inRange = n => n.f >= sorted[0].f && n.f <= sorted.at(-1).f, context = poseNodes(A).list.filter(n => !inRange(n));
-  const chosen = new Set([...choosePoseKeys(sorted, interpPose, { tol: CUBE_TOL, context }), ...force]);
-  const keys = [...chosen].filter(p => p.f !== trk.f0 && !(next && p.f === next.f)).sort((x, y) => x.f - y.f);
-  if (!keys.length) { renderSide(); requestRender(); return toast(`The cube moved too little to need keyframes${trk.reason ? ` (stopped: ${trk.reason})` : ''}.`); }
-  snap(`Track the cube ${trk.dir > 0 ? 'forward' : 'back'} from frame ${trk.f0}`);
+  const keysOf = sorted => {
+    // frames where a face comes into or leaves view get keyframes too, so each face's stretch starts and ends right
+    const force = [];
+    for (let i = 1; i < sorted.length; i++) { const A0 = facingAt(sorted[i - 1]), B0 = facingAt(sorted[i]); for (const f of B0) if (!A0.has(f)) force.push(sorted[i]); for (const f of A0) if (!B0.has(f)) force.push(sorted[i - 1]); }
+    const inRange = n => n.f >= sorted[0].f && n.f <= sorted.at(-1).f, context = poseNodes(A).list.filter(n => !inRange(n));
+    const chosen = new Set([...choosePoseKeys(sorted, interpPose, { tol: CUBE_TOL, context }), ...force]);
+    if (trk.colors) { chosen.add(sorted[0]); chosen.add(sorted.at(-1)); } // no keyframe of the user's at either end
+    return [...chosen].filter(p => (trk.colors || p.f !== trk.f0) && !(next && p.f === next.f)).sort((x, y) => x.f - y.f);
+  };
+  const keyss = segs.map(keysOf), nKeys = keyss.reduce((n, k) => n + k.length, 0);
+  if (!nKeys) { renderSide(); requestRender(); return toast(`The cube moved too little to need keyframes${trk.reason ? ` (stopped: ${trk.reason})` : ''}.`); }
+  snap(`${trk.colors ? 'Find and track' : 'Track'} the cube ${trk.dir > 0 ? 'forward' : 'back'} from frame ${trk.f0}`);
   let added = 0;
-  for (const p of keys) for (const q of predictFaces({ ...p.pose, W, H }, { minFacing: 0.15 })) {
-    const t = A.labels.tracks.find(x => x.face === q.face);
-    if (t?.keyframes.some(k => k.f === p.f)) continue; // existing keyframes stay
-    const { corners, rot } = predToKey(q); addFace(corners, q.face, rot, 'track', false, p.f, true); added++;
-  }
-  // inside the tracked stretch the pose says when each face is in view: a face is hidden (gap) between two of its
-  // keyframes exactly when it was out of view somewhere between them
-  const vis = new Map(sorted.map(p => [p.f, facingAt(p)])), lo = sorted[0].f, hi = sorted.at(-1).f;
-  for (const t of A.labels.tracks) for (let i = 1; i < t.keyframes.length; i++) {
-    const k0 = t.keyframes[i - 1], k1 = t.keyframes[i];
-    if (k1.f < lo || k0.f > hi) continue;
-    let known = 0, hidden = false;
-    for (let f = k0.f + 1; f < k1.f; f++) { const v = vis.get(f); if (!v) continue; known++; if (!v.has(t.face)) { hidden = true; break; } }
-    if (hidden) k1.gap = true; else if (known || k1.f - k0.f === 1) delete k1.gap;
-  }
-  const lastF = sorted.at(-1).f, why = trk.reason === 'stopped' ? ' (stopped)' : trk.reason ? ` (stopped: ${trk.reason})` : '';
-  seek(trk.dir > 0 ? lastF : sorted[0].f);
+  segs.forEach((sorted, si) => {
+    for (const p of keyss[si]) for (const q of predictFaces({ ...p.pose, W, H }, { minFacing: 0.15 })) {
+      const t = A.labels.tracks.find(x => x.face === q.face);
+      if (t?.keyframes.some(k => k.f === p.f)) continue; // existing keyframes stay
+      const { corners, rot } = predToKey(q); addFace(corners, q.face, rot, 'track', false, p.f, true); added++;
+    }
+    // inside the tracked stretch the pose says when each face is in view: a face is hidden (gap) between two of its
+    // keyframes exactly when it was out of view somewhere between them
+    const vis = new Map(sorted.map(p => [p.f, facingAt(p)])), lo = sorted[0].f, hi = sorted.at(-1).f;
+    for (const t of A.labels.tracks) for (let i = 1; i < t.keyframes.length; i++) {
+      const k0 = t.keyframes[i - 1], k1 = t.keyframes[i];
+      if (k1.f < lo || k0.f > hi) continue;
+      // color tracking: the first keyframe of a stretch after an earlier keyframe starts a gap (the cube was lost in
+      // between, so its faces are not interpolated across)
+      if (trk.colors && k0.f < lo && k1.f >= lo && k1.f <= hi) { k1.gap = true; continue; }
+      let known = 0, hidden = false;
+      for (let f = k0.f + 1; f < k1.f; f++) { const v = vis.get(f); if (!v) continue; known++; if (!v.has(t.face)) { hidden = true; break; } }
+      if (hidden) k1.gap = true; else if (known || k1.f - k0.f === 1) delete k1.gap;
+    }
+  });
+  const first = segs[0][0].f, lastF = segs.at(-1).at(-1).f, why = trk.reason === 'stopped' ? ' (stopped)' : trk.reason ? ` (stopped: ${trk.reason})` : '';
+  const to = trk.dir > 0 ? lastF : first, span = trk.colors ? ` on ${segs.length} stretch${segs.length === 1 ? '' : 'es'} between frames ${first} and ${lastF}` : ` from frame ${trk.f0} to ${to}`;
+  seek(to);
   changed();
-  toast(`Tracked the cube from frame ${trk.f0} to ${trk.dir > 0 ? lastF : sorted[0].f}${why}: added ${added} keyframe${added === 1 ? '' : 's'} on ${keys.length} frame${keys.length === 1 ? '' : 's'}, not reviewed yet (amber). Ctrl+Z removes them.`, 'ok');
+  toast(`${trk.colors ? 'Found and tracked the cube by its colors' : 'Tracked the cube'}${span}${why}: added ${added} keyframe${added === 1 ? '' : 's'} on ${nKeys} frame${nKeys === 1 ? '' : 's'}, not reviewed yet (amber). Ctrl+Z removes them.`, 'ok');
 }
 function stopTrack() { if (A?.trk) A.trk.stop = true; }
 
@@ -2005,7 +2057,7 @@ function bindKeys() {
 function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
   const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
-    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['B / Shift B', 'Track the whole cube forward / back from the last cube pose on a keyframe to the next one (or the end) and add unreviewed keyframes for every face where needed (Esc stops, keeping what was tracked)'], ['M', 'Fit cube: place the whole cube by dragging its corners (or inside it to move it); writes keyframes for every face facing the camera'], ['P', '3D pose: show / hide the cube outline and the faces it predicts (with 2 or more faces labeled); click a predicted face to add it'], ['X', 'Add a move (layer turn) starting on this frame, or change the selected move'], [', / .', 'Previous / next move'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['Delete', 'Delete the selected move, or the keyframe here (Shift: whole track)'],
+    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['B / Shift B', 'Track the whole cube forward / back from the last cube pose on a keyframe to the next one (or the end) and add unreviewed keyframes for every face where needed (Esc stops, keeping what was tracked). With no cube pose labeled yet but the cube state (and moves) known, the cube is found by its colors instead'], ['M', 'Fit cube: place the whole cube by dragging its corners (or inside it to move it); writes keyframes for every face facing the camera'], ['P', '3D pose: show / hide the cube outline and the faces it predicts (with 2 or more faces labeled); click a predicted face to add it'], ['X', 'Add a move (layer turn) starting on this frame, or change the selected move'], [', / .', 'Previous / next move'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['Delete', 'Delete the selected move, or the keyframe here (Shift: whole track)'],
     ['G', 'Hide / show the selected face between the two keyframes around this frame (on a keyframe: the stretch before it)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],
@@ -2093,7 +2145,7 @@ function poseSection() {
   return `<div class="sec" id="poseSec"><h3>3D pose <label class="switch" style="float:right" title="Show the cube outline and the faces the 3D pose predicts (P)"><input type="checkbox" data-act="poseOn" ${poseOn ? 'checked' : ''}><span></span>Overlay</label></h3>
     <canvas id="cube3d" class="cube3d" aria-label="3D view of the cube"></canvas><p class="mut sm cube3d-cap" id="cube3dCap"></p>${body}
     <div class="det-row" style="margin-top:8px"><button class="btn sm" data-act="cubeMode" aria-pressed="${!!A.cube}" title="Place the whole cube by dragging its corners (M)">${A.cube ? 'Done' : 'Fit cube'} <kbd>M</kbd></button>
-    <button class="btn sm" data-act="cubeBack" title="Track the whole cube back from the next cube keyframe (Shift B)">◀ Track cube</button><button class="btn sm" data-act="cubeFwd" title="Track the whole cube forward from the last cube keyframe (B)">Track cube ▶ <kbd>B</kbd></button></div>
+    <button class="btn sm" data-act="cubeBack" title="Track the whole cube back from the next cube keyframe; with none, find it by its colors (needs the cube state) (Shift B)">◀ Track cube</button><button class="btn sm" data-act="cubeFwd" title="Track the whole cube forward from the last cube keyframe; with none, find it by its colors (needs the cube state) (B)">Track cube ▶ <kbd>B</kbd></button></div>
     <div class="det-row" style="margin-top:6px"><label class="switch" title="Between keyframes, faces follow the cube's 3D pose interpolated smoothly, instead of corners moving in straight lines"><input type="checkbox" data-act="poseInterp" ${poseInterp ? 'checked' : ''}><span></span>3D interpolation</label></div>
     <p class="mut sm" style="margin:6px 0 0">${cam}P ${poseOn ? 'hides' : 'shows'} the cube outline and predicted faces.</p></div>`;
 }

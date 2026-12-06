@@ -272,3 +272,108 @@ export function detectAll(rgba, w, h, { state = null, refs, detect, focal, cente
   }
   return out;
 }
+
+// ---- Tracking the cube over frames ----
+// Once a fit is locked to the cube state (which of the cube's 24 rotations makes its faces show the state's colors),
+// each next frame starts from the pose predicted by the last two frames and only refines it locally, so a frame where
+// the grid is hard to read (fingers, highlights) keeps a good pose instead of searching from scratch. The tracker knows
+// which face is which, and accepts a face when the cells read where the pose puts them agree with that face of the
+// state. Frames during a move are skipped (the turning layer breaks the rigid fit); the pose is kept.
+const det3 = M => M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) - M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0]) + M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]);
+const tr3 = M => [0, 1, 2].map(i => [0, 1, 2].map(j => M[j][i]));
+const SYM = (() => {
+  const out = [];
+  for (const p of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) for (let s = 0; s < 8; s++) {
+    const M = [0, 1, 2].map(i => [0, 1, 2].map(j => j === p[i] ? ((s >> i) & 1 ? -1 : 1) : 0));
+    if (det3(M) > 0) out.push(M);
+  }
+  return out;
+})();
+// cells read at a pose compared with the state's own face (no rotation search: the pose says which face and how turned)
+function lockedFaces(pose, ev, state, minFacing = 0.25) {
+  const faces = scorePose(pose, ev, { read: true, minFacing }).faces;
+  let agree = 0;
+  for (const f of faces) {
+    const k = FACES.indexOf(f.face), want = state.slice(k * 9, k * 9 + 9);
+    f.match = 0; f.miss = 0;
+    f.cells.forEach((c, i) => { if (c && want[i] !== '?') { if (c === want[i]) f.match++; else f.miss++; } });
+    agree += f.match - 2 * f.miss;
+  }
+  return { faces, agree };
+}
+// the cube rotation that best matches the state, for a pose fitted without knowing which face is which
+export function lockPose(pose, ev, state) {
+  let best = null;
+  for (const G of SYM) {
+    const p = { ...pose, R: mm(pose.R, G) }, r = lockedFaces(p, ev, state);
+    if (!best || r.agree > best.agree) best = { pose: p, ...r };
+  }
+  return best;
+}
+export let TRACK = { minScore: 0.3, minAgree: 0, lostAfter: 1, retryEvery: 1, lockAgree: 5, rounds: 3, refineTop: 5, turns: [0.15, 0.3, 0.5] };
+// R and R turned by each of TRACK.turns (radians) either way about each camera axis
+const turnsOf = R => [R, ...[0, 1, 2].flatMap(k => TRACK.turns.flatMap(a => [a, -a].map(sg => mm(rodrigues([0, 1, 2].map(j => j === k ? sg : 0)), R))))];
+export const setTrack = o => { TRACK = { ...TRACK, ...o }; };
+// faces in detectFaces form from a locked pose: accepted where the read cells agree with that face of the state
+function trackedFaces(faces) {
+  const out = [];
+  for (const f of faces) {
+    if (f.facing < 0.3 || !((f.match >= 4 && f.miss === 0) || (f.match >= 6 && f.miss <= 1))) continue;
+    let corners = f.corners, cells = f.cells;
+    const [a, b, , d] = corners, cr = (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]);
+    if (cr < 0) { corners = [corners[0], corners[3], corners[2], corners[1]]; cells = [0, 3, 6, 1, 4, 7, 2, 5, 8].map(i => f.cells[i]); }
+    out.push({ corners, cells, stickers: f.match, face: f.face, fit: f.score / 2.5, cube: true, src: 'track' });
+  }
+  return out;
+}
+// A tracker for one video: call step() on frames in order (any spacing; a large gap only makes the prediction worse).
+export function cubeTracker({ focal, center, refs, seams } = {}) {
+  let pose = null, prev = null, weak = 0, sinceTry = Infinity;
+  const predict = () => {
+    if (!prev) return pose;
+    const dR = mm(pose.R, tr3(prev.R));
+    return { ...pose, R: mm(dR, pose.R), t: pose.t.map((v, k) => v + (v - prev.t[k])) };
+  };
+  return {
+    get pose() { return pose; },
+    reset() { pose = prev = null; weak = 0; sinceTry = Infinity; },
+    step(rgba, w, h, { state, moving = false } = {}) {
+      if (!state || /\?/.test(state)) return { status: 'no-state', faces: [] };
+      if (moving) { prev = null; return { status: 'move', faces: [] }; }
+      const ev = evidence(rgba, w, h, { refs: refs || REF_LAB, seams: seams || DEFAULT_SEAMS });
+      [ev.cx, ev.cy] = center || [w / 2, h / 2];
+      sinceTry++;
+      if (pose) {
+        // hands turn the cube fast (at 24–30 fps it can move a sixth of the frame and turn 20° between frames): start
+        // from the predicted and the last pose, each also moved onto the colored region, and turned a little about
+        // each axis; score them roughly, refine the best few
+        const reg = cubeRegion(ev), starts = [];
+        for (const p of prev ? [predict(), pose] : [pose]) {
+          const z = p.t[2], ctr = project(p, [0, 0, 0], ev.cx, ev.cy);
+          const moved = reg && ctr ? { ...p, t: [p.t[0] + (reg.x - ctr[0]) / p.focal * z, p.t[1] + (reg.y - ctr[1]) / p.focal * z, z] } : null;
+          for (const R of turnsOf(p.R)) { starts.push({ ...p, R }); if (moved) starts.push({ ...moved, R }); }
+        }
+        const ranked = starts.map(p => ({ p, s: scorePose(p, ev, { light: true }).score })).sort((a, b) => b.s - a.s);
+        let best = null;
+        for (const { p } of ranked.slice(0, TRACK.refineTop)) {
+          const r = refine(p, ev, { rounds: TRACK.rounds }), l = lockedFaces(r.pose, ev, state);
+          const total = r.score + STATE_WEIGHT * l.agree;
+          if (!best || total > best.total) best = { ...r, ...l, total };
+        }
+        if (best.score >= TRACK.minScore && best.agree >= TRACK.minAgree) {
+          prev = pose; pose = best.pose; weak = 0;
+          return { status: 'tracked', score: best.score, agree: best.agree, faces: trackedFaces(best.faces) };
+        }
+        weak++; prev = null;
+        if (weak < TRACK.lostAfter || sinceTry < TRACK.retryEvery) return { status: 'weak', score: best.score, agree: best.agree, faces: trackedFaces(best.faces) };
+      } else if (sinceTry < TRACK.retryEvery) return { status: 'lost', faces: [] };
+      // (re)acquire: a full fit with the state, locked to it
+      sinceTry = 0;
+      const fit = fitCube(rgba, w, h, { state, ...(focal ? { focal } : {}), ...(center ? { center } : {}), ...(refs ? { refs } : {}), ...(seams ? { seams } : {}) });
+      const l = fit && lockPose(fit.pose, ev, state);
+      if (!l || l.agree < TRACK.lockAgree) { if (!pose) return { status: 'lost', faces: [] }; return { status: 'weak', faces: [] }; }
+      pose = l.pose; prev = null; weak = 0;
+      return { status: 'acquired', score: fit.score, agree: l.agree, faces: trackedFaces(l.faces) };
+    },
+  };
+}

@@ -1,6 +1,6 @@
 // Load a demo video: the start screen and the try-mode Library offer it; the dialog names the dataset, its licence
 // and the sizes. The built-in clip (demo/gtd1s/) opens with exact frame times, the scrambled start and its 13 true
-// moves, and the tracker runs on it; with the true moves loaded, Detect fits the cube (js/cubefit.js). The whole capture from Hugging Face: Load downloads the video and data from Hugging Face (mocked here: a VP9 MP4 stands in for
+// moves, and the tracker runs on it; with the true moves loaded, Detect fits the cube (js/cubefit.js) and B finds and tracks it by its colors. The whole capture from Hugging Face: Load downloads the video and data from Hugging Face (mocked here: a VP9 MP4 stands in for
 // the real H.264 one, which Playwright's Chromium cannot play) with a progress bar, and the video opens in the
 // annotator at the dataset's frame rate, with the scrambled start as the cube state, the dataset as its source and the
 // cube's true moves ready to load. A failed download says so and can be retried.
@@ -69,6 +69,14 @@ const FACE = { W: 'U', R: 'R', G: 'F', Y: 'D', O: 'L', B: 'B' };
   const cube = await p.evaluate(() => (window.__ann.props?.list || []).map(x => x.face + ':' + x.src + (x.confident ? '!' : '')));
   check(cube.some(x => /^D:cube!$/.test(x)), `with the true moves, Detect fits the cube and finds the Down face on frame 350 (${cube.join(' ') || 'none'})`);
   await p.keyboard.press('Escape');
+  // B with no cube pose labeled: the cube is found by its colors and followed to the end of the clip
+  await p.fill('#tFrame', '330'); await p.press('#tFrame', 'Enter'); await p.waitForTimeout(400);
+  const before = await p.evaluate(() => window.__ann.labels.tracks.reduce((n, t) => n + t.keyframes.length, 0));
+  await p.keyboard.press('b'); await p.waitForFunction(() => window.__ann.trk, null, { timeout: 5000 }).catch(() => {});
+  await p.waitForFunction(() => !window.__ann.trk, null, { timeout: 240000 });
+  const bt = await p.evaluate(() => [...document.querySelectorAll('#toasts > *')].map(t => t.textContent).join(' | '));
+  const kb = await p.evaluate(() => window.__ann.labels.tracks.flatMap(t => t.keyframes.filter(k => k.f > 330).map(k => t.face + k.f)));
+  check(/Found and tracked the cube by its colors/.test(bt) && kb.some(x => /^D/.test(x)) && kb.length >= 4, `B finds the cube by its colors and adds keyframes (${kb.length} after frame 330, ${before} before; ${kb.slice(0, 8).join(' ')})`);
   await p.screenshot({ path: SP + '/d0_demo_clip.png' });
   await p.click('.navbtn[data-view=library]'); await p.waitForFunction(() => document.querySelectorAll('.rcard').length >= 1);
   await p.click('#libDemo'); await p.waitForSelector('dialog.demo-dlg[open]');
