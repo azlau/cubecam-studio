@@ -7,9 +7,11 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
 const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'cubecam-site-'));
 const build = v => execFileSync(path.join(__dirname, '..', 'build.sh'), [OUT, v]);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
-let requests = 0;
+let requests = 0, locked = false, navs = 0; // locked: pretend a login (Cloudflare Access) sits in front of the site
 const srv = http.createServer((q, r) => {
   requests++;
+  if (q.headers['sec-fetch-mode'] === 'navigate') navs++;
+  if (locked) { r.writeHead(302, { Location: 'http://localhost:8767/login' }); return r.end(); }
   let f = path.join(OUT, decodeURIComponent(new URL(q.url, 'http://x').pathname)); if (f.endsWith('/')) f += 'index.html';
   fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'max-age=600' }); r.end(d); });
 });
@@ -32,6 +34,16 @@ const srv = http.createServer((q, r) => {
   check(!man.errors.length, `manifest has no errors ${JSON.stringify(man.errors)}`);
   check(await p.isHidden('#appUpdate'), 'no update banner on first install');
 
+  check(await p.isHidden('#appSignin'), 'no sign-in prompt while signed in');
+  // ---- sign-in expired ----
+  locked = true;
+  await p.reload(); await p.waitForSelector('#v-library:not([hidden])');
+  await p.waitForSelector('#appSignin:not([hidden])', { timeout: 5000 }).catch(() => {});
+  check(await p.isVisible('#appSignin') && !errs.length, 'app still opens when the sign-in expired, and asks to sign in again');
+  locked = false; navs = 0;
+  await Promise.all([p.waitForNavigation(), p.click('#appSignin a')]); await p.waitForSelector('#v-library:not([hidden])');
+  await p.waitForTimeout(500);
+  check(navs === 1 && await p.isHidden('#appSignin') && !(new URL(p.url())).searchParams.has('signin'), `Sign in loads the page from the network (${navs} request), then the prompt goes away`);
   // ---- offline ----
   await ctx.setOffline(true);
   await p.reload(); await p.waitForSelector('#v-library:not([hidden])', { timeout: 10000 });

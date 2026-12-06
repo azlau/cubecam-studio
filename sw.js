@@ -18,6 +18,8 @@ self.addEventListener('message', e => { if (e.data === 'skipWaiting') self.skipW
 self.addEventListener('fetch', e => {
   const req = e.request, url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== location.origin) return;
+  // ?signin: go to the network, so a login page in front of the site (Cloudflare Access) can show
+  if (req.mode === 'navigate' && url.searchParams.has('signin')) { e.respondWith(fetch(req).catch(() => caches.open(CACHE).then(c => c.match('./index.html')))); return; }
   if (req.mode === 'navigate') { // the app page, whatever the query (?storage=…, ?view=…)
     e.respondWith(caches.open(CACHE).then(c => c.match('./index.html')).then(r => r || fetch(req)));
     return;

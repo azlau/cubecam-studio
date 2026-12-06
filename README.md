@@ -23,7 +23,7 @@ Everything stays on your computer. There is no server, account or upload.
 
 Your browser opens `http://localhost:8765`. Choose a **dataset folder** (an empty folder for a new dataset) and allow editing. The app remembers the folder next time.
 
-**Hosted version:** every push to `main` deploys the app to GitHub Pages (`.github/workflows/pages.yml`), at `https://<user>.github.io/cubecam-studio/`. Only the app code is published; videos and labels stay in the folder you choose on your computer.
+**Hosted version:** every push to `main` deploys the app to GitHub Pages (`.github/workflows/pages.yml`), at `https://<user>.github.io/cubecam-studio/`. Only the app code is published; videos and labels stay in the folder you choose on your computer. The page asks search engines not to index it. To allow only invited people, host it behind a login with Cloudflare instead: see [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md).
 
 ### Install it and use it offline
 

@@ -90,10 +90,15 @@ if ('serviceWorker' in navigator && !$('#appVer').textContent.includes('local'))
     };
   };
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloading) location.reload(); });
+  if (params.has('signin')) { params.delete('signin'); history.replaceState(null, '', location.pathname + (params.size ? '?' + params : '')); }
   navigator.serviceWorker.register('./sw.js').then(reg => {
     if (reg.waiting) offer(reg.waiting);
     reg.addEventListener('updatefound', () => { const w = reg.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed') offer(w); }); });
-    setInterval(() => reg.update().catch(() => {}), 30 * 60 * 1000);
+    // behind a login (Cloudflare Access) the app still opens from its cache after the sign-in expires,
+    // but updates are redirected to the login page: notice that and offer to sign in again
+    const signedIn = async () => { try { const r = await fetch(`./robots.txt?${Date.now()}`, { cache: 'no-store', redirect: 'manual' }); $('#appSignin').hidden = r.type !== 'opaqueredirect'; $('#appSignin a').href = location.pathname + (location.search ? location.search + '&' : '?') + 'signin=1'; } catch { /* offline */ } };
+    signedIn();
+    setInterval(() => { reg.update().catch(() => {}); signedIn(); }, 30 * 60 * 1000);
     window.__swReg = reg; // for automated tests
   }).catch(e => console.warn('Offline mode unavailable:', e));
 }
