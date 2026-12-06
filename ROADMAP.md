@@ -13,7 +13,8 @@ Follow a labeled face from frame to frame so fewer keyframes need to be placed b
 ### 3D cube pose
 One rigid cube pose per frame instead of separate face outlines.
 - Done: fit the pose and focal length to 2 or more labeled faces on a frame, predict the other faces (click to add), report faces that do not fit, save the pose in labels.json.
-- Next: pose from a single labeled face once the recording's focal length is known (two-fold ambiguity to resolve from the previous frame); track the 3D pose from frame to frame (all faces at once, stronger than one face); then moves on the timeline with an articulated cube model (layers turning).
+- Next: physically plausible interpolation between keyframes. Today corners move in straight lines, which is wrong when the cube turns: a turning face swings on an arc and changes perspective. Instead, interpolate the 3D pose between frames where it is known (rotation by slerp or a smooth rotation spline, translation by a cubic spline through neighboring keyframes) and project every face from it. All faces then move together as one rigid cube, faces turning into or out of view appear and disappear at the right frame, and fewer keyframes are needed. Needs the pose at keyframes: 2 or more faces keyed on the same frame, or one face once single-face pose works. Where there is no pose, fall back to interpolating each face's homography rather than its corners. Use the tracker benchmark's interpolation baseline to measure the gain.
+- Then: pose from a single labeled face once the recording's focal length is known (two-fold ambiguity to resolve from the previous frame); track the 3D pose from frame to frame (all faces at once, stronger than one face); then moves on the timeline with an articulated cube model (layers turning).
 
 ### Corner renumbering and an "up" arrow
 When the cube turns out of view and comes back, the face's corners may be listed from a different image corner.
