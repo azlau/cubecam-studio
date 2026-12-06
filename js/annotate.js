@@ -32,7 +32,7 @@ export async function openAnnotator({ id, dir }) {
   if (!file) throw new Error('video.webm is missing in this recording folder');
   A = {
     id, dir, meta: meta || {}, labels: normalize(labels, id), frames: fr?.timestamps_us || null, url: URL.createObjectURL(file),
-    cur: 0, sel: null, mode: 'select', pending: [], mouse: null, undo: [], redo: [], view: { z: 1, tx: 0, ty: 0 }, tlv: { z: 1, v0: 0 }, hoverHandle: false, paint: 'W', tab: A?.tab || 'faces', dirty: false,
+    cur: 0, sel: null, mode: 'select', pending: [], mouse: null, undo: [], redo: [], view: { z: 1, tx: 0, ty: 0 }, ksel: null, tlv: { z: 1, v0: 0 }, hoverHandle: false, paint: 'W', tab: A?.tab || 'faces', dirty: false,
   };
   video.src = A.url;
   await new Promise((res, rej) => { video.onloadedmetadata = res; video.onerror = () => rej(new Error('This browser cannot play the video file.')); });
@@ -116,7 +116,7 @@ function undo(redo) {
   if (!from.length) return toast(redo ? 'Nothing to redo.' : 'Nothing to undo.');
   const e = from.pop();
   to.push({ s: JSON.stringify(A.labels), label: e.label, f: e.f, sel: A.sel });
-  A.labels = JSON.parse(e.s); A.sel = e.sel;
+  A.labels = JSON.parse(e.s); A.sel = e.sel; A.ksel = null;
   if (!A.labels.tracks.some(t => t.id === A.sel)) A.sel = null;
   if (A.mode === 'new') cancelNew();
   if (e.f !== A.cur) { video.pause(); seek(e.f); } // show the frame where the change was made
@@ -467,12 +467,41 @@ function rotate(d) {
   else seg.forEach(k => Object.assign(k, reexpress(k, t.rot + d, t.rot))); // each appearance can be turned differently in the image
   changed();
 }
+// 1-6 / face buttons: move the selected keyframes, or else the current appearance (keyframes between gaps), to another face.
 function setFace(face) {
-  const t = selTrack(); if (!t || t.face === face) return; snap(`Change face to ${FACE_NAMES[face]}`);
-  const ex = A.labels.tracks.find(x => x.face === face);
-  if (ex) { mergeInto(ex, t); A.labels.tracks = A.labels.tracks.filter(x => x !== t); A.sel = ex.id; toast(`Merged into the ${FACE_NAMES[face]} face track.`); }
-  else { t.face = face; sortTracks(A.labels.tracks); }
+  const t = selTrack(); if (!t) return;
+  const keys = selectedKeys(t) || segmentKeys(t, A.cur);
+  moveKeys(t, keys, face);
+}
+const selectedKeys = t => A.ksel && A.ksel.id === t.id && A.ksel.fs.length ? t.keyframes.filter(k => A.ksel.fs.includes(k.f)) : null;
+// Sticker rotation that best matches the image for `face`, if the moved keys label the current frame; otherwise keep `fallback`.
+function bestRot(keys, face, fallback) {
+  const at = trackAt({ keyframes: keys }, A.cur);
+  if (!at || video.readyState < 2) return fallback;
+  const labs = sampleCells(at.corners), st = A.labels.cube.state;
+  const cost = rot => faceStickers(st, face, rot).reduce((s, c, k) => s + (!labs[k] ? 0 : c === '?' ? 22 : dE(labs[k], REF_LAB[c])), 0);
+  let best = fallback, bc = cost(fallback);
+  for (let r = 0; r < 4; r++) { const c = cost(r); if (c < bc - 1e-6) { best = r; bc = c; } }
+  return best;
+}
+function moveKeys(src, keys, face) {
+  if (!keys?.length) return;
+  if (src.face === face) { A.ksel = null; drawTimeline(); return toast(`Already on the ${FACE_NAMES[face]} face.`); }
+  const set = new Set(keys), n = keys.length, all = n === src.keyframes.length;
+  snap(`Move ${all ? 'all' : n} keyframe${n === 1 ? '' : 's'} to ${FACE_NAMES[face]}`);
+  const moved = src.keyframes.filter(k => set.has(k)).map(k => ({ ...k, corners: k.corners.map(c => c.slice()), occluded: [...k.occluded] }));
+  // what stays on the old face is not interpolated across the frames that were moved away
+  const rest = []; let removed = false;
+  for (const k of src.keyframes) { if (set.has(k)) { removed = true; continue; } if (removed && rest.length) k.gap = true; removed = false; rest.push(k); }
+  if (rest[0]) delete rest[0].gap;
+  src.keyframes = rest;
+  const tmp = { id: uid(), face, rot: bestRot(moved, face, src.rot), keyframes: moved };
+  let dst = A.labels.tracks.find(x => x.face === face && x !== src);
+  if (dst) mergeInto(dst, tmp); else { A.labels.tracks.push(tmp); dst = tmp; }
+  if (!rest.length) A.labels.tracks = A.labels.tracks.filter(x => x !== src);
+  sortTracks(A.labels.tracks); A.sel = dst.id; A.ksel = null;
   changed();
+  toast(`Moved ${all ? 'the whole track' : `${n} keyframe${n === 1 ? '' : 's'} (frames ${moved[0].f}–${moved.at(-1).f})`} to the ${FACE_NAMES[face]} face. Check the colors; R rotates.`);
 }
 function addKey() {
   const t = selTrack(); if (!t) return toast('Select a face first.');
@@ -568,7 +597,7 @@ function bindTransport() {
 }
 
 /* ================= timeline ================= */
-let tlGeo = null, scrub = false;
+let tlGeo = null, tlDrag = null;
 function drawTimeline() {
   if (!A) return;
   const dpr = devicePixelRatio || 1, W = tl.clientWidth, H = tl.clientHeight;
@@ -594,7 +623,7 @@ function drawTimeline() {
     c.fillStyle = col; c.fillRect(12, y + rowH / 2 - 5, 10, 10);
     if (rowH >= 14) { c.fillStyle = sel ? '#e8eaef' : '#98a1b0'; c.font = `${sel ? 600 : 500} 11.5px system-ui`; c.fillText(`${face} · ${COLORS[st[FACES.indexOf(face) * 9 + 4]].name}`, 28, y + rowH / 2); }
     c.globalAlpha = 1;
-    rows.push({ id: t?.id, t, y0: y - 1, y1: y + rowH - 1, y, col });
+    rows.push({ id: t?.id, t, face, y0: y - 1, y1: y + rowH - 1, y, col });
   });
   c.save(); c.beginPath(); c.rect(x0 - 7, 0, x1 - x0 + 14, H); c.clip();
   c.font = '11px ui-monospace, Menlo, monospace'; c.fillStyle = '#6b7383'; c.strokeStyle = '#2a303b'; c.lineWidth = 1;
@@ -613,25 +642,72 @@ function drawTimeline() {
     c.fillStyle = col; c.globalAlpha = 0.75;
     ks.forEach((k, j) => { const n = ks[j + 1]; if (n && !n.gap) c.fillRect(X(k.f), y + rowH / 2 - bh / 2, Math.max(1, X(n.f) - X(k.f)), bh); });
     c.globalAlpha = 1;
-    ks.forEach(k => { const x = X(k.f), m = y + rowH / 2, s = Math.min(5, rowH / 2 - 1); if (x < x0 - 8 || x > x1 + 8) return; c.beginPath(); c.moveTo(x, m - s); c.lineTo(x + s, m); c.lineTo(x, m + s); c.lineTo(x - s, m); c.closePath(); c.fillStyle = '#fff'; c.fill(); c.strokeStyle = '#000'; c.lineWidth = 1; c.stroke(); });
+    const ksel = A.ksel?.id === t.id ? A.ksel : null;
+    if (ksel) { c.fillStyle = 'rgba(91,140,255,.22)'; c.fillRect(X(ksel.a), y, Math.max(2, X(ksel.b) - X(ksel.a)), rowH - 2); }
+    ks.forEach(k => { const x = X(k.f), m = y + rowH / 2, s = Math.min(5, rowH / 2 - 1); if (x < x0 - 8 || x > x1 + 8) return; c.beginPath(); c.moveTo(x, m - s); c.lineTo(x + s, m); c.lineTo(x, m + s); c.lineTo(x - s, m); c.closePath(); c.fillStyle = ksel?.fs.includes(k.f) ? '#5b8cff' : '#fff'; c.fill(); c.strokeStyle = '#000'; c.lineWidth = 1; c.stroke(); });
   });
+  if (tlDrag?.kind === 'move' && tlDrag.target) { // where the dragged keyframes will land
+    const r = tlDrag.target, same = r.face === tlDrag.t.face, m = r.y + rowH / 2, s = Math.min(5, rowH / 2 - 1);
+    c.strokeStyle = same ? '#6b7383' : '#5b8cff'; c.lineWidth = 1.5; c.setLineDash([4, 3]); c.strokeRect(x0 - 6, r.y - 1, x1 - x0 + 12, rowH); c.setLineDash([]);
+    c.globalAlpha = 0.85; c.fillStyle = '#5b8cff';
+    const fs = tlDrag.keys.map(k => k.f); c.fillRect(X(fs[0]), m - 1, Math.max(1, X(fs.at(-1)) - X(fs[0])), 2);
+    fs.forEach(f => { const x = X(f); c.beginPath(); c.moveTo(x, m - s); c.lineTo(x + s, m); c.lineTo(x, m + s); c.lineTo(x - s, m); c.closePath(); c.fill(); });
+    c.globalAlpha = 1;
+  }
   if (!tracks.length) { c.fillStyle = '#6b7383'; c.font = '12px system-ui'; c.fillText('No faces labeled yet. Press N or click "New face" to label the first one.', x0 + 4, 52); }
   const px = X(A.cur); c.strokeStyle = '#ff4757'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(px, 0); c.lineTo(px, H); c.stroke();
   c.fillStyle = '#ff4757'; c.beginPath(); c.moveTo(px - 5, 0); c.lineTo(px + 5, 0); c.lineTo(px, 7); c.closePath(); c.fill();
   c.restore();
-  tlGeo = { LBL, x0, x1, rows, span, inv: x => tv.v0 + (x - x0) / (x1 - x0) * span };
+  tlGeo = { LBL, x0, x1, rows, span, rowH, X, inv: x => tv.v0 + (x - x0) / (x1 - x0) * span };
 }
 function bindTimeline() {
   const at = e => { const r = tl.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const rowAt = y => tlGeo.rows.find(r => y >= r.y0 && y < r.y1);
+  const hit = (x, y) => { // lane, keyframe diamond or segment bar under the pointer
+    const row = rowAt(y); if (!row?.t || x < tlGeo.x0 - 6) return { row };
+    const ks = row.t.keyframes, X = tlGeo.X, key = ks.find(k => Math.abs(X(k.f) - x) <= 6);
+    if (key) return { row, key };
+    for (let i = 0; i + 1 < ks.length; i++) if (!ks[i + 1].gap && x > X(ks[i].f) && x < X(ks[i + 1].f)) return { row, seg: segmentKeys(row.t, ks[i].f) };
+    return { row };
+  };
+  const setRange = () => { const d = tlDrag, a = Math.min(d.f0, d.f1), b = Math.max(d.f0, d.f1); A.ksel = { id: d.t.id, a, b, fs: d.t.keyframes.filter(k => k.f >= a - 0.5 && k.f <= b + 0.5).map(k => k.f) }; };
   tl.addEventListener('pointerdown', e => {
     if (!A || !tlGeo) return;
-    const [x, y] = at(e), row = tlGeo.rows.find(r => y >= r.y0 && y < r.y1);
-    if (row?.id) { A.sel = row.id; renderSide(); requestRender(); }
-    if (x >= tlGeo.LBL - 4) { video.pause(); scrub = true; tl.setPointerCapture(e.pointerId); seek(tlGeo.inv(x)); }
-    else drawTimeline();
+    const [x, y] = at(e), h = hit(x, y);
+    if (h.row?.id && A.sel !== h.row.id) { A.sel = h.row.id; renderSide(); requestRender(); }
+    if (x < tlGeo.LBL - 4) return drawTimeline();
+    video.pause(); tl.setPointerCapture(e.pointerId);
+    if (e.shiftKey && h.row?.t) { tlDrag = { kind: 'range', t: h.row.t, f0: tlGeo.inv(x), f1: tlGeo.inv(x) }; setRange(); return drawTimeline(); }
+    const sel = h.row?.t && selectedKeys(h.row.t);
+    let keys = null;
+    if (h.key) keys = sel?.includes(h.key) ? sel : [h.key];
+    else if (h.seg) keys = sel && h.seg.some(k => sel.includes(k)) ? sel : h.seg;
+    if (!keys || keys !== sel) A.ksel = null;
+    tlDrag = { kind: keys ? 'pick' : 'scrub', t: h.row?.t, keys, x, y };
+    seek(h.key ? h.key.f : tlGeo.inv(x));
   });
-  tl.addEventListener('pointermove', e => { if (scrub && A) seek(tlGeo.inv(at(e)[0])); });
-  tl.addEventListener('pointerup', () => { scrub = false; });
+  tl.addEventListener('pointermove', e => {
+    if (!A || !tlGeo) return;
+    const [x, y] = at(e);
+    if (!tlDrag) { const h = hit(x, y); tl.style.cursor = h.key || h.seg ? 'grab' : ''; return; }
+    if (tlDrag.kind === 'range') { tlDrag.f1 = tlGeo.inv(x); setRange(); return drawTimeline(); }
+    if (tlDrag.kind === 'pick') {
+      if (Math.abs(y - tlDrag.y) > tlGeo.rowH * 0.6) tlDrag.kind = 'move';
+      else if (Math.abs(x - tlDrag.x) > 4) tlDrag.kind = 'scrub';
+    }
+    if (tlDrag.kind === 'scrub') seek(tlGeo.inv(x));
+    if (tlDrag.kind === 'move') { tl.style.cursor = 'grabbing'; tlDrag.target = rowAt(clamp(y, tlGeo.rows[0].y0, tlGeo.rows.at(-1).y1 - 1)); drawTimeline(); }
+  });
+  const tlEnd = () => {
+    const d = tlDrag; tlDrag = null; tl.style.cursor = ''; if (!d || !A) return;
+    if (d.kind === 'range') {
+      if (!A.ksel?.fs.length) A.ksel = null;
+      else toast(`${A.ksel.fs.length} keyframe${A.ksel.fs.length === 1 ? '' : 's'} selected. Drag ${A.ksel.fs.length === 1 ? 'it' : 'them'} to another face's row, or press 1–6. Esc clears.`);
+    }
+    if (d.kind === 'move' && FACES.includes(d.target?.face)) moveKeys(d.t, d.keys, d.target.face);
+    drawTimeline();
+  };
+  tl.addEventListener('pointerup', tlEnd); tl.addEventListener('pointercancel', tlEnd);
   tl.addEventListener('wheel', e => {
     if (!A || !tlGeo) return; e.preventDefault();
     if (e.ctrlKey || e.metaKey) { // zoom the timeline around the pointer
@@ -657,7 +733,7 @@ function bindKeys() {
       Home: () => seek(0), End: () => seek(A.frames.length - 1),
       '+': () => zoomKey(1.4), '=': () => zoomKey(1.4), '-': () => zoomKey(1 / 1.4), '_': () => zoomKey(1 / 1.4),
       z: zoomToFace, Z: zoomToFace, l: toggleLoupe, L: toggleLoupe,
-      n: startNew, N: startNew, Escape: () => A.mode === 'new' ? cancelNew() : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
+      n: startNew, N: startNew, Escape: () => A.mode === 'new' ? cancelNew() : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
       r: () => rotate(1), R: () => rotate(-1), k: addKey, K: addKey, g: toggleGap, G: toggleGap,
       Delete: () => e.shiftKey ? delTrack() : delKey(), Backspace: () => e.shiftKey ? delTrack() : delKey(),
       '[': () => jumpKey(-1), ']': () => jumpKey(1), Tab: cycleTrack, f: fit, F: fit, c: fillFromImage, '?': showHelp,
@@ -673,7 +749,7 @@ function bindKeys() {
 function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
   const rows = [['N', 'Label a new face: click its 4 corners'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
-    ['R / Shift R', 'Rotate sticker layout'], ['1 – 6', 'Set face U R F D L B'], ['C', 'Fill unknown stickers from the image'], ['K', 'Add keyframe here'], ['Delete', 'Delete keyframe here (Shift: whole track)'],
+    ['R / Shift R', 'Rotate sticker layout'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Fill unknown stickers from the image'], ['K', 'Add keyframe here'], ['Delete', 'Delete keyframe here (Shift: whole track)'],
     ['G', 'Toggle gap before this keyframe (face hidden in between)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],
@@ -709,6 +785,7 @@ function renderFaces() {
     ed = `<div class="sec editor">
       <h3>${esc(FACE_NAMES[t.face])} face · ${esc(COLORS[centerOf(t.face)].name)} center <span class="mut sm">${ks.length} key${ks.length === 1 ? '' : 's'} · ${ks[0].f}–${ks.at(-1).f}</span></h3>
       <div class="face-pick" role="group" aria-label="Which face is this">${FACES.split('').map((f, i) => { const c = COLORS[centerOf(f)]; return `<button data-face="${f}" aria-pressed="${f === t.face}" class="${used.has(f) ? 'used' : ''}" style="background:${c.hex};color:${c.ink}" title="${FACE_NAMES[f]} (${i + 1})">${f}<br>${i + 1}</button>`; }).join('')}</div>
+      <p class="mut sm" style="margin:-4px 0 10px">${(() => { const sk = selectedKeys(t), seg = sk || segmentKeys(t, A.cur); return sk ? `Moves the ${sk.length} selected keyframe${sk.length === 1 ? '' : 's'}` : seg.length === ks.length ? 'Changes the whole track' : `Moves this appearance only (frames ${seg[0].f}–${seg.at(-1).f})`; })()}. Drag keyframes on the timeline to move them too.</p>
       <div class="ed-row">
         <div class="mini" role="group" aria-label="Stickers as seen in the image; click to mark covered">${cols.map((c, k) => `<button data-occ="${k}" class="${occ.has(k) ? 'occ' : ''}" style="background:${COLORS[c].hex};color:${COLORS[c].ink}" aria-pressed="${occ.has(k)}" title="${COLORS[c].name}${occ.has(k) ? ' (covered)' : ''}" ${at ? '' : 'disabled'}>${c}</button>`).join('')}</div>
         <div class="ed-actions">

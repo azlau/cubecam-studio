@@ -148,6 +148,70 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   const saved = await A(async () => { await new Promise(r => setTimeout(r, 900)); const d = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('recordings')).getDirectoryHandle('ui'); return JSON.stringify(JSON.parse(await (await (await d.getFileHandle('labels.json')).getFile()).text()).tracks.map(t => t.keyframes.map(k => k.f))); });
   check(saved === JSON.stringify(JSON.parse(L0).map(t => t.keyframes.map(k => k.f))), 'the undone state is what gets saved');
   await p.screenshot({ path: SP + '/u5_undo.png', clip: { x: 900, y: 0, width: 540, height: 56 } });
+
+  // ---- moving keyframes between faces ----
+  const wrong = 'URFDLB'.split('').find(f => f !== face && !truth[40][f]);
+  const setup = () => A(([T, face, wrong]) => {
+    const A = window.__ann, k = (f, gap) => ({ f, corners: T[f][face].corners.map(c => c.slice()), occluded: [], ...(gap ? { gap: true } : {}) });
+    A.labels.tracks = [{ id: 'mv', face: wrong, rot: 2, keyframes: [k(30), k(40), k(50), k(120, true), k(130)] }];
+    A.sel = 'mv'; A.ksel = null; A.tlv = { z: 1, v0: 0 };
+  }, [truth, face, wrong]);
+  const lanes = () => A(() => Object.fromEntries(window.__ann.labels.tracks.map(t => [t.face, t.keyframes.map(k => k.f + (k.gap ? 'g' : '')).join(',')])));
+  const tlPt = (f, lane) => A(([f, lane]) => {
+    const A = window.__ann, tl = document.querySelector('#timeline'), r = tl.getBoundingClientRect(), W = tl.clientWidth, H = tl.clientHeight;
+    const rowH = Math.max(10, Math.min(22, (H - 34) / 6)), span = (A.frames.length - 1) / A.tlv.z, x0 = 128, x1 = W - 14;
+    return [r.left + x0 + (x1 - x0) * (f - A.tlv.v0) / span, r.top + 28 + 'URFDLB'.indexOf(lane) * rowH + rowH / 2 - 1];
+  }, [f, lane]);
+  const dragTl = async (a, b, shift) => { if (shift) await p.keyboard.down('Shift'); await p.mouse.move(...a); await p.mouse.down(); await p.mouse.move(...b, { steps: 6 }); await p.mouse.up(); if (shift) await p.keyboard.up('Shift'); await p.waitForTimeout(150); };
+
+  await setup(); await go(40);
+  await p.keyboard.press(String('URFDLB'.indexOf(face) + 1));
+  let ln = await lanes();
+  check(ln[face] === '30,40,50' && ln[wrong] === '120,130', `1-6 moves only the current appearance: ${JSON.stringify(ln)}`);
+  check(await stickersOk(40, truth[40][face]), 'the sticker rotation is re-detected from the image for the new face');
+  await p.keyboard.press('Control+z'); ln = await lanes();
+  check(Object.keys(ln).join() === wrong && ln[wrong] === '30,40,50,120g,130', 'undo puts the appearance back');
+
+  // drag the bar between frames 30 and 40 down/up to another face's row
+  const target = 'URFDLB'.split('').find(f => f !== wrong && f !== face);
+  await dragTl(await tlPt(35, wrong), await tlPt(35, target));
+  ln = await lanes();
+  check(ln[target] === '30,40,50' && ln[wrong] === '120,130', `dragging a bar moves that appearance: ${JSON.stringify(ln)}`);
+  await p.keyboard.press('Control+z');
+
+  // horizontal drag on a bar still scrubs
+  await dragTl(await tlPt(32, wrong), await tlPt(45, wrong));
+  check(JSON.stringify(await lanes()) === JSON.stringify({ [wrong]: '30,40,50,120g,130' }) && Math.abs(await A(() => window.__ann.cur) - 45) <= 1, 'dragging along a row scrubs instead');
+
+  // Shift-drag selects a range, then 1-6 moves the selection
+  await dragTl(await tlPt(35, wrong), await tlPt(125, wrong), true);
+  check(await A(() => window.__ann.ksel?.fs.join()) === '40,50,120', 'Shift-drag on the timeline selects keyframes 40, 50, 120');
+  await p.screenshot({ path: SP + '/u6_range.png', clip: { ...(await (await p.$('#timeline')).boundingBox()) } });
+  await p.keyboard.press(String('URFDLB'.indexOf(target) + 1));
+  ln = await lanes();
+  check(ln[target] === '40,50,120g' && ln[wrong] === '30,130g', `1-6 moves the selected keyframes, with gaps where frames went away: ${JSON.stringify(ln)}`);
+  await p.keyboard.press('Control+z');
+
+  // drag a selection by one of its diamonds
+  await dragTl(await tlPt(35, wrong), await tlPt(125, wrong), true);
+  const tgt2 = 'URFDLB'.split('').find(f => f !== wrong && f !== face && f !== target);
+  const mid = await tlPt(50, wrong), dst = await tlPt(50, tgt2);
+  await p.mouse.move(...mid); await p.mouse.down(); await p.mouse.move(mid[0], (mid[1] + dst[1]) / 2, { steps: 3 });
+  await p.screenshot({ path: SP + '/u7_drag.png', clip: { ...(await (await p.$('#timeline')).boundingBox()) } });
+  await p.mouse.move(...dst, { steps: 3 }); await p.mouse.up(); await p.waitForTimeout(150);
+  ln = await lanes();
+  check(ln[tgt2] === '40,50,120g' && ln[wrong] === '30,130g', `dragging a selected keyframe moves the whole selection: ${JSON.stringify(ln)}`);
+  await p.keyboard.press('Control+z');
+
+  // a single diamond
+  await dragTl(await tlPt(130, wrong), await tlPt(130, target));
+  ln = await lanes();
+  check(ln[target] === '130' && ln[wrong] === '30,40,50,120g', `dragging one keyframe moves just that keyframe: ${JSON.stringify(ln)}`);
+  // moving into a face that already has keyframes merges them
+  await dragTl(await tlPt(35, wrong), await tlPt(35, target));
+  ln = await lanes();
+  check(ln[target] === '30,40,50,130g' && ln[wrong] === '120', `moving onto a face with keyframes merges, with a gap: ${JSON.stringify(ln)}`);
+  await p.keyboard.press('Escape');
   console.log(fails ? `${fails} FAILURES` : 'ALL CHECKS PASSED', 'errors:', errs);
   await b.close(); process.exit(fails ? 1 : 0);
 })();

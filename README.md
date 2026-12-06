@@ -40,7 +40,8 @@ Vary one or two conditions per recording (lighting, room, background, distance, 
 ## Labeling workflow
 
 1. Open a recording. Press **N** and click the 4 corners of one visible face, in any order.
-2. The overlay shows the expected sticker colours. If they don't match the video, press **R** to rotate or pick the right face (1–6).
+2. The overlay shows the expected sticker colours. If they don't match the video, press **R** to rotate or pick the right face (1–6). Both change only the current appearance of the face (the stretch between gaps), not its other appearances.
+   To move other keyframes to a different face, drag a keyframe or a bar on the timeline onto that face's row, or Shift-drag along a row to select a range of keyframes, then drag them or press 1–6.
 3. Step through frames: ←/→ or A/D (Shift for 10), the mouse wheel over the timeline, or Shift+wheel / a sideways trackpad swipe over the video. Ctrl+wheel (or pinch) over the timeline zooms it down to single frames. When the overlay drifts, drag a corner or the whole face: this creates a keyframe, and frames in between are interpolated. Every 10–20 frames is typical for slow motion.
 4. To place corners precisely, zoom with the wheel or pinch (drag an empty area to pan, **Z** zooms to the selected face, **F** fits), and use the magnifier that appears while you place or drag a corner (**L** toggles it). Hold **Shift** while dragging a corner to move it at quarter speed.
 5. Double-click a sticker (or click it in the panel) to mark it as covered.
