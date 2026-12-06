@@ -49,15 +49,3 @@ function inv3(m) {
   if (Math.abs(det) < 1e-12) return null;
   return [[A, c * h - b * i, b * f - c * e], [B, a * i - c * g, c * d - a * f], [C, b * g - a * h, a * e - b * d]].map(r => r.map(v => v / det));
 }
-// Keeps the fewest frames of the path that reproduce it within tol px by linear interpolation (and every frame where
-// the covered stickers change, since covers hold until the next keyframe).
-export function simplify(path, vw, vh, tol = 1) {
-  const keep = new Set([0, path.length - 1]);
-  path.forEach((p, i) => { if (i && p.occ.join() !== path[i - 1].occ.join()) keep.add(i); });
-  const dev = (i, j, k) => { const u = (path[k].f - path[i].f) / (path[j].f - path[i].f);
-    return Math.max(...path[k].corners.map((c, n) => { const a = path[i].corners[n], b = path[j].corners[n]; return Math.hypot((a[0] + (b[0] - a[0]) * u - c[0]) * vw, (a[1] + (b[1] - a[1]) * u - c[1]) * vh); })); };
-  const split = (i, j) => { let m = -1, md = tol; for (let k = i + 1; k < j; k++) { const d = dev(i, j, k); if (d > md) { md = d; m = k; } } if (m > 0) { keep.add(m); split(i, m); split(m, j); } };
-  const idx = [...keep].sort((a, b) => a - b);
-  for (let n = 1; n < idx.length; n++) split(idx[n - 1], idx[n]);
-  return [...keep].sort((a, b) => a - b).map(i => path[i]);
-}

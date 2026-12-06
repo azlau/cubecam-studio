@@ -5,7 +5,7 @@ import { FACES, COLORS, COLOR_KEYS, FACE_NAMES, faceStickers, setFaceFromLocal, 
 import { orientPicker } from './orient-ui.js';
 import { detectFaces } from './detect.js';
 import { FrameSource } from './framesrc.js';
-import { followFace, smoothPath, simplify } from './trackrun.js';
+import { followFace, smoothPath } from './trackrun.js';
 import { benchmark, stretches, summaryText } from './bench.js';
 
 let opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), quadZ = prefs.get('quadZoom', 1), quadInner = prefs.get('quadInner', true), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
@@ -765,27 +765,27 @@ function addFace(corners, face, rot, src = 'human', reviewed = true) {
 }
 
 /* ================= face tracker ================= */
-// T follows the selected face forward from this frame, Shift+T backward, until the face is lost, leaves the image,
-// turns too far, reaches another keyframe of the face, or the video ends (Esc stops it). The followed path becomes as
-// few keyframes as reproduce it within about a pixel, marked src 'track' and not reviewed; existing keyframes are
-// never changed. Stickers a finger covers are marked covered. The whole run is one undo step.
+// T: track the selected face from its previous keyframe up to this frame and put one keyframe here (Shift+T: from
+// its next keyframe back to this frame). The keyframe is marked src 'track' and not reviewed; frames in between stay
+// interpolated. If the face does not move in a straight line in between, the message says where interpolation is
+// furthest off, so a keyframe can be added there the same way. Existing keyframes are never changed; Esc stops.
+const TRACK_HINT_PX = 3; // interpolation further off than this from the tracked path: suggest a keyframe there
 async function runTrack(dir) {
   if (!A || A.trk) return;
-  const t = selTrack(); if (!t) return toast('Select a face first, then press T to track it.');
-  const f0 = A.cur, at = trackAt(t, f0);
-  if (!at) return toast(`The ${FACE_NAMES[t.face]} face is not labeled on this frame. Go to a frame where it is (or label it), then press T.`);
-  const ks = t.keyframes, next = dir > 0 ? ks.find(k => k.f > f0) : ks.slice().reverse().find(k => k.f < f0);
-  const limit = next ? next.f - dir : dir > 0 ? A.frames.length - 1 : 0;
-  if (limit * dir <= f0 * dir) return toast(next ? `There is already a keyframe on the ${dir > 0 ? 'next' : 'previous'} frame.` : `This is the ${dir > 0 ? 'last' : 'first'} frame.`);
+  const t = selTrack(); if (!t) return toast('Select a face first, then press T to track it to this frame.');
+  const f1 = A.cur, ks = t.keyframes;
+  if (ks.some(k => k.f === f1)) return toast(`There is already a keyframe of the ${FACE_NAMES[t.face]} face here. Go to the frame where you want the next keyframe and press T (Shift+T tracks back from the next keyframe).`);
+  const from = dir > 0 ? ks.slice().reverse().find(k => k.f < f1) : ks.find(k => k.f > f1);
+  if (!from) return toast(dir > 0 ? `The ${FACE_NAMES[t.face]} face has no keyframe before this frame. Shift+T tracks back to here from its next keyframe.` : `The ${FACE_NAMES[t.face]} face has no keyframe after this frame. T tracks to here from its previous keyframe.`);
   video.pause(); if (A.mode === 'new') cancelNew(); A.props = null;
-  const trk = A.trk = { t, dir, f0, stop: false, path: [], q: null, bmp: null, reason: '' };
+  const trk = A.trk = { t, dir, f0: from.f, f1, from, stop: false, path: [], q: null, bmp: null, reason: '' };
   let resolve; trk.done = new Promise(r => { resolve = r; });
   renderSide(); requestRender();
   const a = A;
   try {
     a.src ||= await FrameSource.open(a.file, a.frames);
     let last = performance.now();
-    const res = await followFace(a.src, { f0, corners: at.corners, occ: at.occ, dir, end: limit }, {
+    const res = await followFace(a.src, { f0: from.f, corners: from.corners, occ: from.occluded || [], dir, end: f1 }, {
       stop: () => trk.stop || A !== a,
       onFrame: async (p, bmp) => {
         trk.path.push(p);
@@ -795,41 +795,58 @@ async function runTrack(dir) {
       },
     });
     trk.reason = res.reason || '';
-    if (!trk.reason) trk.reason = trk.stop ? 'stopped' : next ? `it reached the ${dir > 0 ? 'next' : 'previous'} keyframe (frame ${next.f})` : `it reached the ${dir > 0 ? 'end' : 'start'} of the video`;
   } catch (e) { trk.reason = 'error'; toast('Tracking failed: ' + e.message, 'error'); }
   finally {
     trk.bmp?.close(); trk.bmp = null;
-    if (A === a) { a.trk = null; applyTrack(trk, next, limit); }
+    if (A === a) { a.trk = null; applyTrack(trk); }
     resolve();
   }
 }
-function applyTrack(trk, next, limit) {
-  const { t, dir, f0 } = trk, path = trk.path;
-  const why = trk.reason === 'stopped' ? 'Stopped.' : trk.reason === 'error' ? '' : `Stopped because ${trk.reason}.`;
-  if (path.length < 2) { seek(f0); requestRender(); renderSide(); if (trk.reason !== 'error') toast(`Could not track the ${FACE_NAMES[t.face]} face from here. ${why}`); return; }
-  if (!A.labels.tracks.includes(t)) { seek(f0); return; } // the track went away while tracking
-  const vw = A.meta.video?.width || video.videoWidth, vh = A.meta.video?.height || video.videoHeight;
-  const smooth = smoothPath(path), ordered = dir > 0 ? smooth : smooth.slice().reverse(), endF = path.at(-1).f;
-  // the next keyframe anchors the end if the path reached it and lines up with it (connects the two)
-  const pe = path.at(-1).corners, size = Math.hypot((pe[0][0] - pe[2][0]) * vw, (pe[0][1] - pe[2][1]) * vh);
-  const reached = next && endF === limit, close = reached && Math.max(...next.corners.map((c, n) => Math.hypot((c[0] - pe[n][0]) * vw, (c[1] - pe[n][1]) * vh))) < Math.max(3, 0.05 * size);
-  const keep = simplify(ordered, vw, vh, 1);
-  snap(`Track ${FACE_NAMES[t.face]} face ${dir > 0 ? 'forward' : 'backward'}`);
-  const ks = t.keyframes, startKey = ks.find(k => k.f === f0), wasGap = dir < 0 && !!startKey?.gap;
-  const added = [];
-  for (const p of keep) {
-    if (p.f === f0) { if (!startKey) { const k = { f: f0, corners: p.corners.map(q => q.slice()), occluded: p.occ.slice(), src: 'interp' }; touch(k); ks.push(k); } continue; }
-    const k = { f: p.f, corners: p.corners.map(q => q.slice()), occluded: p.occ.slice(), src: 'track', reviewed: false };
-    k.proposal = canonPose(k, t.face, t.rot); k.updated = new Date().toISOString(); const by = annotator(); if (by) k.by = by;
-    ks.push(k); added.push(k);
+function applyTrack(trk) {
+  const { t, dir, f0, f1, from, path } = trk, name = FACE_NAMES[t.face];
+  const lastF = path.at(-1)?.f ?? f0;
+  if (!A.labels.tracks.includes(t)) { seek(f1); return; } // the track went away while tracking
+  // remember where the tracker saw the face (this session only): used to point out badly interpolated frames
+  if (path.length > 1) { const m = (A.tpaths ||= {})[t.id] ||= new Map(); for (const p of smoothPath(path).slice(1)) m.set(p.f, p.corners); }
+  if (lastF !== f1) { // did not get here: add nothing, show where it was lost
+    seek(trk.reason === 'stopped' || trk.reason === 'error' ? f1 : lastF); requestRender(); renderSide();
+    if (trk.reason === 'error') return;
+    return toast(trk.reason === 'stopped' ? 'Stopped; no keyframe added.' : `Lost the ${name} face at frame ${lastF} (${trk.reason}), before reaching frame ${f1}. No keyframe added. Label the face nearer to frame ${f0} (or here by hand), then press T again.`);
   }
-  ks.sort((a, b) => a.f - b.f);
-  // gaps (a gap on a keyframe hides the stretch before it): the tracked stretch is shown. A hidden stretch it went
-  // into becomes shown only if the path reached the keyframe on the far side and lines up with it.
-  if (dir > 0) { if (next && close) delete next.gap; }
-  else if (wasGap) { delete startKey.gap; const first = ks.find(k => k.f === endF); if (next && !close) first.gap = true; }
-  A.sel = t.id; seek(endF); changed();
-  toast(`Tracked the ${FACE_NAMES[t.face]} face over ${path.length - 1} frame${path.length > 2 ? 's' : ''} (to frame ${endF}): ${added.length} keyframe${added.length === 1 ? '' : 's'}, not reviewed yet. ${why}`, 'ok');
+  const end = path.at(-1);
+  snap(`Track ${name} face to frame ${f1}`);
+  const k = { f: f1, corners: end.corners.map(q => q.slice()), occluded: end.occ.slice(), src: 'track', reviewed: false };
+  k.proposal = canonPose(k, t.face, t.rot); k.updated = new Date().toISOString(); const by = annotator(); if (by) k.by = by;
+  const ks = t.keyframes; ks.push(k); ks.sort((x, y) => x.f - y.f);
+  // gaps (a gap on a keyframe hides the stretch before it): the tracked stretch between the two keyframes is shown;
+  // a hidden stretch on the other side of the new keyframe stays hidden
+  if (dir < 0 && from.gap) { delete from.gap; if (ks.indexOf(k) > 0) k.gap = true; }
+  A.sel = t.id; const h = A.trackHint = trackHint(t);
+  seek(f1); changed();
+  toast(`Tracked the ${name} face from frame ${f0} to ${f1}: keyframe added here, not reviewed yet (K marks it reviewed).` +
+    (h ? ` Between frames ${h.a} and ${h.b} the face does not move in a straight line: interpolation is up to ${h.d.toFixed(1)} px off at frame ${h.f}. Press H to go there, then T to add a keyframe.` : ' Interpolation now follows the tracked path within ' + TRACK_HINT_PX + ' px everywhere it was tracked.'), 'ok');
+}
+// Where is interpolation between the face's keyframes furthest from where the tracker saw the face? (null if within
+// TRACK_HINT_PX everywhere the tracker went this session)
+function trackHint(t) {
+  const m = A.tpaths?.[t.id]; if (!m) return null;
+  const vw = A.meta.video?.width || video.videoWidth, vh = A.meta.video?.height || video.videoHeight, ks = t.keyframes;
+  let best = null;
+  for (let i = 0; i + 1 < ks.length; i++) {
+    const a = ks[i], b = ks[i + 1]; if (b.gap) continue;
+    for (let f = a.f + 1; f < b.f; f++) {
+      const c = m.get(f); if (!c) continue;
+      const u = (f - a.f) / (b.f - a.f), d = Math.max(...c.map((q, n) => Math.hypot((a.corners[n][0] + (b.corners[n][0] - a.corners[n][0]) * u - q[0]) * vw, (a.corners[n][1] + (b.corners[n][1] - a.corners[n][1]) * u - q[1]) * vh)));
+      if (d > TRACK_HINT_PX && (!best || d > best.d)) best = { id: t.id, f, d, a: a.f, b: b.f };
+    }
+  }
+  return best;
+}
+function gotoHint() {
+  const t0 = A && selTrack(); if (t0) A.trackHint = trackHint(t0); // the selected face, with its keyframes as they are now
+  const h = A?.trackHint; if (!h) return toast('No suggestion right now. After T, H goes to where interpolation is furthest from the tracked path.');
+  const t = track(h.id); if (!t) { A.trackHint = null; return; }
+  A.sel = t.id; seek(h.f); renderSide();
 }
 function stopTrack() { if (A?.trk) A.trk.stop = true; }
 
@@ -1243,7 +1260,7 @@ function bindKeys() {
       n: startNew, N: startNew, s: detect, S: detect, Enter: () => props()?.length && accept(props().slice()),
       q: toggleQuad, Q: toggleQuad, i: toggleInner, I: toggleInner,
       Escape: () => A.ghost ? (A.ghost = null, requestRender()) : A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
-      r: () => rotate(1), R: () => rotate(-1), t: () => runTrack(1), T: () => runTrack(-1), k: addKey, K: addKey, g: toggleGap, G: toggleGap,
+      r: () => rotate(1), R: () => rotate(-1), t: () => runTrack(1), T: () => runTrack(-1), h: gotoHint, H: gotoHint, k: addKey, K: addKey, g: toggleGap, G: toggleGap,
       Delete: () => e.shiftKey ? delTrack() : delKey(), Backspace: () => e.shiftKey ? delTrack() : delKey(),
       '[': () => jumpKey(-1), ']': () => jumpKey(1), Tab: cycleTrack, f: fit, F: fit, c: fillFromImage, '?': showHelp,
     };
@@ -1258,7 +1275,7 @@ function bindKeys() {
 function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
   const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
-    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face forward / backward from this frame (Esc stops); adds unreviewed keyframes'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['Delete', 'Delete keyframe here (Shift: whole track)'],
+    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['Delete', 'Delete keyframe here (Shift: whole track)'],
     ['G', 'Hide / show the selected face between the two keyframes around this frame (on a keyframe: the stretch before it)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],

@@ -1,7 +1,7 @@
-// Face tracker in the annotator: T follows the selected face forward, Shift+T backward, on the synthetic cube video
+// Face tracker in the annotator: T tracks the selected face to the current frame from its previous keyframe (Shift+T:
+// from its next keyframe) and adds one unreviewed keyframe there; on the synthetic cube video
 // (tests/fixtures/test.webm, whose true face corners are in truth.json; it is drawn without anti-aliasing and hands
-// cover some stickers, so 1–2 px disagreement with the truth is expected). Checks accuracy against the truth, sparse
-// keyframes marked src 'track' and not reviewed, stopping rules, gaps, Esc, and that one undo removes a whole run.
+// cover some stickers, so 1–2 px disagreement with the truth is expected).
 const { chromium } = require('playwright');
 const fs = require('fs');
 const SP = require('path').join(__dirname, 'fixtures');
@@ -49,49 +49,67 @@ const key = (f, face) => ({ f, corners: truth[f][face].corners, occluded: [], sr
     return out;
   }, [face, a, b2]);
 
-  // 1. U face from frame 30 forward: follows it until it turns away, accurately, with few keyframes
+  const lastToast = () => p.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.textContent).at(-1) || '');
+  const press = async (k, face) => { // press T (or Shift+T) and wait for the run to finish
+    if (face) await sel(face); await p.locator('#annStage').hover(); const t0 = Date.now();
+    await p.keyboard.press(k);
+    await p.waitForFunction(() => window.__ann.trk, null, { timeout: 3000 }).catch(() => {});
+    await p.waitForFunction(() => !window.__ann.trk, null, { timeout: 60000 });
+    return { ms: Date.now() - t0, toast: await lastToast() };
+  };
+  // 1. T on frame 60 tracks the U face from its keyframe at 30 and adds one unreviewed keyframe at 60
   await setup([{ id: 'u', face: 'U', rot: 0, keyframes: [key(30, 'U')] }, { id: 'f', face: 'F', rot: 0, keyframes: [key(0, 'F'), { ...key(120, 'F'), gap: true }] }]);
-  await go(30);
-  let r = await track('t', 'U'), ks = await keys('U'); const end = ks.at(-1).f;
+  await go(60);
+  let r = await press('t', 'U'), ks = await keys('U');
   console.log('   ', r.toast);
-  check(end > 100 && /turned too far|no longer matches|edge|too small/.test(r.toast), `U tracked from 30 to ${end} and stopped by itself (${r.ms} ms, ${((r.ms) / (end - 30)).toFixed(0)} ms/frame)`);
-  const added = ks.filter(k => k.f > 30);
-  check(added.length >= 2 && added.length < (end - 30) / 3 && added.every(k => k.src === 'track' && k.reviewed === false && k.proposal), `${added.length} sparse keyframes for ${end - 30} frames, all src track and not reviewed`);
-  let P = await poses('U', 30, end), errs1 = Object.entries(P).filter(([f]) => truth[f].U?.nz > 0.35).map(([f, c]) => err(c, truth[f].U.corners));
-  check(errs1.length > 60 && Math.max(...errs1) < 5 && errs1.reduce((s, e) => s + e, 0) / errs1.length < 2, `U corners vs truth over ${errs1.length} frames: max ${Math.max(...errs1).toFixed(2)} px, mean ${(errs1.reduce((s, e) => s + e, 0) / errs1.length).toFixed(2)} px`);
-  check(await A(() => window.__ann.cur) === end, 'playhead ends on the last tracked frame');
-  // one undo removes the whole run
+  const k60 = ks.find(k => k.f === 60);
+  check(ks.length === 2 && k60 && k60.src === 'track' && k60.reviewed === false && k60.proposal, `one keyframe added at frame 60, src track, not reviewed (${r.ms} ms for 30 frames)`);
+  check(err(k60.corners, truth[60].U.corners) < 3, `its corners are ${err(k60.corners, truth[60].U.corners).toFixed(2)} px from the truth`);
+  check(await A(() => window.__ann.cur) === 60 && /from frame 30 to 60/.test(r.toast), 'the playhead stays on frame 60 and the message says what was tracked');
   await p.keyboard.press('Control+z'); await p.waitForTimeout(200);
-  check((await keys('U')).length === 1, 'one undo removes the whole run');
+  check((await keys('U')).length === 1, 'one undo removes it');
 
-  // 2. F from 0 forward into a hidden stretch: stops at the keyframe at 120 and joins it (gap removed)
-  await go(0); r = await track('t', 'F'); ks = await keys('F');
+  // 2. a long stretch: the message points to where interpolation is furthest off; H goes there, T adds a keyframe there
+  await go(100); r = await press('t', 'U');
   console.log('   ', r.toast);
-  const k120 = ks.find(k => k.f === 120);
-  check(/next keyframe \(frame 120\)/.test(r.toast) && ks.filter(k => k.f > 0 && k.f < 120).every(k => k.src === 'track') && k120 && !k120.gap && k120.src === 'human', `F stops at the next keyframe and connects to it (gap removed); ${ks.length - 2} keyframes added`);
-  P = await poses('F', 0, 120); const e2 = Object.entries(P).map(([f, c]) => err(c, truth[f].F.corners)), m2 = e2.reduce((s, e) => s + e, 0) / e2.length;
-  check(ks.some(k => k.src === 'track' && k.occluded.length), `stickers under the hands are marked covered on tracked keyframes (${[...new Set(ks.flatMap(k => k.occluded))].join(',')})`);
-  check(e2.length === 121 && Math.max(...e2) < 5 && m2 < 2, `F corners vs truth over frames 0–120: max ${Math.max(...e2).toFixed(2)} px, mean ${m2.toFixed(2)} px`);
-  await p.keyboard.press('Control+z'); await p.waitForTimeout(200);
+  const hint = await A(() => window.__ann.trackHint);
+  check(hint && /not move in a straight line/.test(r.toast) && hint.f > 30 && hint.f < 100, `30→100: interpolation is off in between, hint at frame ${hint?.f}`);
+  await p.keyboard.press('h'); await p.waitForTimeout(300);
+  check(await A(() => window.__ann.cur) === hint?.f, 'H goes to the suggested frame');
+  r = await press('t'); ks = await keys('U');
+  check(ks.map(k => k.f).join() === `30,${hint?.f},100` && ks.find(k => k.f === hint?.f).src === 'track', `T there adds a keyframe from frame 30 (keys ${ks.map(k => k.f).join(', ')})`);
+  // keep following the hint (H, then T) until interpolation follows the tracked path everywhere
+  let rounds = 0;
+  while (rounds < 12 && await A(() => window.__ann.trackHint)) {
+    const f = await A(() => window.__ann.trackHint.f), before = (await keys('U')).filter(k => k.f < f).at(-1).f;
+    await p.keyboard.press('h'); await p.waitForTimeout(150); await press(f - before > 0 ? 't' : 'Shift+T'); rounds++;
+  }
+  ks = await keys('U');
+  const P = await poses('U', 30, 100), e1 = Object.entries(P).map(([f, c]) => err(c, truth[f].U.corners)), m1 = e1.reduce((s, e) => s + e, 0) / e1.length;
+  console.log(`    after ${rounds} more H + T: keyframes ${ks.map(k => k.f).join(', ')}`);
+  check(!await A(() => window.__ann.trackHint) && ks.length <= 16 && Math.max(...e1) < 5 && m1 < 2.5, `following the hints: ${ks.length} keyframes for frames 30–100, max ${Math.max(...e1).toFixed(2)} px, mean ${m1.toFixed(2)} px from the truth`);
 
-  // 3. backward from the gapped keyframe at 120: fills the hidden stretch back to frame 1 and shows it
-  await go(120); r = await track('Shift+T', 'F'); ks = await keys('F');
+  // 3. Shift+T: from the next keyframe (120, after a hidden stretch) back to frame 60
+  await go(60); r = await press('Shift+T', 'F'); ks = await keys('F');
   console.log('   ', r.toast);
-  check(/previous keyframe \(frame 0\)/.test(r.toast) && ks.every(k => !k.gap) && ks.filter(k => k.src === 'track').length >= 2, `backward run reaches frame 1 and the stretch is shown (${ks.length - 2} keyframes)`);
-  P = await poses('F', 0, 120); const e3 = Object.entries(P).map(([f, c]) => err(c, truth[f].F.corners)), m3 = e3.reduce((s, e) => s + e, 0) / e3.length;
-  check(e3.length === 121 && Math.max(...e3) < 5 && m3 < 2, `backward: F corners vs truth max ${Math.max(...e3).toFixed(2)} px, mean ${m3.toFixed(2)} px`);
-  await p.keyboard.press('Control+z'); await p.waitForTimeout(200);
+  const f60 = ks.find(k => k.f === 60), f120 = ks.find(k => k.f === 120);
+  check(f60 && f60.src === 'track' && f60.gap && !f120.gap, 'Shift+T adds a keyframe at 60 tracked back from 120; 60–120 is shown, 0–60 stays hidden');
+  check(err(f60.corners, truth[60].F.corners) < 3, `corners ${err(f60.corners, truth[60].F.corners).toFixed(2)} px from the truth`);
 
-  // 4. starting on an interpolated frame adds a start keyframe there; Esc stops a run early
-  await A(() => { const t = window.__ann.labels.tracks.find(t => t.face === 'F'); delete t.keyframes[1].gap; });
-  await go(10); await sel('F'); await p.locator('#annStage').hover();
-  await p.keyboard.press('t'); await p.waitForFunction(() => window.__ann.trk?.path.length > 15);
-  await p.keyboard.press('Escape'); await p.waitForFunction(() => !window.__ann.trk);
-  ks = await keys('F'); const last = ks.filter(k => k.f < 120).at(-1).f;
-  check(ks.some(k => k.f === 10 && k.src === 'interp') && last > 20 && last < 110 && ks.find(k => k.f === 120 && !k.gap), `Esc stops early (at frame ${last}); a start keyframe was added on the interpolated frame; the rest stays interpolated`);
-  // tracking nothing: unlabeled frame
-  await A(() => { window.__ann.sel = window.__ann.labels.tracks.find(t => t.face === 'U').id; }); await go(5); await p.keyboard.press('t'); await p.waitForTimeout(300);
-  check(await A(() => !window.__ann.trk && [...document.querySelectorAll('.toast')].at(-1).textContent.includes('not labeled on this frame')), 'T on a frame where the face is not labeled explains why');
+  // 4. lost on the way: nothing added, the playhead shows where
+  const nBefore = (await keys('U')).length; await go(170); r = await press('t', 'U'); ks = await keys('U');
+  console.log('   ', r.toast);
+  const cur = await A(() => window.__ann.cur);
+  check(ks.length === nBefore && /Lost the Up face at frame \d+/.test(r.toast) && cur > 100 && cur < 170, `U turned away: no keyframe added, playhead at frame ${cur} where it was lost`);
+
+  // 5. Esc stops (nothing added); T on a keyframe or with no keyframe before explains itself
+  await go(175); await sel('F'); await p.locator('#annStage').hover(); await p.keyboard.press('t');
+  await p.waitForFunction(() => window.__ann.trk?.path.length > 15); await p.keyboard.press('Escape'); await p.waitForFunction(() => !window.__ann.trk);
+  check((await keys('F')).length === 3 && /Stopped; no keyframe added/.test(await lastToast()), 'Esc stops the run and adds nothing');
+  await go(120); await p.keyboard.press('t'); await p.waitForTimeout(200);
+  check(/already a keyframe/.test(await lastToast()), 'T on a keyframe explains what to do');
+  await sel('U'); await go(10); await p.keyboard.press('t'); await p.waitForTimeout(200);
+  check(/no keyframe before this frame/.test(await lastToast()), 'T with no keyframe before explains Shift+T');
   await p.screenshot({ path: SP + '/t1_tracked.png' });
   check(!errs.length, `no page errors${errs.length ? ': ' + errs.join(' | ') : ''}`);
   await b.close();
