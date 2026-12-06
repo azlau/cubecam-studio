@@ -4,6 +4,8 @@ import { store, LABELS_FORMAT } from './store.js';
 import { FACES, COLORS, COLOR_KEYS, FACE_NAMES, faceStickers, setFaceFromLocal, localToCanon, validate, solved, centersOnly, applyAlg, remapAlg, orientationText, DEFAULT_ORIENTATION, rgb2lab, dE, REF_LAB } from './cube.js';
 import { orientPicker } from './orient-ui.js';
 import { detectFaces } from './detect.js';
+import { pyramid, FaceTracker } from './tracker.js';
+import { FrameSource } from './framesrc.js';
 
 let opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), quadZ = prefs.get('quadZoom', 1), quadInner = prefs.get('quadInner', true), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
 const video = $('#annVideo'), cv = $('#annCanvas'), ctx = cv.getContext('2d'), stage = $('#annStage');
@@ -23,6 +25,10 @@ export function initAnnotator(o) {
   ['pointerdown', 'wheel'].forEach(ev => view.addEventListener(ev, activity, { capture: true, passive: true }));
   view.addEventListener('pointermove', e => { if (e.buttons) activity(); }, { capture: true, passive: true });
   document.addEventListener('keydown', () => { if (A && !view.hidden) activity(); }, true);
+  // while the tracker runs, clicks and wheel steps do nothing (except the Track button, which stops it)
+  ['pointerdown', 'click', 'dblclick', 'wheel'].forEach(ev => view.addEventListener(ev, e => {
+    if (A?.trk && !e.target.closest('#tTrack, #annBack')) { e.stopPropagation(); if (ev !== 'wheel') e.preventDefault(); }
+  }, { capture: true }));
   $('#annBack').onclick = () => opts.onClose?.();
   $('#annHelp').onclick = showHelp;
   $('#annUndo').onclick = () => undo(false); $('#annRedo').onclick = () => undo(true);
@@ -37,7 +43,7 @@ export async function openAnnotator({ id, dir }) {
   const [meta, labels, fr, file] = await Promise.all([store.readJSON(dir, 'meta.json'), store.readJSON(dir, 'labels.json'), store.readJSON(dir, 'frames.json'), store.file(dir, 'video.webm')]);
   if (!file) throw new Error('video.webm is missing in this recording folder');
   A = {
-    id, dir, meta: meta || {}, labels: normalize(labels, id), frames: fr?.timestamps_us || null, url: URL.createObjectURL(file),
+    id, dir, meta: meta || {}, labels: normalize(labels, id), frames: fr?.timestamps_us || null, file, url: URL.createObjectURL(file),
     cur: 0, sel: null, mode: 'select', pending: [], mouse: null, undo: [], redo: [], view: { z: 1, tx: 0, ty: 0 }, ksel: null, tlv: { z: 1, v0: 0 }, hoverHandle: false, paint: 'W', tab: A?.tab || 'faces', dirty: false,
   };
   A.time = { active_s: +labels?.annotation_time?.active_s || 0, by: { ...(labels?.annotation_time?.by || {}) } }; A.timeSaved = A.time.active_s;
@@ -61,6 +67,7 @@ export async function openAnnotator({ id, dir }) {
 
 export async function closeAnnotator() {
   if (!A) return;
+  if (A.trk) { A.trk.stop = true; await A.trk.done; }
   if (A.time.active_s - A.timeSaved >= 1) A.dirty = true; // keep the labeling time even if nothing else changed
   await saveNow.flush();
   video.pause(); video.removeAttribute('src'); video.load();
@@ -180,7 +187,7 @@ function updateUndo() {
 }
 function changed(side = true) { A.dirty = true; setSave('busy', 'Unsaved'); saveNow(); requestRender(); drawTimeline(); if (side) renderSide(); }
 function undo(redo) {
-  if (!A || drag) return;
+  if (!A || drag || A.trk) return;
   const from = redo ? A.redo : A.undo, to = redo ? A.undo : A.redo;
   if (!from.length) return toast(redo ? 'Nothing to redo.' : 'Nothing to undo.');
   const e = from.pop();
@@ -389,7 +396,9 @@ function render() {
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
   const st = A.labels.cube.state;
+  if (A.trk?.bmp) { const [x0, y0] = toScreen([0, 0]), [x1, y1] = toScreen([1, 1]); ctx.drawImage(A.trk.bmp, x0, y0, x1 - x0, y1 - y0); }
   for (const { t, at } of visibleTracks()) {
+    if (A.trk && t === A.trk.t) continue;
     const sel = t.id === A.sel, S = at.corners.map(toScreen), Hm = homog(S);
     ctx.beginPath(); S.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath();
     ctx.fillStyle = sel ? 'rgba(91,140,255,.12)' : 'rgba(255,255,255,.04)'; ctx.fill();
@@ -443,13 +452,25 @@ function render() {
     P.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); if (P.length === 4) ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
     A.pending.map(toScreen).forEach(p => { ctx.beginPath(); ctx.arc(p[0], p[1], 5, 0, 7); ctx.fillStyle = '#ffd500'; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.stroke(); });
   }
-  if (A.quad) drawQuad(W, H); else drawLoupe(W, H);
+  if (A.trk?.q) {
+    const S = A.trk.q.map(toScreen), Hm = homog(S);
+    ctx.beginPath(); S.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath();
+    ctx.fillStyle = 'rgba(255,176,32,.12)'; ctx.fill(); ctx.lineWidth = 2.2; ctx.strokeStyle = '#ffb020'; ctx.stroke();
+    ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,176,32,.7)'; ctx.beginPath();
+    for (let i = 1; i < 3; i++) { ctx.moveTo(...Hm(i / 3, 0)); ctx.lineTo(...Hm(i / 3, 1)); ctx.moveTo(...Hm(0, i / 3)); ctx.lineTo(...Hm(1, i / 3)); }
+    ctx.stroke();
+    const occ = A.trk.path.at(-1)?.occ || [];
+    occ.forEach(k => { const [x, y] = Hm((k % 3 + 0.5) / 3, (Math.floor(k / 3) + 0.5) / 3); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x - 6, y - 6); ctx.lineTo(x + 6, y + 6); ctx.moveTo(x + 6, y - 6); ctx.lineTo(x - 6, y + 6); ctx.stroke(); });
+  }
+  if (A.trk) { /* no magnifier or corner view while tracking: they read the paused video */ }
+  else if (A.quad) drawQuad(W, H); else drawLoupe(W, H);
   const mp = $('#modePill');
   const np = props()?.length || 0;
   mp.hidden = A.mode !== 'new' && !np && !A.quad;
   mp.classList.toggle('bottom', !!A.quad);
   if (A.quad) { const t = selTrack(), at = t && trackAt(t, A.cur); mp.textContent = `Corner view${at ? ` · ${FACE_NAMES[t.face]} face · ${at.key ? 'keyframe' : 'interpolated'}` : ''} · click or drag in a corner tile to place it · I ${quadInner ? 'hides' : 'shows'} grid crossings · Q returns`; }
-  if (A.mode === 'new') mp.textContent = `Click the 4 corners of one face (${A.pending.length}/4) · Esc cancels`;
+  if (A.trk) { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `Tracking ${FACE_NAMES[A.trk.t.face]} face ${A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur} · ${Math.max(0, A.trk.path.length - 1)} frames · Esc stops`; }
+  else if (A.mode === 'new') mp.textContent = `Click the 4 corners of one face (${A.pending.length}/4) · Esc cancels`;
   else if (np) mp.textContent = `${np} face${np > 1 ? 's' : ''} found · click to accept${np > 1 ? ' · Enter: all' : ''} · Esc: dismiss`;
 }
 // Magnifier: shows the video around the corner being placed or dragged, drawn from the full-resolution frame.
@@ -733,6 +754,113 @@ function addFace(corners, face, rot, src = 'human', reviewed = true) {
   A.labels.tracks.push(t); sortTracks(A.labels.tracks); A.sel = t.id; return false;
 }
 
+/* ================= face tracker ================= */
+// T follows the selected face forward from this frame, Shift+T backward, until the face is lost, leaves the image,
+// turns too far, reaches another keyframe of the face, or the video ends (Esc stops it). The followed path becomes as
+// few keyframes as reproduce it within about a pixel, marked src 'track' and not reviewed; existing keyframes are
+// never changed. Stickers a finger covers are marked covered. The whole run is one undo step.
+const TRACK_TOL = 1; // px of the full-size video
+async function runTrack(dir) {
+  if (!A || A.trk) return;
+  const t = selTrack(); if (!t) return toast('Select a face first, then press T to track it.');
+  const f0 = A.cur, at = trackAt(t, f0);
+  if (!at) return toast(`The ${FACE_NAMES[t.face]} face is not labeled on this frame. Go to a frame where it is (or label it), then press T.`);
+  const ks = t.keyframes, next = dir > 0 ? ks.find(k => k.f > f0) : ks.slice().reverse().find(k => k.f < f0);
+  const limit = next ? next.f - dir : dir > 0 ? A.frames.length - 1 : 0;
+  if (limit * dir <= f0 * dir) return toast(next ? `There is already a keyframe on the ${dir > 0 ? 'next' : 'previous'} frame.` : `This is the ${dir > 0 ? 'last' : 'first'} frame.`);
+  video.pause(); if (A.mode === 'new') cancelNew(); A.props = null;
+  const trk = A.trk = { t, dir, f0, stop: false, path: [], q: null, bmp: null, reason: '' };
+  let resolve; trk.done = new Promise(r => { resolve = r; });
+  renderSide(); requestRender();
+  const a = A;
+  try {
+    a.src ||= await FrameSource.open(a.file, a.frames);
+    let tracker = null, sz = null, occ = new Set(at.occ), last = performance.now();
+    const occ0 = new Set(at.occ); // covered at the start: the template shows the cover, so these are left as they are
+    for await (const fr of a.src.frames(f0, dir, { end: limit })) {
+      if (trk.stop || A !== a) { fr.bmp.close(); break; }
+      const P = pyramid(fr.gray, fr.w, fr.h); sz = [fr.w, fr.h];
+      const px = c => c.map(([x, y]) => [x * fr.w - 0.5, y * fr.h - 0.5]); // labels: pixel edges; tracker: pixel centers
+      if (!tracker) { tracker = new FaceTracker(P, px(at.corners)); trk.path.push({ f: fr.i, corners: at.corners.map(q => q.slice()), occ: [...occ] }); fr.bmp.close(); continue; }
+      const r = tracker.step(P);
+      const edge = r.q && r.q.some(([x, y]) => x < -0.5 || y < -0.5 || x > fr.w - 0.5 || y > fr.h - 0.5);
+      if (!r.q || edge) { trk.reason = edge ? 'the face reached the edge of the image' : r.lost; fr.bmp.close(); break; }
+      for (let k = 0; k < 9; k++) if (!occ0.has(k)) { if (r.cells[k] > 0.9) occ.add(k); else if (r.cells[k] < 0.6) occ.delete(k); } // hysteresis
+      trk.path.push({ f: fr.i, corners: r.q.map(([x, y]) => [(x + 0.5) / fr.w, (y + 0.5) / fr.h]), occ: [...occ].sort((x, y) => x - y) });
+      trk.bmp?.close(); trk.bmp = fr.bmp; trk.q = trk.path.at(-1).corners; A.cur = fr.i;
+      if (performance.now() - last > 30) { updateTransport(); drawTimeline(); requestRender(); await new Promise(r2 => setTimeout(r2)); last = performance.now(); }
+    }
+    if (!trk.reason) trk.reason = trk.stop ? 'stopped' : next ? `it reached the ${dir > 0 ? 'next' : 'previous'} keyframe (frame ${next.f})` : `it reached the ${dir > 0 ? 'end' : 'start'} of the video`;
+  } catch (e) { trk.reason = 'error'; toast('Tracking failed: ' + e.message, 'error'); }
+  finally {
+    trk.bmp?.close(); trk.bmp = null;
+    if (A === a) { a.trk = null; applyTrack(trk, next, limit); }
+    resolve();
+  }
+}
+// Removes frame-to-frame jitter from the followed path: a local quadratic fit over 7 frames (centered, so it does not
+// lag behind the motion). The starting pose stays exactly as it was.
+function smoothPath(path, h = 3) {
+  const n = path.length, out = path.map(p => ({ ...p, corners: p.corners.map(c => c.slice()) }));
+  for (let i = 1; i < n; i++) {
+    const a = Math.max(0, i - h), b = Math.min(n - 1, i + h);
+    if (b - a < 2) continue;
+    // least squares fit of c(t) = c0 + c1 t + c2 t² with t = frame offset; the value at t = 0 is c0
+    const M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], ts = [];
+    for (let j = a; j <= b; j++) { const t = path[j].f - path[i].f, v = [1, t, t * t]; ts.push(v); for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) M[r][c] += v[r] * v[c]; }
+    const inv = inv3(M); if (!inv) continue;
+    const w = ts.map(v => inv[0][0] * v[0] + inv[0][1] * v[1] + inv[0][2] * v[2]); // weights giving c0
+    for (let k = 0; k < 4; k++) for (let d = 0; d < 2; d++) out[i].corners[k][d] = w.reduce((s, wj, j) => s + wj * path[a + j].corners[k][d], 0);
+  }
+  return out;
+}
+function inv3(m) {
+  const [[a, b, c], [d, e, f], [g, h, i]] = m, A = e * i - f * h, B = f * g - d * i, C = d * h - e * g, det = a * A + b * B + c * C;
+  if (Math.abs(det) < 1e-12) return null;
+  return [[A, c * h - b * i, b * f - c * e], [B, a * i - c * g, c * d - a * f], [C, b * g - a * h, a * e - b * d]].map(r => r.map(v => v / det));
+}
+// Keeps the fewest frames of the path that reproduce it within TRACK_TOL by linear interpolation (and every frame where
+// the covered stickers change, since covers hold until the next keyframe).
+function simplify(path, vw, vh) {
+  const keep = new Set([0, path.length - 1]);
+  path.forEach((p, i) => { if (i && p.occ.join() !== path[i - 1].occ.join()) keep.add(i); });
+  const dev = (i, j, k) => { const u = (path[k].f - path[i].f) / (path[j].f - path[i].f);
+    return Math.max(...path[k].corners.map((c, n) => { const a = path[i].corners[n], b = path[j].corners[n]; return Math.hypot((a[0] + (b[0] - a[0]) * u - c[0]) * vw, (a[1] + (b[1] - a[1]) * u - c[1]) * vh); })); };
+  const split = (i, j) => { let m = -1, md = TRACK_TOL; for (let k = i + 1; k < j; k++) { const d = dev(i, j, k); if (d > md) { md = d; m = k; } } if (m > 0) { keep.add(m); split(i, m); split(m, j); } };
+  const idx = [...keep].sort((a, b) => a - b);
+  for (let n = 1; n < idx.length; n++) split(idx[n - 1], idx[n]);
+  return [...keep].sort((a, b) => a - b).map(i => path[i]);
+}
+function applyTrack(trk, next, limit) {
+  const { t, dir, f0 } = trk, path = trk.path;
+  const why = trk.reason === 'stopped' ? 'Stopped.' : trk.reason === 'error' ? '' : `Stopped because ${trk.reason}.`;
+  if (path.length < 2) { seek(f0); requestRender(); renderSide(); if (trk.reason !== 'error') toast(`Could not track the ${FACE_NAMES[t.face]} face from here. ${why}`); return; }
+  if (!A.labels.tracks.includes(t)) { seek(f0); return; } // the track went away while tracking
+  const vw = A.meta.video?.width || video.videoWidth, vh = A.meta.video?.height || video.videoHeight;
+  const smooth = smoothPath(path), ordered = dir > 0 ? smooth : smooth.slice().reverse(), endF = path.at(-1).f;
+  // the next keyframe anchors the end if the path reached it and lines up with it (connects the two)
+  const pe = path.at(-1).corners, size = Math.hypot((pe[0][0] - pe[2][0]) * vw, (pe[0][1] - pe[2][1]) * vh);
+  const reached = next && endF === limit, close = reached && Math.max(...next.corners.map((c, n) => Math.hypot((c[0] - pe[n][0]) * vw, (c[1] - pe[n][1]) * vh))) < Math.max(3, 0.05 * size);
+  const keep = simplify(ordered, vw, vh);
+  snap(`Track ${FACE_NAMES[t.face]} face ${dir > 0 ? 'forward' : 'backward'}`);
+  const ks = t.keyframes, startKey = ks.find(k => k.f === f0), wasGap = dir < 0 && !!startKey?.gap;
+  const added = [];
+  for (const p of keep) {
+    if (p.f === f0) { if (!startKey) { const k = { f: f0, corners: p.corners.map(q => q.slice()), occluded: p.occ.slice(), src: 'interp' }; touch(k); ks.push(k); } continue; }
+    const k = { f: p.f, corners: p.corners.map(q => q.slice()), occluded: p.occ.slice(), src: 'track', reviewed: false };
+    k.proposal = canonPose(k, t.face, t.rot); k.updated = new Date().toISOString(); const by = annotator(); if (by) k.by = by;
+    ks.push(k); added.push(k);
+  }
+  ks.sort((a, b) => a.f - b.f);
+  // gaps (a gap on a keyframe hides the stretch before it): the tracked stretch is shown. A hidden stretch it went
+  // into becomes shown only if the path reached the keyframe on the far side and lines up with it.
+  if (dir > 0) { if (next && close) delete next.gap; }
+  else if (wasGap) { delete startKey.gap; const first = ks.find(k => k.f === endF); if (next && !close) first.gap = true; }
+  A.sel = t.id; seek(endF); changed();
+  toast(`Tracked the ${FACE_NAMES[t.face]} face over ${path.length - 1} frame${path.length > 2 ? 's' : ''} (to frame ${endF}): ${added.length} keyframe${added.length === 1 ? '' : 's'}, not reviewed yet. ${why}`, 'ok');
+}
+function stopTrack() { if (A?.trk) A.trk.stop = true; }
+
 /* ================= automatic face detection ================= */
 // S finds faces on the displayed frame and shows them as proposals; clicking one accepts it (Enter: all).
 // With "accept automatically" on, confident proposals become keyframes at once, flagged auto (not reviewed by a person).
@@ -910,7 +1038,7 @@ function nearestFrame(sec) {
   return lo > 0 && Math.abs(F[lo - 1] - us) < Math.abs(F[lo] - us) ? lo - 1 : lo;
 }
 function seek(i) {
-  if (!A) return;
+  if (!A || A.trk) return;
   i = clamp(Math.round(i), 0, A.frames.length - 1); if (A.props && A.props.f !== i) A.props = null; A.cur = i;
   video.currentTime = Math.round(A.frames[i] / 1000) / 1000 + 0.0005;
   updateTransport(); requestRender(); drawTimeline(); renderSideSoon();
@@ -941,7 +1069,7 @@ function bindTransport() {
   $('#tFrame').onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') { if (e.key === 'Enter') seek(+$('#tFrame').value); e.target.blur(); } };
   $('#tRate').onchange = () => { video.playbackRate = +$('#tRate').value; };
   $('#tFit').onclick = fit; $('#tZoomFace').onclick = zoomToFace; $('#tLoupe').onclick = toggleLoupe; $('#tQuad').onclick = toggleQuad;
-  $('#tNew').onclick = startNew; $('#tDetect').onclick = detect;
+  $('#tNew').onclick = startNew; $('#tDetect').onclick = detect; $('#tTrack').onclick = e => A?.trk ? stopTrack() : runTrack(e.shiftKey ? -1 : 1);
 }
 
 /* ================= timeline ================= */
@@ -1076,6 +1204,7 @@ function bindKeys() {
   document.addEventListener('keydown', e => {
     if (!A || $('#v-annotate').hidden || typing(e) || $('#dlg').open) return;
     const k = e.key, mod = e.ctrlKey || e.metaKey;
+    if (A.trk) { e.preventDefault(); if (k === 'Escape' || k === 't' || k === 'T' || k === ' ') stopTrack(); return; } // nothing else while tracking
     const act = {
       ' ': () => video.paused ? video.play() : video.pause(),
       ArrowLeft: () => seek(A.cur - (e.shiftKey ? 10 : 1)), ArrowRight: () => seek(A.cur + (e.shiftKey ? 10 : 1)),
@@ -1086,7 +1215,7 @@ function bindKeys() {
       n: startNew, N: startNew, s: detect, S: detect, Enter: () => props()?.length && accept(props().slice()),
       q: toggleQuad, Q: toggleQuad, i: toggleInner, I: toggleInner,
       Escape: () => A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
-      r: () => rotate(1), R: () => rotate(-1), k: addKey, K: addKey, g: toggleGap, G: toggleGap,
+      r: () => rotate(1), R: () => rotate(-1), t: () => runTrack(1), T: () => runTrack(-1), k: addKey, K: addKey, g: toggleGap, G: toggleGap,
       Delete: () => e.shiftKey ? delTrack() : delKey(), Backspace: () => e.shiftKey ? delTrack() : delKey(),
       '[': () => jumpKey(-1), ']': () => jumpKey(1), Tab: cycleTrack, f: fit, F: fit, c: fillFromImage, '?': showHelp,
     };
@@ -1101,14 +1230,14 @@ function bindKeys() {
 function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
   const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
-    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['Delete', 'Delete keyframe here (Shift: whole track)'],
+    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face forward / backward from this frame (Esc stops); adds unreviewed keyframes'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['Delete', 'Delete keyframe here (Shift: whole track)'],
     ['G', 'Hide / show the selected face between the two keyframes around this frame (on a keyframe: the stretch before it)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],
     ['Wheel / pinch on video', 'Zoom at the pointer (+ / − keys too)'], ['Drag empty area', 'Pan when zoomed (or right-drag)'], ['Z', 'Zoom to the selected face'], ['F', 'Fit the whole video'],
     ['L', 'Corner magnifier on / off'], ['Q', 'Corner view: zoomed views of all 4 corners; click or drag in one to place it (wheel zooms)'], ['I', 'In corner view: show / hide the 4 grid crossings (they sit on the gaps between stickers when the corners are right)'], ['V', 'Live color check on / off (ring = color the camera sees)'], ['Ctrl Z / Ctrl Shift Z', 'Undo / redo']];
   d.innerHTML = `<form method="dialog"><h3>Labeling shortcuts</h3><dl class="keys">${rows.map(([a, b]) => `<dt>${a.split(' / ').map(x => `<kbd>${esc(x)}</kbd>`).join(' / ')}</dt><dd>${esc(b)}</dd>`).join('')}</dl>
-    <p class="mut sm" style="margin-top:14px">Labels are interpolated between keyframes. Add a keyframe whenever the overlay drifts off the stickers; every 10–20 frames is typical for slow motion.</p>
+    <p class="mut sm" style="margin-top:14px">Labels are interpolated between keyframes. Add a keyframe whenever the overlay drifts off the stickers, or let the tracker (T) add them and review its keyframes.</p>
     <div class="dlg-actions"><button class="btn primary" value="ok">Got it</button></div></form>`;
   d.onclose = () => { d.className = ''; };
   d.showModal();

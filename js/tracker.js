@@ -232,7 +232,9 @@ export function makeTemplate(L, q, { S = 112, inset = 0.96 } = {}) {
     for (let p = 0; p < 8; p++) SD[p][k] = J[p];
     ok[k] = 1;
   }
-  return { S, inset, T, SD, ok, mean: m, sd };
+  const cell = new Uint8Array(n); // which sticker each template pixel belongs to
+  for (let j = 0, k = 0; j < S; j++) for (let i = 0; i < S; i++, k++) cell[k] = Math.min(2, (j * 3 / S) | 0) * 3 + Math.min(2, (i * 3 / S) | 0);
+  return { S, inset, T, SD, ok, mean: m, sd, cell };
 }
 function quickMedian(a, n) { // median of the first n values (modifies a)
   let lo = 0, hi = n - 1; const k = n >> 1;
@@ -245,7 +247,7 @@ function quickMedian(a, n) { // median of the first n values (modifies a)
 }
 // Refines quad q in image L against template tpl. Returns { q, ncc, cells } (cells: per-sticker mismatch, 0 = identical).
 export function align(tpl, L, q, { iters = 20 } = {}) {
-  const { S, inset, T, SD, ok, mean: mT, sd: sT } = tpl, n = S * S;
+  const { S, inset, T, SD, ok, mean: mT, sd: sT, cell } = tpl, n = S * S;
   let Hm = fitHomography(SQ, q); if (!Hm) return null;
   const Wv = new Float32Array(n), E = new Float32Array(n), A = new Float32Array(n), Wt = new Float32Array(n).fill(1);
   let e2 = null;
@@ -260,10 +262,18 @@ export function align(tpl, L, q, { iters = 20 } = {}) {
     const gain = Math.sqrt(vT / Math.max(1e-6, vW)) || 1;
     let na = 0;
     for (let k = 0; k < n; k++) { if (ok[k] && Wb[k] === Wb[k]) { E[k] = (Wb[k] - m) * gain - (T[k] - mt); A[na++] = Math.abs(E[k]); } else E[k] = NaN; }
-    const sigma = Math.max(2, 1.4826 * quickMedian(A, na)), cT = 4.685 * sigma;
+    // Tukey threshold: never below the template's contrast, or the sticker edges (large errors while slightly off,
+    // and the only thing that pins the position down) get thrown out with the fingers and the fit stops short
+    const sigma = Math.max(2, 1.4826 * quickMedian(A, na)), cT = Math.max(4.685 * sigma, sT);
+    // stickers that clearly do not match (a finger or hand over them) are left out whole
+    const cE = new Float64Array(9), cN = new Float64Array(9);
+    for (let k = 0; k < n; k++) { const e = E[k]; if (e === e) { cE[cell[k]] += Math.abs(e); cN[cell[k]]++; } }
+    const cm = Array.from(cE, (v, c) => cN[c] ? v / cN[c] / sT : 0), med = cm.slice().sort((x, y) => x - y)[4];
+    const out = cm.map(v => v > Math.max(0.6, 2.5 * med));
     const Hs = Array.from({ length: 8 }, () => new Array(8).fill(0)), b = new Array(8).fill(0);
     for (let k = 0; k < n; k++) {
       const e = E[k]; if (e !== e) continue;
+      if (out[cell[k]]) { Wt[k] = 0; continue; }
       const r = e / cT, w = Wt[k] = Math.abs(r) < 1 ? (1 - r * r) ** 2 : 0; // Tukey: fingers and glare get no say
       if (!w) continue;
       for (let p = 0; p < 8; p++) { const sp = SD[p][k] * w; b[p] += sp * e; for (let r = p; r < 8; r++) Hs[p][r] += sp * SD[r][k]; }
@@ -283,10 +293,12 @@ export function align(tpl, L, q, { iters = 20 } = {}) {
   }
   // final match quality
   const Wb = blur3(sampleSquare(L, Hm, S, inset, Wv), S);
-  let sw = 0, st = 0, sww = 0, stt = 0, swt = 0, c = 0;
+  // match quality over the pixels that still agree with the template (a hand over part of the face does not count
+  // against it), and how much of the face that is
+  let sw = 0, st = 0, sww = 0, stt = 0, swt = 0, c = 0, all = 0;
   const cellE = new Array(9).fill(0), cellN = new Array(9).fill(0);
-  for (let k = 0; k < n; k++) if (ok[k] && Wb[k] === Wb[k]) { const w = Wb[k], t = T[k]; sw += w; st += t; sww += w * w; stt += t * t; swt += w * t; c++; }
-  if (c < n * 0.5) return null;
+  for (let k = 0; k < n; k++) if (ok[k] && Wb[k] === Wb[k]) { all++; if (!(Wt[k] > 0)) continue; const w = Wb[k], t = T[k]; sw += w; st += t; sww += w * w; stt += t * t; swt += w * t; c++; }
+  if (all < n * 0.5 || c < 50) return null;
   const mw = sw / c, mt = st / c, vw = sww / c - mw * mw, vt = stt / c - mt * mt, ncc = (swt / c - mw * mt) / Math.sqrt(Math.max(1e-6, vw * vt));
   const g = Math.sqrt(Math.max(1e-6, vt / Math.max(1e-6, vw)));
   for (let j = 0, k = 0; j < S; j++) for (let i = 0; i < S; i++, k++) {
@@ -294,22 +306,56 @@ export function align(tpl, L, q, { iters = 20 } = {}) {
     const cell = Math.min(2, (j * 3 / S) | 0) * 3 + Math.min(2, (i * 3 / S) | 0);
     cellE[cell] += Math.abs((Wb[k] - mw) * g - (T[k] - mt)); cellN[cell]++;
   }
-  return { q: SQ.map(p => applyH(Hm, p)), ncc, cells: cellE.map((e, i) => cellN[i] ? e / cellN[i] / Math.sqrt(Math.max(1e-6, vt)) : 1), iters: e2 ?? iters };
+  return { q: SQ.map(p => applyH(Hm, p)), ncc, visible: c / all, cells: cellE.map((e, i) => cellN[i] ? e / cellN[i] / Math.sqrt(Math.max(1e-6, vt)) : 1), iters: e2 ?? iters };
+}
+
+// Shape of a face outline: area, shortest side, and foreshortening (shortest side over longest).
+export function quadShape(q) {
+  const sides = q.map((p, i) => Math.hypot(q[(i + 1) % 4][0] - p[0], q[(i + 1) % 4][1] - p[1]));
+  const area = Math.abs(q.reduce((s, p, i) => { const n = q[(i + 1) % 4]; return s + p[0] * n[1] - n[0] * p[1]; }, 0)) / 2;
+  return { area, minSide: Math.min(...sides), ratio: Math.min(...sides) / Math.max(...sides) };
+}
+
+// How differently shaped two outlines are, ignoring position, size and rotation: the largest change of a corner angle
+// (radians) or of a side's share of the perimeter (log ratio).
+function distortion(q0, q1) {
+  const info = q => {
+    const sides = q.map((p, i) => Math.hypot(q[(i + 1) % 4][0] - p[0], q[(i + 1) % 4][1] - p[1])), per = sides.reduce((s, x) => s + x, 0);
+    const ang = q.map((p, i) => { const a = q[(i + 3) % 4], c = q[(i + 1) % 4]; return Math.atan2(Math.abs((a[0] - p[0]) * (c[1] - p[1]) - (a[1] - p[1]) * (c[0] - p[0])), (a[0] - p[0]) * (c[0] - p[0]) + (a[1] - p[1]) * (c[1] - p[1])); });
+    return { sides: sides.map(x => x / per), ang };
+  };
+  const A = info(q0), B = info(q1);
+  return Math.max(...A.ang.map((x, i) => Math.abs(x - B.ang[i])), ...A.sides.map((x, i) => Math.abs(Math.log(B.sides[i] / x))));
 }
 
 // Follows one face through consecutive frames. Construct with the pyramid and quad of a verified frame, then call
 // step() with each next frame's pyramid. Returns { q, ncc, cells } or { lost: reason }.
+// The appearance template comes from the starting frame. When the face has since grown, shrunk or turned a lot it is
+// rebuilt from the current frame (only after a confident match), so the template always looks like what is on screen.
+// Tracking stops when the face is too small or seen too edge-on to place its corners well.
 export class FaceTracker {
-  constructor(P, q, { minNcc = 0.55 } = {}) { this.P = P; this.q = q; this.tpl = makeTemplate(P[0], q); this.minNcc = minNcc; this.prev = null; }
+  constructor(P, q, { minNcc = 0.7, minVisible = 0.5, minSide = 14, minRatio = 0.28 } = {}) {
+    Object.assign(this, { P, q, minNcc, minVisible, minSide, minRatio, prev: null, refreshed: 0 });
+    this.setTemplate(P, q);
+  }
+  setTemplate(P, q) { this.tpl = makeTemplate(P[0], q); this.tplShape = quadShape(q); this.tplQ = q; }
   step(P1) {
     const k = trackStep(this.P, P1, this.q);
     // predictor: frame-to-frame flow, or constant velocity when flow fails
     const guess = k.q || (this.prev ? this.q.map((p, i) => [2 * p[0] - this.prev[i][0], 2 * p[1] - this.prev[i][1]]) : this.q);
     const a = align(this.tpl, P1[0], guess);
     if (!a) return { lost: k.lost || 'face left the image' };
-    if (a.ncc < this.minNcc) return { lost: k.lost || 'face no longer matches (covered, blurred or turned away)', ncc: a.ncc };
+    if (a.ncc < this.minNcc || a.visible < this.minVisible) return { lost: k.lost || 'face no longer matches (covered, blurred or turned away)', ncc: a.ncc, visible: a.visible };
     if (!quadOk(a.q, P1[0].w, P1[0].h)) return { lost: 'face outline became implausible' };
+    const sh = quadShape(a.q);
+    if (sh.minSide < this.minSide) return { lost: 'face too small or too edge-on', ncc: a.ncc };
+    if (sh.ratio < this.minRatio) return { lost: 'face turned too far', ncc: a.ncc };
     this.prev = this.q; this.q = a.q; this.P = P1;
-    return { q: a.q, ncc: a.ncc, cells: a.cells, klt: k };
+    // refresh the template once the face looks different: much bigger or smaller, or seen from a different angle
+    // (moving or turning within the image changes nothing, since the template is the face unwarped to a square).
+    // Not while a sticker looks covered, or the cover would become part of the template.
+    const scale = Math.sqrt(sh.area / this.tplShape.area), d = distortion(this.tplQ, a.q);
+    if (a.ncc > 0.8 && Math.max(...a.cells) < 0.6 && (scale < 0.75 || scale > 1.33 || d > 0.22)) { this.setTemplate(P1, a.q); this.refreshed++; }
+    return { q: a.q, ncc: a.ncc, cells: a.cells, klt: k, shape: sh };
   }
 }

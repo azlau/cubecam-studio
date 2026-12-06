@@ -33,6 +33,7 @@
   <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-zoom" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 20 20M10.5 7.5v6M7.5 10.5h6"/></g></symbol>
   <symbol id="i-loupe" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M12 7v3.2M12 13.8V17M7 12h3.2M13.8 12H17"/></g></symbol>
+  <symbol id="i-track" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l4-1 1 5-4 1z" stroke-dasharray="2 1.6"/><path d="M14 7l6-1 1 8-6 1z"/><path d="M9 11h3m-1.5-1.5L12 11l-1.5 1.5"/></g></symbol>
   <symbol id="i-scan" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><path d="M9 9h6v6H9z" stroke-dasharray="2 2"/></g></symbol>
   <symbol id="i-quad" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></g></symbol>
   <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
@@ -197,6 +198,7 @@
             <button class="icon-btn" id="tQuad" title="Corner view: zoom on all 4 corners (Q)" aria-pressed="false"><svg><use href="#i-quad"/></svg></button>
             <button class="icon-btn" id="tZoomFace" title="Zoom to selected face (Z)"><svg><use href="#i-zoom"/></svg></button>
             <button class="icon-btn" id="tFit" title="Fit video (F)"><svg><use href="#i-fit"/></svg></button>
+            <button class="icon-btn" id="tTrack" title="Track the selected face forward from this frame (T; Shift+T or Shift+click: backward; Esc stops)" aria-label="Track face"><svg><use href="#i-track"/></svg></button>
             <button class="icon-btn" id="tDetect" title="Detect faces on this frame (S)" aria-label="Detect faces"><svg><use href="#i-scan"/></svg></button>
             <button class="btn primary sm" id="tNew" title="Label a new face (N)"><svg><use href="#i-plus"/></svg>New face</button>
           </div>
@@ -226,6 +228,7 @@
     "./js/app.js": "./js/app.js?v=__VERSION__",
     "./js/cube.js": "./js/cube.js?v=__VERSION__",
     "./js/detect.js": "./js/detect.js?v=__VERSION__",
+    "./js/framesrc.js": "./js/framesrc.js?v=__VERSION__",
     "./js/import.js": "./js/import.js?v=__VERSION__",
     "./js/orient-ui.js": "./js/orient-ui.js?v=__VERSION__",
     "./js/recorder.js": "./js/recorder.js?v=__VERSION__",

@@ -51,6 +51,21 @@ for (const [name, mv] of [
   }
   check(maxErr < 1, `60-frame ${name}: max corner error ${maxErr.toFixed(2)} px with refinement (frame-to-frame only: ${kltErr.toFixed(2)} px), ${((performance.now() - t0) / 60).toFixed(0)} ms/frame`);
 }
+// turning until edge-on: stays accurate, then stops by itself; shrinking to 40%: the template is refreshed on the way
+for (const [name, n, mv, expectLost] of [
+  ['turning edge-on', 200, tq => [[tq[0][0] + 0.9, tq[0][1] + 0.3], [tq[1][0] - 0.1, tq[1][1]], [tq[2][0] - 0.1, tq[2][1]], [tq[3][0] + 0.9, tq[3][1] - 0.3]], true],
+  ['shrinking to 40%', 90, (tq, f) => { const c = [330, 175], s = Math.pow(0.4, 1 / 90); return tq.map(([x, y]) => [c[0] + (x - c[0]) * s + 0.3, c[1] + (y - c[1]) * s]); }, false],
+]) {
+  let truthQ = q0, maxErr = 0, lost = null, f = 0; const tr = new FaceTracker(P0, q0);
+  for (f = 1; f <= n; f++) {
+    truthQ = mv(truthQ, f);
+    const r = tr.step(pyramid(render(truthQ), W, H));
+    if (!r.q) { lost = r.lost; break; }
+    maxErr = Math.max(maxErr, ...r.q.map((p, i) => Math.hypot(p[0] - truthQ[i][0], p[1] - truthQ[i][1])));
+  }
+  check(maxErr < 1.5 && (expectLost ? /turned too far|edge-on/.test(lost || '') : !lost && tr.refreshed > 0),
+    `${name}: max corner error ${maxErr.toFixed(2)} px over ${f - 1} frames, ${lost ? `stopped: ${lost}` : 'not lost'}, template refreshed ${tr.refreshed}×`);
+}
 // a face covered by a flat "hand" is reported lost
 const Pc = pyramid((() => { const im = render(q0); for (let y = 90; y < 270; y++) for (let x = 240; x < 410; x++) im[y * W + x] = 150 + 10 * Math.sin(x / 9); return im; })(), W, H);
 const rc = new FaceTracker(P0, q0).step(Pc);
