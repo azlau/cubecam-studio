@@ -86,11 +86,13 @@ async function fetchLocal(demo, { signal, onProgress }) {
 }
 
 // The "Load a demo video" dialog. open(demo download) opens it in the app.
-export function demoDialog({ open }) {
+export function demoDialog({ open, folder = false }) {
+  // in a dataset folder only the built-in clip (WebM with frame times, like the folder's recordings); it is added there
+  const list = folder ? DEMOS.filter(x => x.local) : DEMOS;
   const d = document.createElement('dialog'); d.className = 'wide demo-dlg';
   d.innerHTML = `<h3>Load a demo video</h3>
-    <p class="mut sm">Real solves from the <a href="${PAGE}" target="_blank" rel="noopener">cubed-data-v1</a> dataset on Hugging Face, by ${esc(ATTRIBUTION.split(' (')[0])}, shared under ${LICENSE}. The demo opens in try mode and is not saved.</p>
-    <div class="demo-list">${DEMOS.map((x, i) => `<div class="demo-item card"><div><b>${esc(x.title)}</b> <span class="mut sm">${esc(x.id)}</span>
+    <p class="mut sm">Real solves from the <a href="${PAGE}" target="_blank" rel="noopener">cubed-data-v1</a> dataset on Hugging Face, by ${esc(ATTRIBUTION.split(' (')[0])}, shared under ${LICENSE}. ${folder ? 'The demo is added to your dataset folder as a recording: labels made on it are saved there. (The whole 42 MB solve can be opened in try mode.)' : 'The demo opens in try mode; labels on it are kept in this browser.'}</p>
+    <div class="demo-list">${list.map((x, i) => `<div class="demo-item card"><div><b>${esc(x.title)}</b> <span class="mut sm">${esc(x.id)}</span>
       <p class="mut sm">${esc(x.about)}</p><p class="mut sm">${x.width}×${x.height} · ${fmtBytes(x.bytes)}${x.local ? '' : ' download from Hugging Face'}</p></div>
       <button class="btn ${i ? '' : 'primary'}" data-demo="${esc(x.id)}" ${i ? '' : 'autofocus'}>Load</button></div>`).join('')}</div>
     <div class="demo-prog" hidden><progress max="1" value="0"></progress><span class="mut sm" data-st></span></div>

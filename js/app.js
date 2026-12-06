@@ -113,10 +113,15 @@ async function openVideoFile(file, demo = null) {
   if (!/^video\//.test(file.type) && !/\.(mp4|m4v|mov|webm|mkv|ogv)$/i.test(file.name)) return toast('That is not a video file.', 'error');
   toast(`Opening ${demo?.name || file.name}…`);
   try {
+    if (!store.memory && demo?.id) { // in a dataset folder: a demo added before is opened, not added again
+      const had = (await store.list()).find(r => r.meta.demo === demo.id);
+      if (had) { await openRecording(had.id); return toast('This demo is already in your folder: opened it.', 'ok'); }
+      if (file.type !== 'video/webm') return toast('Only the built-in clip can be added to a dataset folder; the whole solve opens in try mode.', 'error');
+    }
     const info = await probeVideo(file, !demo?.fps), name = demo?.name || file.name.replace(/\.[^.]+$/, ''), id = stamp() + (slug(name) ? '_' + slug(name) : '');
     if (demo?.fps) info.fps = demo.fps;
     const dir = await store.createRecording(id);
-    putFile(dir, 'video.webm', file);
+    if (store.memory) putFile(dir, 'video.webm', file); else await store.writeBlob(dir, 'video.webm', file);
     if (info.thumb) await store.writeBlob(dir, 'thumb.jpg', info.thumb);
     if (demo?.frames) await store.writeJSON(dir, 'frames.json', demo.frames);
     if (demo?.reference) await store.writeJSON(await dir.getDirectoryHandle('reference', { create: true }), 'moves.json', demo.reference);
@@ -127,7 +132,7 @@ async function openVideoFile(file, demo = null) {
       video: { width: info.width, height: info.height, fps_nominal: info.fps, duration_s: +info.duration.toFixed(3), size_bytes: file.size, frames: demo?.frames?.count || Math.round(info.duration * info.fps), encoder: demo?.frames ? { codec: 'vp09', container: 'webm' } : { codec: file.type || null, container: file.type || null } },
       camera: { label: demo ? 'Phone (cubed-data-v1)' : 'Video file' }, conditions: demo?.conditions || {}, source: demo?.source || { kind: 'file', title: file.name } });
     await openRecording(id);
-    if (view === 'annotate' && kept) toast(`Your earlier labels on this demo are back (${kept.tracks?.reduce((n, t) => n + t.keyframes.length, 0) || 0} keyframes). Details → Forget them starts over.`, 'ok');
+    if (view === 'annotate' && kept) toast(`Your earlier labels on this demo are back (${kept.tracks?.reduce((n, t) => n + t.keyframes.length, 0) || 0} keyframes)${store.memory ? '. Details → Forget them starts over' : ', from this browser'}.`, 'ok');
     else if (view === 'annotate') toast(demo?.reference ? `The cube state is the scrambled start. Cube state tab → Load the true moves (${demo.reference.moves.length}) shows the cube's moves; Detect (S) finds the faces.` : 'Press Detect (S, or the scan button) to find the cube’s faces on this frame.', 'ok');
   } catch (e) { toast('Could not open the video: ' + e.message, 'error'); console.error(e); }
 }
@@ -157,7 +162,7 @@ async function probeVideo(file, measureFps = true) {
 for (const id of ['libOpenFile', 'libCamFile', 'emptyOpenFile', 'emptyCamFile']) { const i = $('#' + id); if (i) i.onchange = () => { openVideoFile(i.files[0]); i.value = ''; }; }
 window.__openVideoFile = openVideoFile; // for automated tests
 // Load a demo video (try mode): a real solve from Hugging Face
-const openDemo = () => demoDialog({ open: got => openVideoFile(got.file, got) });
+const openDemo = () => demoDialog({ open: got => openVideoFile(got.file, got), folder: !store.memory });
 for (const id of ['libDemo', 'emptyDemo']) { const b = $('#' + id); if (b) b.onclick = openDemo; }
 
 /* ---------------- offline app: service worker, updates, install ---------------- */

@@ -3,6 +3,9 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 40, date: '2026-12-06', title: 'The demo clip in your dataset folder', items: [
+    '<b>Load a demo…</b> now also works with a dataset folder (and so in the installed app): the 8-second clip is added to the folder as a recording, with its true moves, and labels on it are saved there like on any recording. Loading it again opens it. Labels you made on it in try mode in this browser come along.',
+  ] },
   { id: 39, date: '2026-12-06', title: 'Cube tracking test', items: [
     '<b>Details → Cube tracking test</b>: label faces on about 24 suggested frames, then <b>Test cube tracking</b> measures how far the labels Track cube by colors (B) would put there are from yours, face by face. Show draws its outline over yours; Download report saves the numbers to send.',
     'Labels on a demo video are now kept in your browser, so they survive a reload: open the demo again and they are back.',

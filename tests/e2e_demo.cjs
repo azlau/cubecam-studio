@@ -111,6 +111,23 @@ const FACE = { W: 'U', R: 'R', G: 'F', Y: 'D', O: 'L', B: 'B' };
   // ---- ?try&demo opens it straight away ----
   await p.goto(URL0 + '?try&demo'); await p.waitForSelector('dialog.demo-dlg[open]');
   check(!new URL(p.url()).searchParams.has('demo'), 'a link with ?try&demo opens the demo dialog');
+  // ---- in a dataset folder (here the browser's private folder): the clip is added as a recording, saved there ----
+  await p.goto(URL0 + '?storage=opfs'); await p.waitForSelector('#v-library:not([hidden])');
+  check(await p.isVisible('#libDemo'), 'a dataset folder\'s Library offers "Load a demo…" too');
+  await p.click('#libDemo'); await p.waitForSelector('dialog.demo-dlg[open]');
+  check((await p.$$('dialog.demo-dlg [data-demo]')).length === 1 && /added to your dataset folder/.test(await p.textContent('dialog.demo-dlg')), 'there it offers the built-in clip, added to the folder');
+  await p.click('dialog.demo-dlg [data-demo=clip]');
+  await p.waitForFunction(() => window.__ann && document.querySelector('#annVideo').readyState >= 2, null, { timeout: 20000 });
+  const fo = await p.evaluate(() => ({ n: window.__ann.frames.length, ref: window.__ann.ref?.moves?.length, demo: window.__ann.meta.demo }));
+  check(fo.n === 480 && fo.ref === 13 && fo.demo === 'clip', `the clip opens from the folder with its frame times and true moves (${fo.n} frames)`);
+  await p.goto(URL0 + '?storage=opfs'); await p.waitForSelector('#v-library:not([hidden])');
+  await p.waitForFunction(() => document.querySelectorAll('.rcard').length >= 1, null, { timeout: 5000 }).catch(() => {});
+  const nrec = (await p.$$('.rcard')).length;
+  await p.click('#libDemo'); await p.waitForSelector('dialog.demo-dlg[open]'); await p.click('dialog.demo-dlg [data-demo=clip]');
+  await p.waitForFunction(() => window.__ann && document.querySelector('#annVideo').readyState >= 2, null, { timeout: 20000 });
+  await p.goto(URL0 + '?storage=opfs'); await p.waitForSelector('#v-library:not([hidden])'); await p.waitForTimeout(800);
+  const nrec2 = (await p.$$('.rcard')).length;
+  check(nrec === 1 && nrec2 === 1, `it stays in the Library after a reload, and loading it again opens it instead of adding another (${nrec} then ${nrec2})`);
   check(!errs.length, 'no page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
   await b.close(); fs.rmSync(tmp, { recursive: true, force: true });
   console.log(fails ? `${fails} FAILURES` : 'ALL CHECKS PASSED'); process.exit(fails ? 1 : 0);
