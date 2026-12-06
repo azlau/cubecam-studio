@@ -73,12 +73,12 @@ const FRAMES = [20, 50, 80, 110, 140];
   await p.screenshot({ path: SP + '/pose_3d.png' });
   // a turned face is reported
   await go(110);
-  await p.evaluate(() => { const A = window.__ann, k = A.labels.tracks.find(t => t.face === 'F').keyframes.find(k => k.f === 110); k.corners = [...k.corners.slice(1), k.corners[0]]; });
+  await p.evaluate(() => { const A = window.__ann, k = A.labels.tracks.find(t => t.face === 'F').keyframes.find(k => k.f === 110); k.corners = [...k.corners.slice(1), k.corners[0]]; A.ver = (A.ver || 0) + 1; });
   await go(111); await go(110);
   const bad = await p.locator('#poseFit').textContent();
   console.log('   ', bad);
   check(/do not fit one cube/.test(bad), 'a turned face: the panel says the faces do not fit one cube');
-  await p.evaluate(() => { const A = window.__ann, k = A.labels.tracks.find(t => t.face === 'F').keyframes.find(k => k.f === 110); k.corners = [k.corners[3], ...k.corners.slice(0, 3)]; });
+  await p.evaluate(() => { const A = window.__ann, k = A.labels.tracks.find(t => t.face === 'F').keyframes.find(k => k.f === 110); k.corners = [k.corners[3], ...k.corners.slice(0, 3)]; A.ver++; });
   // saved pose
   await p.keyboard.press('Control+s'); await p.waitForTimeout(800);
   const saved = await p.evaluate(async () => { const d = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('recordings')).getDirectoryHandle('pose'); return JSON.parse(await (await (await d.getFileHandle('labels.json')).getFile()).text()); });

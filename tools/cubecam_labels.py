@@ -84,8 +84,107 @@ def homography(q):
     return f
 
 
-def track_at(track, f):
-    """Corners and occluded stickers of a track at frame f, or None if the face is not labeled there."""
+# ---- 3D pose (labels.json "pose", written by the annotator) ----
+# Cube with edge 1 centered at the origin: x toward R, y toward U, z toward F. Pinhole camera, principal point at the
+# image center, x right, y down, z forward; pixel 0..W spans the image like the labels' 0..1.
+FACE_DEF = {
+    "U": ((0, 1, 0), lambda r, c: (c - 1, 1, r - 1)), "R": ((1, 0, 0), lambda r, c: (1, 1 - r, 1 - c)),
+    "F": ((0, 0, 1), lambda r, c: (c - 1, 1 - r, 1)), "D": ((0, -1, 0), lambda r, c: (c - 1, -1, 1 - r)),
+    "L": ((-1, 0, 0), lambda r, c: (-1, 1 - r, c - 1)), "B": ((0, 0, -1), lambda r, c: (1 - c, 1 - r, -1)),
+}
+CORNERS3D = {f: [tuple(v * 0.5 for v in FACE_DEF[f][1](i // 3, i % 3)) for i in CORNER_CELLS] for f in FACES}
+
+
+def rodrigues(w):
+    import math
+    th = math.sqrt(sum(v * v for v in w))
+    if th < 1e-12:
+        return [[1, -w[2], w[1]], [w[2], 1, -w[0]], [-w[1], w[0], 1]]
+    x, y, z = (v / th for v in w)
+    c, s = math.cos(th), math.sin(th)
+    C = 1 - c
+    return [[c + x * x * C, x * y * C - z * s, x * z * C + y * s], [y * x * C + z * s, c + y * y * C, y * z * C - x * s],
+            [z * x * C - y * s, z * y * C + x * s, c + z * z * C]]
+
+
+def rotvec(R):
+    import math
+    c = max(-1.0, min(1.0, (R[0][0] + R[1][1] + R[2][2] - 1) / 2))
+    th = math.acos(c)
+    v = [R[2][1] - R[1][2], R[0][2] - R[2][0], R[1][0] - R[0][1]]
+    if th < 1e-9:
+        return [x * 0.5 for x in v]
+    if math.pi - th < 1e-4:
+        i = max(range(3), key=lambda k: R[k][k])
+        a = [(R[k][i] + (1 if k == i else 0)) / 2 for k in range(3)]
+        n = math.sqrt(sum(x * x for x in a))
+        return [x * th / n for x in a]
+    return [x * th / (2 * math.sin(th)) for x in v]
+
+
+def matmul(A, B):
+    return [[sum(A[i][k] * B[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+
+
+def transpose(A):
+    return [[A[j][i] for j in range(3)] for i in range(3)]
+
+
+def pose_nodes(labels, size):
+    """Poses saved by the annotator, sorted by frame: [{f, R, t, focal}], or [] if the file has none."""
+    P = labels.get("pose") or {}
+    cam = P.get("camera") or {}
+    out = []
+    for n in P.get("frames", []):
+        focal = n.get("focal_px") or cam.get("focal_px")
+        if focal:
+            out.append({"f": n["f"], "R": rodrigues(n["rotation"]), "t": n["translation"], "focal": focal})
+    return out
+
+
+def interp_pose(nodes, f):
+    """Pose at frame f between nodes: cubic Hermite with Catmull-Rom tangents, rotations as rotation vectors relative
+    to the node before f (the same curve as the annotator's 3D interpolation)."""
+    i = max((k for k, n in enumerate(nodes) if n["f"] <= f), default=-1)
+    if i < 0 or i == len(nodes) - 1:
+        return nodes[i] if i >= 0 and nodes[i]["f"] == f else None
+    a, b = nodes[i], nodes[i + 1]
+    if a["f"] == f:
+        return a
+    R0t = transpose(a["R"])
+    fr = [None if not (0 <= k < len(nodes)) else {"f": nodes[k]["f"], "r": rotvec(matmul(nodes[k]["R"], R0t)), "t": nodes[k]["t"]}
+          for k in (i - 1, i, i + 1, i + 2)]
+
+    def tan(p, q, key):
+        return [(qv - pv) / (q["f"] - p["f"]) for pv, qv in zip(p[key], q[key])] if p and q else None
+
+    h, u = b["f"] - a["f"], (f - a["f"]) / (b["f"] - a["f"])
+
+    def herm(key):
+        p0, p1 = fr[1][key], fr[2][key]
+        m0 = tan(fr[0], fr[2], key) or tan(fr[1], fr[2], key)
+        m1 = tan(fr[1], fr[3], key) or tan(fr[1], fr[2], key)
+        t2, t3 = u * u, u * u * u
+        return [(2 * t3 - 3 * t2 + 1) * p0[k] + (t3 - 2 * t2 + u) * h * m0[k] + (-2 * t3 + 3 * t2) * p1[k] + (t3 - t2) * h * m1[k] for k in range(3)]
+    return {"f": f, "R": matmul(rodrigues(herm("r")), a["R"]), "t": herm("t"), "focal": a["focal"]}
+
+
+def project_face(pose, face, rot, size):
+    """Image corners (normalized, the track's image order) of a face seen with this pose."""
+    W, H = size
+    fixed = []
+    for X in CORNERS3D[face]:
+        q = [sum(pose["R"][i][k] * X[k] for k in range(3)) + pose["t"][i] for i in range(3)]
+        if q[2] <= 1e-6:
+            return None
+        fixed.append(((pose["focal"] * q[0] / q[2] + W / 2) / W, (pose["focal"] * q[1] / q[2] + H / 2) / H))
+    return [fixed[CORNER_CELLS.index(local_to_canon(c // 3, c % 3, rot))] for c in CORNER_CELLS]
+
+
+def track_at(track, f, nodes=None, size=None):
+    """Corners and occluded stickers of a track at frame f, or None if the face is not labeled there.
+    With pose nodes (labels.json "pose" with "interpolation": "pose"), frames between two keyframes that both have a
+    pose follow the interpolated pose, blended with the keyframes' offsets from it, as in the annotator."""
     ks = track["keyframes"]
     prev = None
     for i, k in enumerate(ks):
@@ -101,6 +200,12 @@ def track_at(track, f):
     b = ks[prev + 1]
     u = (f - a["f"]) / (b["f"] - a["f"])
     corners = [[p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u] for p, q in zip(a["corners"], b["corners"])]
+    by_f = {n["f"]: n for n in nodes or []}
+    if a["f"] in by_f and b["f"] in by_f:
+        ip = interp_pose(nodes, f)
+        pf, pa, pb = (project_face(x, track["face"], track["rot"], size) if x else None for x in (ip, by_f[a["f"]], by_f[b["f"]]))
+        if pf and pa and pb:
+            corners = [[pf[n][d] + (a["corners"][n][d] - pa[n][d]) * (1 - u) + (b["corners"][n][d] - pb[n][d]) * u for d in (0, 1)] for n in range(4)]
     # interpolated frames count as reviewed only if both keyframes around them were
     return corners, a["occluded"], False, is_reviewed(a) and is_reviewed(b)
 
@@ -129,6 +234,8 @@ def expand(rec_dir):
     frames_file = rec_dir / "frames.json"
     times = json.loads(frames_file.read_text())["timestamps_us"] if frames_file.exists() else None
     state = labels["cube"]["state"]
+    size = video_size(rec_dir)
+    nodes = pose_nodes(labels, size) if (labels.get("pose") or {}).get("interpolation") == "pose" else []
     out = {}
     for t in labels.get("tracks", []):
         ks = t["keyframes"]
@@ -136,7 +243,7 @@ def expand(rec_dir):
             continue
         colors = face_stickers(state, t["face"], t["rot"])
         for f in range(ks[0]["f"], ks[-1]["f"] + 1):
-            at = track_at(t, f)
+            at = track_at(t, f, nodes, size)
             if not at:
                 continue
             corners, occluded, is_key, reviewed = at
