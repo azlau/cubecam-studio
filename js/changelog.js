@@ -3,6 +3,9 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 42, date: '2026-12-06', title: 'Download labels in a dataset folder', items: [
+    '<b>Details → Recording</b> now has <b>Download labels</b> with a dataset folder too, and says where the labels file is saved.',
+  ] },
   { id: 41, date: '2026-12-06', title: 'Test frames at hand', items: [
     'Once test frames are suggested (Details → Cube tracking test), a bar under the video shows your progress and steps through them, whatever tab is open: <b>J</b> goes to the next test frame not labeled yet, and <b>Test cube tracking</b> is right there. The test frames are marked on the timeline (green once labeled). <b>Skip this frame</b> leaves out a frame where a layer is turning.',
   ] },
