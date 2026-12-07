@@ -4,7 +4,7 @@ import { store, LABELS_FORMAT } from './store.js';
 import { FACES, COLORS, COLOR_KEYS, FACE_NAMES, faceStickers, setFaceFromLocal, localToCanon, validate, solved, centersOnly, applyAlg, invertAlg, remapAlg, orientationText, DEFAULT_ORIENTATION, rgb2lab, dE, REF_LAB } from './cube.js';
 import { orientPicker } from './orient-ui.js';
 import { detectFaces } from './detect.js';
-import { detectAll, cubeTracker } from './cubefit.js';
+import { detectAll, cubeTracker, TRACKER_VERSION } from './cubefit.js';
 import { FrameSource } from './framesrc.js';
 import { calibrate, faceEvidence, defaultModel, loadModel, saveModel, toLin, best as bestColor } from './colors.js';
 import { followFace, smoothPath } from './trackrun.js';
@@ -1631,8 +1631,8 @@ async function runColorCube(dir, { preview = false } = {}) {
 // Preview tracking (W): the color cube tracker over the whole video, kept next to the labels instead of written into
 // them. The overlay draws what B's labels would show on each frame (green), the timeline marks where the cube was
 // followed, and on frames with faces labeled by hand the pill gives the error against them. Apply adds the result as
-// unreviewed keyframes, exactly as B (existing keyframes stay; Ctrl+Z removes them); Discard drops it. It lives in
-// memory only (until the recording is closed).
+// unreviewed keyframes, exactly as B (existing keyframes stay; Ctrl+Z removes them); Discard drops it. It is kept in
+// this browser (localStorage), not in the recording's folder.
 function runPreview() {
   if (!A || A.trk) return;
   if (/\?/.test(stateAt(A.cur))) return toast('Preview tracking finds the cube by its colors: enter the cube state (and its moves) first (Cube tab).');
@@ -1642,7 +1642,7 @@ function finishPreview(trk) {
   const lab = trk.labels;
   if (!lab?.segments.length) { renderSide(); requestRender(); return toast(`Could not find the cube by its colors${trk.reason === 'stopped' ? ' (stopped)' : ''}. Check the cube state and its moves.`); }
   const followed = lab.stretches.reduce((n, [a, b]) => n + b - a + 1, 0);
-  A.preview = { labels: lab, path: trk.path, reason: trk.reason, show: true, mine: true, followed, created: Date.now() };
+  A.preview = { labels: lab, path: trk.path, reason: trk.reason, show: true, mine: true, followed, created: Date.now(), tv: TRACKER_VERSION };
   savePreview(A); renderSide(); drawTimeline(); requestRender();
   toast(`Preview ready${trk.reason === 'stopped' ? ' (stopped early)' : ''}: the cube was followed on ${followed} of ${A.frames.length} frames in ${lab.stretches.length} stretch${lab.stretches.length === 1 ? '' : 'es'} (green). Label as usual; the bar under the video compares it with your faces and steps to frames worth labeling. Your labels are unchanged.`, 'ok');
 }
@@ -1653,7 +1653,7 @@ function savePreview(a) {
   try {
     if (!pv) return localStorage.removeItem(previewKey(a));
     const path = pv.path.map(p => [p.f, r(p.pose.R, 1e5), r(p.pose.t, 1e4), r(p.pose.focal, 10), Object.fromEntries(Object.entries(p.faces || {}).map(([k, c]) => [k, c.map(([x, y]) => [r(x, 1e4), r(y, 1e4)])]))]);
-    localStorage.setItem(previewKey(a), JSON.stringify({ v: 1, created: pv.created, reason: pv.reason, path }));
+    localStorage.setItem(previewKey(a), JSON.stringify({ v: 1, tv: pv.tv, created: pv.created, reason: pv.reason, path }));
   } catch { /* storage full or off: the preview stays in memory */ }
 }
 function loadPreview(a) {
@@ -1661,7 +1661,7 @@ function loadPreview(a) {
     const o = JSON.parse(localStorage.getItem(previewKey(a)) || 'null'); if (o?.v !== 1 || !o.path.length) return;
     const path = o.path.map(([f, R, t, focal, faces]) => ({ f, pose: { R, t, focal }, faces })), { W, H } = vidSize(a);
     const lab = trackedLabels(path, { fps: a.meta.video?.fps_nominal || 30, W, H }); if (!lab.segments.length) return;
-    a.preview = { labels: lab, path, reason: o.reason, show: false, mine: true, followed: lab.stretches.reduce((n, [x, y]) => n + y - x + 1, 0), created: o.created };
+    a.preview = { labels: lab, path, reason: o.reason, show: false, mine: true, followed: lab.stretches.reduce((n, [x, y]) => n + y - x + 1, 0), created: o.created, tv: o.tv || 1 };
   } catch { a.preview = null; }
 }
 // the next frame (dir 1) or previous (-1) after this one where the preview does not follow the cube ('lost'), or where it
@@ -1708,7 +1708,7 @@ function previewSection() {
     <div class="det-row"><button class="btn sm" data-act="preview" ${st ? '' : 'disabled'} title="Track the cube by its colors over the whole video, as a preview (W)">Preview tracking <kbd>W</kbd></button></div></div>`;
   const lab = pv.labels, n = lab.keyframes ?? lab.segments.reduce((m, sg) => m + sg.keys.length, 0);
   return `<div class="sec" id="previewSec"><h3>Preview tracking <label class="switch" style="float:right" title="Show the preview (W)"><input type="checkbox" data-act="previewShow" ${pv.show ? 'checked' : ''}><span></span>Show</label></h3>
-    <p class="sm" style="margin:0 0 6px">Followed on <b>${pv.followed}</b> of ${A.frames.length} frames in ${lab.stretches.length} stretch${lab.stretches.length === 1 ? '' : 'es'} (green on the timeline).${pv.reason === 'stopped' ? ' Stopped early.' : ''} Made ${fmtDate(pv.created)}, kept in this browser. Keep labeling as usual: the bar under the video compares it with your faces and steps to the frames where it is lost or off. Applying it adds ${n} keyframes.</p>
+    <p class="sm" style="margin:0 0 6px">Followed on <b>${pv.followed}</b> of ${A.frames.length} frames in ${lab.stretches.length} stretch${lab.stretches.length === 1 ? '' : 'es'} (green on the timeline).${pv.reason === 'stopped' ? ' Stopped early.' : ''} Made ${fmtDate(pv.created)}, kept in this browser.${pv.tv !== TRACKER_VERSION ? ' <b class="ib-warn">Made by an older version of the tracker: Run again to see the current one.</b>' : ''} Keep labeling as usual: the bar under the video compares it with your faces and steps to the frames where it is lost or off. Applying it adds ${n} keyframes.</p>
     <div class="det-row" style="margin-top:6px"><button class="btn sm" data-act="previewApply" title="Add the preview as unreviewed keyframes, as B does (existing keyframes stay; Ctrl+Z removes them)">Apply to labels</button><button class="btn sm" data-act="preview" title="Run the preview again (W runs it when there is none)">Run again</button><button class="btn sm" data-act="previewDiscard" title="Drop the preview (your labels are not changed)">Discard</button></div></div>`;
 }
 // The frames that get keyframes in one tracked stretch (sorted by frame): where the 3D interpolation needs them to stay
@@ -2085,7 +2085,7 @@ function renderInfoBar(pvOn) {
     html = `<b>Corner view</b>${at ? ` · ${FACE_NAMES[t.face]} face · ${at.key ? 'keyframe' : 'interpolated'}` : ''} · click or drag in a corner tile to place it · <kbd>I</kbd> ${quadInner ? 'hides' : 'shows'} grid crossings · <kbd>O</kbd> ${quadOthers ? 'hides' : 'shows'} other faces · <kbd>Q</kbd> returns`; }
   else if (pvOn) {
     const pf = previewFaces(), vs = previewVsMine(), cls = v => v == null || v > 0.5 ? 'ib-bad' : v > 0.3 ? 'ib-warn' : 'ib-ok';
-    html = `<span class="ib-pv">Preview</span> ${pf.length ? `${pf.map(q => q.face).join(' ')}${pf[0].key ? ' ◆' : ''}` : '<span class="ib-bad">cube not followed here</span>'}
+    html = `<span class="ib-pv">Preview</span>${A.preview.tv !== TRACKER_VERSION ? ' <button class="btn sm" data-ib="rerun" title="This preview was made by an older version of the tracker: track again with the current one">Old tracker: run again</button>' : ''} ${pf.length ? `${pf.map(q => q.face).join(' ')}${pf[0].key ? ' ◆' : ''}` : '<span class="ib-bad">cube not followed here</span>'}
       ${vs.length ? ` · vs your labels: ${vs.map(v => `<b class="${cls(v.st)}">${v.face} ${v.st == null ? 'not shown' : v.st.toFixed(2) + ' st'}</b>`).join(', ')}` : ''}
       <div class="spacer"></div>
       ${A.suggested?.f === A.cur && !truthAt(A.cur).length ? '<button class="btn sm" data-ib="skipSg" title="Do not suggest this frame again">Skip</button>' : ''}
@@ -2101,6 +2101,7 @@ function renderInfoBar(pvOn) {
 $('#infoBar').addEventListener('click', e => {
   const b = e.target.closest('button[data-ib]'); if (!b || !A?.preview) return;
   if (b.dataset.ib === 'next') return nextToLabel();
+  if (b.dataset.ib === 'rerun') return runPreview();
   if (b.dataset.ib === 'skipSg') return skipSuggested();
   const dir = e.shiftKey ? -1 : 1, f = previewNext(b.dataset.ib, dir);
   if (f == null) return toast(b.dataset.ib === 'lost' ? 'The preview follows the cube on every frame that way.' : 'No labeled face that way with an error over 0.3 sticker (or not shown).');

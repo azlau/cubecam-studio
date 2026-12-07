@@ -7,6 +7,7 @@ export const CHANGES = [
     'Track cube by colors (B), Preview tracking and the cube tracking test now also go back over the video and keep, on each frame, the pose that fits the colors better, so a wrong turn one way is fixed by the other. They take about twice as long.',
     'B finds the cube by its colors alone when the tile gaps are hard to see (stickerless cubes), weighs brightness less than hue (the top of the cube is usually brighter than its sides), and checks every few frames whether the cube has turned onto another side. On your two recordings: faces found 69% → 97% and 86% → 98%; outlines close enough to read the colors 64% → 88% and 87% → 97%.',
     'While you place the 4th corner of a new face (N), its 3×3 grid follows the pointer, so you can see whether the stickers line up before clicking. <b>I</b> hides or shows it.',
+    'A saved preview (it is kept in this browser, per recording, not in the recording folder) made by an older version of the tracker is marked as such, with a button to run it again: the outlines you see are then the current tracker\'s.',
     'The Faces tab flags frames where two opposite faces are labeled (U and D, R and L, F and B), which cannot both be in view: one is the wrong face. The button goes to the frame.',
   ] },
   { id: 50, date: '2026-12-07', title: 'Where the files are', items: [

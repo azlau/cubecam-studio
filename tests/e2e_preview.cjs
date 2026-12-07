@@ -65,7 +65,15 @@ const URL0 = 'http://127.0.0.1:8765/';
   await p.click('dialog.demo-dlg [data-demo=clip]'); await p.waitForFunction(() => window.__ann && document.querySelector('#annVideo').readyState >= 2, null, { timeout: 20000 });
   check(await p.evaluate(() => window.__ann.preview && !window.__ann.preview.show && window.__ann.preview.followed > 300), 'after a reload the preview is still there, hidden');
   await p.keyboard.press('w'); await p.waitForTimeout(200);
+  check(!(await p.isVisible('#infoBar [data-ib=rerun]')), 'a preview from the current tracker is not marked old');
+  // one saved by an older tracker (no version) is marked, with a button to run it again
+  await p.evaluate(() => { const k = 'cubecam.preview.demo.' + window.__ann.meta.demo, o = JSON.parse(localStorage.getItem(k)); delete o.tv; localStorage.setItem(k, JSON.stringify(o)); });
+  await p.goto(URL0 + '?try&demo'); await p.waitForSelector('dialog.demo-dlg[open]');
+  await p.click('dialog.demo-dlg [data-demo=clip]'); await p.waitForFunction(() => window.__ann?.preview && document.querySelector('#annVideo').readyState >= 2, null, { timeout: 20000 });
+  await p.keyboard.press('w'); await p.waitForTimeout(200);
+  check(await p.isVisible('#infoBar [data-ib=rerun]'), 'a preview saved by an older tracker is marked, with Run again');
   await p.click('.ann-side .tabs button[data-tab="faces"]'); await p.waitForTimeout(200);
+  check(/older version of the tracker/.test(await p.textContent('#previewSec')), 'and the Faces tab says so');
   await p.click('#previewSec [data-act=previewDiscard]'); await p.waitForTimeout(300);
   check(await p.evaluate(() => !window.__ann.preview && !localStorage.getItem('cubecam.preview.demo.' + window.__ann.meta.demo)) && await p.isVisible('#previewSec [data-act=preview]'), 'Discard drops the preview (also from the browser)');
   // two opposite faces labeled on one frame: flagged in the Faces tab, with a button to the frame
