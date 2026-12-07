@@ -3,6 +3,11 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 59, date: '2026-12-08', title: 'Points: the cube\'s corners and groove crossings, also mid-turn', items: [
+    '<b>Points</b> (O, or the button next to New face): where the cube pose is known on the frame, a dot sits on each corner of the cube and each groove crossing and groove end you can see. Drag the ones that are off; <b>Enter</b> says the rest are right. No face to name: each dot knows where on the cube it is.',
+    'During a turn, pick the layer that turns in the bar (U D L R F B M E S) and drag one of its points: the layer turns with it. Then fix single points. J goes to the middle of the next move without points.',
+    'Parts of faces are gone from New face (Points does turns better); parts you made are kept and still shown.',
+  ] },
   { id: 58, date: '2026-12-08', title: 'One face in view: tilt from the frames around', items: [
     'When one face fills the view, its outline barely tells which way the cube is tipped. Preview tracking now takes the tilt from nearby frames where two faces were seen well, so the thin faces beside the big one land on the right side more often.',
     'Previews made before this are marked as made by an older tracker: Run again to see the new one.',
