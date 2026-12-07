@@ -3,6 +3,10 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 55, date: '2026-12-07', title: 'Stop on a phone', items: [
+    'While Preview tracking, B or T runs, the bar under the video has a <b>Stop</b> button (on a phone or tablet there is no Esc). New face (N) has <b>Cancel</b> and Fit cube has <b>Done</b> there too.',
+    'The bar says what the tracker is doing in fewer words: which way, which of the two passes, and the frame (the count of frames followed is gone).',
+  ] },
   { id: 54, date: '2026-12-07', title: 'The tracker learns the background', items: [
     'Preview tracking and B learn what is behind the cube: on the way back over the video, each pixel is compared with what is usually there when the cube is not (the table, the wall, where your hands usually are), so those colors are not taken for stickers. This helps most where one face fills the view and the next one is seen nearly edge-on: on your recordings, those faces within half a sticker went from 31% to 41%.',
     'Previews made before this are marked as made by an older tracker: Run again to see the new one.',

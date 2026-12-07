@@ -33,9 +33,9 @@ export function initAnnotator(o) {
   ['pointerdown', 'wheel'].forEach(ev => view.addEventListener(ev, activity, { capture: true, passive: true }));
   view.addEventListener('pointermove', e => { if (e.buttons) activity(); }, { capture: true, passive: true });
   document.addEventListener('keydown', () => { if (A && !view.hidden) activity(); }, true);
-  // while the tracker runs, clicks and wheel steps do nothing (except the Track button, which stops it)
+  // while the tracker runs, clicks and wheel steps do nothing (except the Track button and the bar's Stop, which stop it)
   ['pointerdown', 'click', 'dblclick', 'wheel'].forEach(ev => view.addEventListener(ev, e => {
-    if (A?.trk && !e.target.closest('#tTrack, #annBack')) { e.stopPropagation(); if (ev !== 'wheel') e.preventDefault(); }
+    if (A?.trk && !e.target.closest('#tTrack, #annBack, [data-pact=stop]')) { e.stopPropagation(); if (ev !== 'wheel') e.preventDefault(); }
   }, { capture: true }));
   $('#annBack').onclick = () => opts.onClose?.();
   $('#annHelp').onclick = showHelp;
@@ -1070,15 +1070,23 @@ function render() {
   const np = props()?.length || 0;
   mp.hidden = A.mode !== 'new' && !np;
   mp.classList.remove('bottom');
-  if (A.cube && !A.trk) { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `Fit cube · drag a corner square onto the real corner, or inside the cube to move it · frame ${A.cur} · M or Esc ends`; }
-  if (A.trk?.kind === 'cube') { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `${A.trk.preview ? 'Preview: tracking' : 'Tracking'} the cube ${A.trk.pass ? 'back again (to check)' : A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur} · ${Math.max(0, A.trk.path.length - 1)} frames · ${A.trk.path.at(-1)?.faces?.join(', ') || ''} · Esc stops (keeps what was tracked)`; }
-  else if (A.trk) { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `Tracking ${FACE_NAMES[A.trk.t.face]} face ${A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur} · ${Math.max(0, A.trk.path.length - 1)} frames · Esc stops`; }
-  else if (A.mode === 'new') mp.textContent = `Click the 4 corners of one face, going around it (${A.pending.length}/4)${A.pending.length === 3 ? ` · I ${newGrid ? 'hides' : 'shows'} the grid` : ''} · Esc cancels`;
-  else if (np) { // buttons too, for touch screens without Enter and Esc
-    const html = `${np} face${np > 1 ? 's' : ''} found<span class="pill-hint"> · tap one to accept</span> <button class="btn sm primary" data-pact="all">${np > 1 ? 'Accept all' : 'Accept'}</button> <button class="btn sm" data-pact="none">Dismiss</button>`;
-    if (mp.dataset.html !== html) { mp.innerHTML = html; mp.dataset.html = html; }
+  // each mode with a button to leave it (touch screens have no Esc); the keys are mentioned where there is a keyboard
+  // (the text changes on every frame while tracking; the buttons stay the same elements, so a tap on them always lands)
+  const pill = (txt, btns = '') => {
+    mp.hidden = false;
+    if (mp.dataset.btns !== btns || !mp.firstElementChild) { mp.innerHTML = `<span class="ib-txt"></span>${btns}`; mp.dataset.btns = btns; mp.dataset.txt = ''; }
+    if (mp.dataset.txt !== txt) { mp.firstElementChild.innerHTML = txt; mp.dataset.txt = txt; }
+  };
+  const key = k => `<span class="pill-hint"> (${k})</span>`;
+  if (A.trk?.kind === 'cube') {
+    const t = A.trk, way = t.pass ? 'back again, to check' : t.dir > 0 ? 'forward' : 'backward', both = t.colors && COLOR_BOTH ? ` (pass ${t.pass ? 2 : 1}/2)` : '';
+    pill(`${t.preview ? 'Preview' : 'Tracking the cube'}: ${way}${both} · frame ${A.cur}/${A.frames.length - 1}`, `<button class="btn sm" data-pact="stop" title="Stop tracking${t.preview ? '' : ', keeping what was tracked'} (Esc)">Stop</button>${key('Esc')}`);
   }
-  if (!np || A.mode === 'new' || A.trk || A.cube) delete mp.dataset.html;
+  else if (A.trk) pill(`Tracking the ${FACE_NAMES[A.trk.t.face]} face ${A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur}`, `<button class="btn sm" data-pact="stop" title="Stop tracking (Esc)">Stop</button>${key('Esc')}`);
+  else if (A.cube) pill(`Fit cube · drag a corner square onto the real corner, or inside the cube to move it`, `<button class="btn sm" data-pact="cubeDone" title="Finish fitting the cube (M or Esc)">Done</button>${key('M')}`);
+  else if (A.mode === 'new') pill(`Tap or click the 4 corners of one face, going around it (${A.pending.length}/4)${A.pending.length === 3 ? `<span class="pill-hint"> · I ${newGrid ? 'hides' : 'shows'} the grid</span>` : ''}`, `<button class="btn sm" data-pact="cancelNew" title="Cancel the new face (Esc)">Cancel</button>${key('Esc')}`);
+  else if (np) pill(`${np} face${np > 1 ? 's' : ''} found<span class="pill-hint"> · tap one to accept</span>`, `<button class="btn sm primary" data-pact="all">${np > 1 ? 'Accept all' : 'Accept'}</button> <button class="btn sm" data-pact="none">Dismiss</button>`);
+  else { delete mp.dataset.btns; delete mp.dataset.txt; }
   renderInfoBar(pvOn); $('#ibMain').hidden = !mp.hidden; // (a mode's message takes the bar's place)
   draw3D();
 }
@@ -2071,7 +2079,8 @@ $('#infoBar').addEventListener('click', e => {
 });
 $('#infoBar').addEventListener('change', e => { if (e.target.dataset.ib === 'mine') previewMine(); });
 $('#modePill').addEventListener('click', e => {
-  const b = e.target.closest('[data-pact]'); if (!b || !A) return; if (b.dataset.pact === 'all') accept(props()); else dismissProps(); });
+  const b = e.target.closest('[data-pact]'); if (!b || !A) return; const k = b.dataset.pact;
+  if (k === 'stop') stopTrack(); else if (k === 'cubeDone') toggleCube(); else if (k === 'cancelNew') cancelNew(); else if (k === 'all') accept(props()); else dismissProps(); });
 function toggleAuto(on = !autoAccept) {
   autoAccept = on; prefs.set('autoAccept', on);
   toast(on ? 'Confident detections will be added without a click (marked not reviewed).' : 'Detected faces wait for your click.'); renderSide();

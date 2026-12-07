@@ -195,7 +195,7 @@ main { overflow: hidden; overflow: clip; position: relative; min-height: 0; } /*
 /* one line, always there (the video above never changes size); what does not fit is cut with … */
 .infobar { display: flex; align-items: center; gap: 6px; padding: 0 10px 0 12px; border-top: 1px solid var(--line); background: var(--surface); font-size: 13px; flex: none; flex-wrap: nowrap; white-space: nowrap; height: 36px; overflow: hidden; }
 /* modes (new face, fit cube, tracking, faces found) take the bar's place: they never cover the video */
-.infobar .mode-pill { position: static; transform: none; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; background: none; border: 0; border-left: 3px solid var(--acc); border-radius: 0; padding: 0 0 0 10px; pointer-events: auto; font-weight: 550; display: flex; align-items: center; gap: 6px; }
+.infobar .mode-pill, .infobar .mode-pill:has(.btn) { position: static; padding: 0 0 0 10px; white-space: nowrap; transform: none; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; background: none; border: 0; border-left: 3px solid var(--acc); border-radius: 0; padding: 0 0 0 10px; pointer-events: auto; font-weight: 550; display: flex; align-items: center; gap: 6px; }
 .infobar .mode-pill[hidden], .infobar .ib-main[hidden] { display: none; }
 .infobar .ib-main { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; }
 .infobar .ib-txt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -415,3 +415,6 @@ details.more > summary h3::before { content: '▸'; color: var(--mut); font-size
 details.more[open] > summary h3::before { transform: rotate(90deg); }
 details.more .sub { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
 details.more .sub > h4 { margin: 0 0 6px; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+
+/* no keyboard (phones, tablets): the bar's buttons only, no key hints */
+@media (hover: none) { .pill-hint { display: none; } }

@@ -38,9 +38,25 @@ const URL0 = 'http://127.0.0.1:8765/';
   const before = await p.evaluate(() => JSON.stringify(window.__ann.labels));
   const nk = () => p.evaluate(() => window.__ann.labels.tracks.reduce((n, t) => n + t.keyframes.length, 0));
   const k0 = await nk();
+  // on a touch screen there is no Esc: the bar has a Stop button (it stays the same element while the frame number changes)
   await p.keyboard.press('w');
   await p.waitForFunction(() => window.__ann.trk?.preview, null, { timeout: 10000 });
-  check(/Preview: tracking the cube/.test(await p.textContent('#modePill')), 'W starts the preview run (the pill says so)');
+  await p.waitForTimeout(800);
+  const stopTxt = (await p.textContent('#modePill')).replace(/\s+/g, ' ');
+  check(/^Preview: forward \(pass 1\/2\) · frame \d+\/479/.test(stopTxt.trim()) && !/ frames ·/.test(stopTxt), `the bar says what the preview is doing ("${stopTxt.trim().slice(0, 70)}")`);
+  const btn0 = await p.$('#modePill [data-pact=stop]'); await p.waitForTimeout(300);
+  check(await btn0.evaluate(b => b.isConnected), 'the Stop button stays while the frames go by');
+  await btn0.click();
+  await p.waitForFunction(() => !window.__ann.trk, null, { timeout: 20000 }).catch(() => {});
+  check(await p.evaluate(() => !window.__ann.trk && (!window.__ann.preview || window.__ann.preview.reason === 'stopped')), 'Stop ends the preview run');
+  await p.evaluate(() => { window.__ann.preview = null; });
+  // N, then Cancel in the bar (no Esc on a phone)
+  await p.locator('#annStage').hover(); await p.keyboard.press('n'); await p.waitForTimeout(200);
+  await p.click('#modePill [data-pact=cancelNew]'); await p.waitForTimeout(200);
+  check(await p.evaluate(() => window.__ann.mode !== 'new'), 'Cancel in the bar leaves New face');
+  await p.keyboard.press('w');
+  await p.waitForFunction(() => window.__ann.trk?.preview, null, { timeout: 10000 });
+  check(/^Preview: /.test((await p.textContent('#modePill')).trim()), 'W starts the preview run (the bar says so)');
   await p.waitForFunction(() => window.__ann.preview && !window.__ann.trk, null, { timeout: 300000 });
   const pv = await p.evaluate(() => ({ n: window.__ann.preview.followed, st: window.__ann.preview.labels.stretches, show: window.__ann.preview.show, mine: window.__ann.preview.mine }));
   check(pv.n > 300 && pv.show && pv.mine, `the preview covers most of the clip (${pv.n} frames, ${pv.st.length} stretches), shown with your labels`);
