@@ -553,7 +553,7 @@ export function lockPose(pose, ev, state) {
   }
   return best;
 }
-export let TRACK = { minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true, recheck: 10, recheckBelow: 0.65, recheckTurns: [0.6, 1.0], recheckMargin: 0.3, gridPose: true, gridFacing: 0.1, reacq: true, reacqEvery: Infinity, reacqMargin: 0.03 };
+export let TRACK = { minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true, recheck: 10, recheckBelow: 0.65, recheckTurns: [0.6, 1.0], recheckMargin: 0.3, gridPose: true, gridFacing: 0.1, reacq: true, reacqEvery: Infinity, reacqMargin: 0.03, thin: false, thinDom: 0.6, thinOther: 0.4, thinFacing: 0.05, thinRamp: 0.25, thinMargin: 0.05, thinGrid: 0.03 };
 // R and R turned by each of TRACK.turns (radians) either way about each camera axis
 const turnsOf = (R, big = false) => [R, ...[0, 1, 2].flatMap(k => (big ? [...TRACK.turns, ...TRACK.bigTurns] : TRACK.turns).flatMap(a => [a, -a].map(sg => mm(rodrigues([0, 1, 2].map(j => j === k ? sg : 0)), R))))];
 export const setTrack = o => { TRACK = { ...TRACK, ...o }; };
@@ -584,6 +584,35 @@ function onGrooves(r, rgba, w, h, state, cx, cy) {
   const p2 = { R: fp.R, t: fp.t, focal: r.pose.focal }, m = alignScore(p2, r.M, state, cx, cy, { read: true });
   if (!(m.match >= TRACK.minMatch)) return { ...r, gridErr: g.err };
   return { ...r, ...m, pose: p2, gridErr: gridCheck(p2, rgba, w, h, cx, cy).err };
+}
+// One face seen nearly face-on hardly says which way the cube is tipped: the thin faces beside it can be on either
+// side, and the color score (which leaves out faces seen steeper than ALIGN.minFacing) barely tells. With one face
+// dominant, the cube is also tried tipped toward each of the other 3 sides by the same angle (the dominant face kept
+// where it is), each aligned; a score that counts thin faces too picks the side (and the grooves must not object).
+const thinScore = (p, M, state, cx, cy) => { const a = ALIGN; ALIGN = { ...a, minFacing: TRACK.thinFacing, rampW: TRACK.thinRamp }; try { return alignScore(p, M, state, cx, cy).score; } finally { ALIGN = a; } };
+function thinSides(r, rgba, w, h, state, cx, cy) {
+  const p = r.pose, fc = FACES.split('').map(f => [f, facing(p, f)]).sort((a, b) => b[1] - a[1]);
+  if (fc[0][1] < TRACK.thinDom || fc[1][1] > TRACK.thinOther) return r;
+  const nf = faceNormal(fc[0][0]), n = mv(p.R, nf), c0 = mv(p.R, nf.map(x => x * 0.5)), c = [0, 1, 2].map(k => c0[k] + p.t[k]);
+  const L = Math.hypot(...c), v = c.map(x => x / L), nv = dot(n, v), perp = n.map((x, k) => x - nv * v[k]), pl = Math.hypot(...perp);
+  if (pl < 0.05) return r;
+  const base = thinScore(p, r.M, state, cx, cy);
+  let best = null;
+  for (const phi of [Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    const Rv = rodrigues(v.map(x => x * phi)), np = mv(Rv, perp), n2 = n.map((x, k) => nv * v[k] + np[k]);
+    const ax = [n[1] * n2[2] - n[2] * n2[1], n[2] * n2[0] - n[0] * n2[2], n[0] * n2[1] - n[1] * n2[0]], s = Math.hypot(...ax), ang = Math.atan2(s, dot(n, n2));
+    const Q = s < 1e-9 ? rodrigues(v.map(x => x * Math.PI)) : rodrigues(ax.map(x => x / s * ang));
+    const tq = mv(Q, p.t.map((x, k) => x - c[k])).map((x, k) => x + c[k]);
+    const a = alignPose({ ...p, R: mm(Q, p.R), t: tq }, r.M, state, cx, cy), ts = thinScore(a.pose, r.M, state, cx, cy);
+    if (!best || ts > best.ts) best = { pose: a.pose, ts };
+  }
+  if (TRACK.thinDebug) TRACK.thinDebug({ dom: fc[0], base, best: best.ts });
+  if (TRACK.thinLog) console.log('THIN', fc[0][0], fc[0][1].toFixed(2), 'base', base.toFixed(2), 'best', best.ts.toFixed(2), 'grid', r.gridErr?.toFixed?.(3), gridCheck(best.pose, rgba, w, h, cx, cy).err?.toFixed?.(3), 'match', alignScore(best.pose, r.M, state, cx, cy, { read: true }).match.toFixed(2), r.match.toFixed(2));
+  if (!(best.ts > base + TRACK.thinMargin)) return r;
+  const m = alignScore(best.pose, r.M, state, cx, cy, { read: true }); if (!(m.match >= TRACK.minMatch)) return r;
+  const g = gridCheck(best.pose, rgba, w, h, cx, cy).err;
+  if (r.gridErr != null && g != null && g > r.gridErr + TRACK.thinGrid) return r;
+  return { ...r, ...m, pose: best.pose, gridErr: g, flipped: true };
 }
 // faces in detectFaces form from an aligned pose (alignScore's faces): a face is given where it faces the camera and
 // its cells show their colors on average; its cells are the state's colors where they show, else null
@@ -652,21 +681,22 @@ export function trackerOpts({ plateFrom, ...o }) {
   catch { return o; } // (frames already handed to a worker that then failed: no picture)
 }
 export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
-  let pose = null, prev = null, weak = 0, sinceTry = Infinity, sinceCheck = 0, sinceAcq = 0, R = refs ? [...KEYS].map(k => refs[k]) : REFS0;
+  let pose = null, shown = null, prev = null, weak = 0, sinceTry = Infinity, sinceCheck = 0, sinceAcq = 0, R = refs ? [...KEYS].map(k => refs[k]) : REFS0;
   const predict = () => {
     if (!prev) return pose;
     const dR = mm(pose.R, tr3(prev.R));
     return { ...pose, R: mm(dR, pose.R), t: pose.t.map((v, k) => v + (v - prev.t[k])) };
   };
-  const accept = (r, rgba, w, h, state, cx, cy) => {
+  const accept = (r, rgba, w, h, state, cx, cy, ro = r) => { // colors learned at the tracked pose r; faces of the shown one ro
     const m = measureColors(rgba, w, h, r.pose, state, cx, cy, R);
     R = R.map((v, k) => v.map((x, i) => x + ALIGN.learn * (m[k][i] - x)));
-    return alignedFaces(r.pose, r.faces, state, cx, cy, r.M, { rgba, w, h });
+    return alignedFaces(ro.pose, ro.faces, state, cx, cy, ro.M, { rgba, w, h });
   };
   return {
-    get pose() { return pose; },
+    get pose() { return shown || pose; }, // (the pose shown on the last frame; tracking goes on from its own)
     get colors() { return Object.fromEntries([...KEYS].map((k, i) => [k, R[i]])); },
-    reset() { pose = prev = null; weak = 0; sinceTry = Infinity; },
+    seed(p) { pose = p; prev = shown = null; weak = 0; sinceTry = Infinity; }, // (tests: track on from this pose)
+    reset() { pose = prev = shown = null; weak = 0; sinceTry = Infinity; },
     step(rgba, w, h, opts = {}) { PLATE.cur = plate; try { return this.step0(rgba, w, h, opts); } finally { PLATE.cur = null; } }, // (colorMaps reads the plate while this frame is fitted)
     // the cube found from scratch on this frame: a whole-cube fit, locked to the state by the colors, then aligned
     acquire(rgba, w, h, state, cx, cy) {
@@ -744,16 +774,18 @@ export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
         }
         if (r && r.match >= TRACK.minMatch) {
           prev = pose; pose = r.pose; weak = 0;
-          return { status: 'tracked', score: r.score, match: r.match, faces: accept(r, rgba, w, h, state, cx, cy) };
+          // what is shown may be tipped the other way (thinSides); the tracker goes on from its own pose
+          const ro = r.M && TRACK.thin ? thinSides(r, rgba, w, h, state, cx, cy) : r; shown = ro.pose;
+          return { status: 'tracked', score: ro.score, match: ro.match, flipped: !!ro.flipped, faces: accept(r, rgba, w, h, state, cx, cy, ro) };
         }
-        weak++; prev = null;
+        weak++; prev = null; shown = null;
         if (weak < TRACK.lostAfter || sinceTry < TRACK.retryEvery) return { status: 'weak', match: r?.match, faces: [] };
       } else if (sinceTry < TRACK.retryEvery) return { status: 'lost', faces: [] };
       // (re)acquire: a whole-cube fit, locked to the state by the colors, then aligned
       sinceTry = 0; sinceAcq = 0;
       const r = this.acquire(rgba, w, h, state, cx, cy);
       if (!r || r.match < TRACK.lockMatch) return { status: pose ? 'weak' : 'lost', match: r?.match, faces: [] };
-      pose = r.pose; prev = null; weak = 0;
+      pose = r.pose; shown = null; prev = null; weak = 0;
       return { status: 'acquired', score: r.score, match: r.match, faces: accept(r, rgba, w, h, state, cx, cy) };
     },
   };

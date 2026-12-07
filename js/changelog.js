@@ -3,6 +3,11 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 67, date: '2026-12-08', title: 'Cube state in sections; parts on their face\'s row', items: [
+    'The Cube state tab now sets the state of the <b>section</b> the current frame is in (named at the top): Set solved, Centers only, a scramble and the net change only those frames. <b>New section from here</b> gives the frames from this one on a state of their own; <b>Turns not marked from here</b> is one where only the centers count (it replaces First turn starts here). Sections are listed in the tab and marked on the Moves row.',
+    'A part of a face can have any face (1–6), not only when its centre is in it; <b>R</b> now also offers “centre not in this part”. A part with a face shows on that face\'s row of the timeline; the Parts row shows the ones without a face.',
+    'The Faces tab lists every part (frame, shape, face) to review: click one to go there.',
+  ] },
   { id: 66, date: '2026-12-08', title: 'Turns you don\'t mark', items: [
     'For a solve you label for its faces only: enter the scramble as before (Cube tab), go to the frame where the first turn starts and press <b>First turn starts here</b> (Cube tab, <b>Turns not marked</b>). The colors hold up to there; after it only the centers count, so nothing is drawn or checked wrong, and you never need to mark when turns happen. The Moves row shows the stretch hatched.',
     'Label faces (N) and parts of faces as usual after it: corners are enough, and a part needs no face. Preview tracking follows the cube up to the first turn.',

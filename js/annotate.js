@@ -97,14 +97,19 @@ function normalize(l, id) {
   const legacy = l.cube?.source === 'scramble' ? { top: 'W', front: 'G' } : DEFAULT_ORIENTATION;
   try { if (!out.cube.orientation) throw 0; solved(out.cube.orientation); } catch { out.cube.orientation = legacy; }
   if (!out.cube.state || out.cube.state.length !== 54) out.cube.state = centersOnly(out.cube.orientation);
-  if ('turns_from' in out.cube && !(Number.isInteger(out.cube.turns_from) && out.cube.turns_from >= 0)) delete out.cube.turns_from;
+  // sections: from frame f on, the cube is in this state (moves after f apply to it); turns_from (the first version) is one
+  // with only the centers
+  { const secs = (Array.isArray(out.cube.sections) ? out.cube.sections : []).filter(x => Number.isInteger(x?.f) && x.f > 0 && typeof x.state === 'string' && x.state.length === 54).map(x => ({ f: x.f, state: x.state, source: x.source || 'manual', ...(x.scramble ? { scramble: x.scramble } : {}) }));
+    if (Number.isInteger(out.cube.turns_from) && out.cube.turns_from > 0 && !secs.some(x => x.f === out.cube.turns_from)) secs.push({ f: out.cube.turns_from, state: out.cube.state.replace(/./g, (c, i) => i % 9 === 4 ? c : '?'), source: 'turns' });
+    delete out.cube.turns_from; secs.sort((a, b) => a.f - b.f);
+    out.cube = { ...out.cube }; if (secs.length) out.cube.sections = secs.filter((x, i) => !i || x.f !== secs[i - 1].f); else delete out.cube.sections; }
   const tracks = (l.tracks || []).map(t => ({ id: t.id || uid(), face: FACES.includes(t.face) ? t.face : 'F', rot: t.rot & 3, keyframes: (t.keyframes || []).map(k => ({ f: k.f, corners: k.corners, occluded: k.occluded || [], ...(k.gap ? { gap: true } : {}), ...gridIn(k.grid), ...provIn(k, t) })).sort((a, b) => a.f - b.f) }));
   // one track per face: older files could hold several tracks for the same face
   out.tracks = [];
   for (const t of tracks) { const ex = out.tracks.find(x => x.face === t.face); if (ex) mergeInto(ex, t); else out.tracks.push(t); }
   sortTracks(out.tracks);
   out.pieces = (Array.isArray(l.pieces) ? l.pieces : []).filter(x => Number.isInteger(x?.f) && x.corners?.length === 4 && PART_SIZES.some(([r, c]) => r === x.rows && c === x.cols))
-    .map(x => ({ id: x.id || uid(), f: x.f, face: FACES.includes(x.face) ? x.face : null, rows: x.rows, cols: x.cols, corners: x.corners, ...gridIn(x.grid), ...(FACES.includes(x.face) && Array.isArray(x.center) && x.center.length === 2 && x.center[0] < x.rows && x.center[1] < x.cols ? { center: x.center } : {}) }));
+    .map(x => ({ id: x.id || uid(), f: x.f, face: FACES.includes(x.face) ? x.face : null, rows: x.rows, cols: x.cols, corners: x.corners, ...gridIn(x.grid), ...(FACES.includes(x.face) && Array.isArray(x.center) && x.center.length === 2 && x.center[0] < x.rows && x.center[1] < x.cols ? { center: x.center } : FACES.includes(x.face) && x.center === null ? { center: null } : {}) }));
   out.moves = (Array.isArray(l.moves) ? l.moves : []).filter(m => MOVE_RE.test(m?.move) && Number.isInteger(m.f0) && Number.isInteger(m.f1) && m.f1 > m.f0)
     .map(m => ({ id: m.id || uid(), move: m.move, f0: m.f0, f1: m.f1, src: m.src || 'human', ...(m.src && m.src !== 'human' ? { reviewed: m.reviewed !== false } : {}), ...(m.updated ? { updated: m.updated } : {}), ...(m.by ? { by: m.by } : {}) }))
     .sort((a, b) => a.f0 - b.f0);
@@ -203,7 +208,7 @@ function serialize(a) {
     ...(a.labels.test_frames?.length ? { test_frames: a.labels.test_frames } : {}),
     ...(a.labels.moves.length ? { moves: a.labels.moves.map(m => ({ move: m.move, f0: m.f0, f1: m.f1, t0_us: a.frames[m.f0], t1_us: a.frames[Math.min(m.f1, a.frames.length - 1)], src: m.src, ...(m.src !== 'human' ? { reviewed: m.reviewed !== false } : {}), ...(m.updated ? { updated: m.updated } : {}), ...(m.by ? { by: m.by } : {}) })) } : {}),
     tracks,
-    ...(a.labels.pieces?.length ? { pieces: a.labels.pieces.map(x => ({ id: x.id, f: x.f, t_us: a.frames[x.f], face: x.face, rows: x.rows, cols: x.cols, corners: x.corners.map(p => [r5(p[0]), r5(p[1])]), ...(x.face && x.center ? { center: x.center } : {}), ...gridOut(x.grid, r5) })) } : {}),
+    ...(a.labels.pieces?.length ? { pieces: a.labels.pieces.map(x => ({ id: x.id, f: x.f, t_us: a.frames[x.f], face: x.face, rows: x.rows, cols: x.cols, corners: x.corners.map(p => [r5(p[0]), r5(p[1])]), ...(x.face && x.center !== undefined ? { center: x.center } : {}), ...gridOut(x.grid, r5) })) } : {}),
   };
 }
 /* ================= moves ================= */
@@ -212,23 +217,46 @@ function serialize(a) {
 // start state with every move done by then (f1 <= f) applied; during a move the state before it is used. Face tracks
 // follow the centers, which face turns never move, so they need no change.
 const MOVE_RE = /^[URFDLB](2|')?$/;
+// cube.sections: [{ f, state, source }] the cube's state set again from frame f (a solve whose turns are not marked,
+// a cube put down and scrambled again, …); a move counts in the section it ends in, after its start.
 const stateCache = new WeakMap();
-function stateSteps(a = A) { // the state after each move (cached until the next edit)
-  const l = a.labels, key = `${a.ver}|${l.cube.state}|${l.moves.length}`, hit = stateCache.get(l);
+const sections = (a = A) => a.labels.cube.sections || [];
+function stateSteps(a = A) { // the state after each move and from each section (cached until the next edit)
+  const l = a.labels, secs = sections(a), key = `${a.ver}|${l.cube.state}|${l.moves.length}|${secs.map(x => x.f + x.state).join()}`, hit = stateCache.get(l);
   if (hit?.key === key) return hit.steps;
+  const ev = [...l.moves.map(m => ({ f: m.f1, m })), ...secs.map(x => ({ f: x.f, x }))].sort((p, q) => p.f - q.f || (p.x ? 1 : 0) - (q.x ? 1 : 0));
   let s = l.cube.state; const steps = [];
-  for (const m of [...l.moves].sort((x, y) => x.f1 - y.f1)) { s = applyAlg(s, m.move); steps.push({ f: m.f1, s }); }
+  for (const e of ev) { s = e.x ? e.x.state : applyAlg(s, e.m.move); steps.push({ f: e.f, s }); }
   stateCache.set(l, { key, steps }); return steps;
 }
-// labels.cube.turns_from: the frame where layers start turning without the turns being marked (a solve labeled for
-// its faces only). From there the stickers count as unknown; the centers, which turns never move, stay.
-const turnsFrom = (a = A) => Number.isInteger(a.labels.cube.turns_from) ? a.labels.cube.turns_from : null;
 const centersKept = s => s.replace(/./g, (c, i) => i % 9 === 4 ? c : '?');
+const centersOnlyState = s => [...s].every((c, i) => i % 9 === 4 || c === '?');
 function stateAt(f, a = A) {
-  const st = stateSteps(a); let lo = 0, hi = st.length; // lo: moves done by frame f
+  const st = stateSteps(a); let lo = 0, hi = st.length; // lo: steps by frame f
   while (lo < hi) { const m = (lo + hi) >> 1; if (st[m].f <= f) lo = m + 1; else hi = m; }
-  const s = lo ? st[lo - 1].s : a.labels.cube.state, u = turnsFrom(a);
-  return u != null && f >= u ? centersKept(s) : s;
+  return lo ? st[lo - 1].s : a.labels.cube.state;
+}
+// a new section from this frame: in the state the cube is in here (turns: only the centers, for turns not marked)
+function addSection(turns) {
+  const f = A.cur; if (f <= 0) return toast('Frame 0 starts the first section: set its state with the buttons below.');
+  const secs = A.labels.cube.sections ||= [], ex = secs.find(x => x.f === f);
+  if (ex && !turns) return toast(`A section already starts on frame ${f}.`);
+  snap(turns ? 'Turns not marked from here' : 'New cube state section');
+  const st = turns ? centersKept(stateAt(f)) : stateAt(f);
+  if (ex) Object.assign(ex, { state: st, source: 'turns' }); else { secs.push({ f, state: st, source: turns ? 'turns' : 'manual' }); secs.sort((a, b) => a.f - b.f); }
+  changed(); drawTimeline(); setTab('cube');
+  toast(turns ? `From frame ${f} only the centers count (turns not marked); before it the state holds.` : `New section from frame ${f}, in the state the cube is in here: set it with the buttons or the net; earlier frames keep theirs.`, 'ok');
+}
+function delSection() {
+  const sc = sectionAt(); if (sc.i < 0) return;
+  snap('Delete cube state section'); A.labels.cube.sections.splice(sc.i, 1); if (!A.labels.cube.sections.length) delete A.labels.cube.sections;
+  changed(); drawTimeline(); toast(`Section removed: frames ${sc.f0}–${sc.f1} now follow the section before.`, 'ok');
+}
+const SOURCE_TXT = { solved: 'solved', scramble: 'scramble', manual: 'set by hand', turns: 'turns not marked: centers only' };
+// the section frame f is in: { x (the labels.cube object for the start, else the section), i (-1 for the start), f0, f1 }
+function sectionAt(f = A.cur) {
+  const secs = sections(); let i = -1; while (i + 1 < secs.length && secs[i + 1].f <= f) i++;
+  return { x: i < 0 ? A.labels.cube : secs[i], i, f0: i < 0 ? 0 : secs[i].f, f1: (secs[i + 1]?.f ?? A.frames.length) - 1 };
 }
 const movesDone = f => A.labels.moves.filter(m => m.f1 <= f);
 const moveAt = f => A.labels.moves.find(m => m.f0 <= f && f < m.f1);
@@ -948,7 +976,7 @@ function delPiece() {
 function setPieceFace(face) {
   const x = pieceSel(); if (!x) return false; snap('Part of a face: which face'); x.face = face;
   if (!face) delete x.center;
-  else { const o = centerOptions(x); if (!x.center || !o.some(c => c[0] === x.center[0] && c[1] === x.center[1])) x.center = o[0]; if (o.length > 1) toast(`The ring marks its centre sticker: R switches it to the other cell${o.length > 2 ? 's' : ''} it could be.`); }
+  else if (x.center !== null) { const o = centerOptions(x); if (!x.center || !o.some(c => c[0] === x.center[0] && c[1] === x.center[1])) x.center = o[0]; toast(`The ring marks its centre sticker: R moves it${o.length > 1 ? ` to the other cell${o.length > 2 ? 's' : ''} it could be, then` : ''} to “centre not in this part”.`); }
   changed(); return true;
 }
 // The cells of a part ([row, col]) that can be its face's centre: those that leave the part inside the 3×3 face. One for
@@ -966,9 +994,9 @@ function setPieceShape(i) {
 }
 function cycleCenter(d) {
   const x = pieceSel(); if (!x) return false;
-  if (!x.face) { toast('Set the part\'s face first (1–6), if its centre sticker is in it.'); return true; }
-  const o = centerOptions(x); if (o.length < 2) { toast('This part has only one cell that can be the centre.'); return true; }
-  const i = Math.max(0, o.findIndex(c => x.center && c[0] === x.center[0] && c[1] === x.center[1]));
+  if (!x.face) { toast('Set the part\'s face first (1–6).'); return true; }
+  const o = [...centerOptions(x), null]; // the cells that can be its centre, then none (the centre is not in this part)
+  const i = x.center ? Math.max(0, o.findIndex(c => c && c[0] === x.center[0] && c[1] === x.center[1])) : o.length - 1;
   snap('Centre of a part'); x.center = o[(i + d + o.length) % o.length]; changed(); return true;
 }
 function pieceHit(p) { // the selected part's corner handle, else the smallest part under the point
@@ -998,17 +1026,21 @@ function drawPieces() {
 function pieceSection() {
   const x = pieceSel(), all = pieces();
   if (!x && !all.length) return '';
-  const frames = [...new Set(all.map(y => y.f))].sort((a, b) => a - b);
-  const chips = frames.length ? `<div class="chips" id="pieceFrames">${frames.slice(0, 30).map(f => `<button class="chip" data-tf="${f}">${f}</button>`).join('')}${frames.length > 30 ? ` <span class="mut sm">…${frames.length - 30} more</span>` : ''}</div>` : '';
-  if (!x) return `<div class="sec" id="pieceSec"><h3>Parts of faces <span class="mut sm">${all.length} on ${frames.length} frame${frames.length === 1 ? '' : 's'}</span></h3>${chips}</div>`;
+  const frames = [...new Set(all.map(y => y.f))].sort((a, b) => a - b), nf = all.filter(y => !y.face).length;
+  // every part, by frame, to review: click one to go there and select it
+  const list = `<div class="part-list" id="partList">${all.slice().sort((a, b) => a.f - b.f || (a.face || '~').localeCompare(b.face || '~')).map(y => { const c = y.face && COLORS[centerOf(y.face)];
+    return `<button class="part-row${x && y.id === x.id ? ' sel' : ''}" data-psel="${y.id}" title="Frame ${y.f}: ${sizeTxt([y.rows, y.cols])}${y.face ? ` of the ${esc(FACE_NAMES[y.face])} face` : ', face not set'}"><span class="pr-f">${y.f}</span>${sizeIcon([y.rows, y.cols])}<span class="pr-face" style="${c ? `background:${c.hex};color:${c.ink}` : ''}">${y.face || '?'}</span>${y.face && y.center ? '<span class="mut sm">centre</span>' : ''}${Object.keys(y.grid || {}).length ? '<span class="mut sm">grid</span>' : ''}</button>`; }).join('')}</div>`;
+  const head = `${all.length} on ${frames.length} frame${frames.length === 1 ? '' : 's'}${nf ? `, ${nf} without a face` : ''}`;
+  if (!x) return `<div class="sec" id="pieceSec"><h3>Parts of faces <span class="mut sm">${head}</span></h3>${list}</div>`;
+  const chips = list;
   return `<div class="sec editor" id="pieceSec"><h3>Part of a face · ${sizeTxt([x.rows, x.cols])} <span class="mut sm">frame ${x.f}</span></h3>
     <div class="part-sizes side" role="group" aria-label="Shape">${PART_SIZES.map((z, i) => `<button class="btn sm${z[0] === x.rows && z[1] === x.cols ? ' on' : ''}" data-pshape="${i}" aria-pressed="${z[0] === x.rows && z[1] === x.cols}" aria-label="${sizeTxt(z)}" title="${sizeTitle(z)}; the white corner is the dot">${sizeIcon(z)}</button>`).join('')}</div>
-    <div class="face-pick" role="group" aria-label="Which face this part is on">${FACES.split('').map(f => { const c = COLORS[centerOf(f)]; return `<button data-pface="${f}" aria-pressed="${f === x.face}" style="background:${c.hex};color:${c.ink}" title="${esc(FACE_NAMES[f])} (${FACES.indexOf(f) + 1})">${f}</button>`; }).join('')}<button data-pface="" aria-pressed="${!x.face}" title="Not known: no centre in view (0)">?</button></div>
-    <p class="mut sm" style="margin:6px 0 8px">Drag its corners and grid points (Shift: finer); the white corner is where you started, its first side runs along the ${x.cols} column${x.cols === 1 ? '' : 's'}. Set its face only if the face's centre sticker is in this part; otherwise leave it at ? and just fit its corners and grid points. ${Object.keys(x.grid || {}).length ? `${Object.keys(x.grid).length} grid point${Object.keys(x.grid).length === 1 ? '' : 's'} moved. ` : ''}Parts do not move other labels.</p>
-    ${x.face && x.center ? `<p class="sm" style="margin:0 0 8px">Centre sticker: the ring (row ${x.center[0] + 1}, column ${x.center[1] + 1}).${centerOptions(x).length > 1 ? ` <button class="btn sm" data-act="cycleCenter" title="R; Shift+R goes back">Other cell</button> <kbd>R</kbd>` : ''}</p>` : ''}
+    <div class="face-pick" role="group" aria-label="Which face this part is on">${FACES.split('').map(f => { const c = COLORS[centerOf(f)]; return `<button data-pface="${f}" aria-pressed="${f === x.face}" style="background:${c.hex};color:${c.ink}" title="${esc(FACE_NAMES[f])} (${FACES.indexOf(f) + 1})">${f}</button>`; }).join('')}<button data-pface="" aria-pressed="${!x.face}" title="Not known (0)">?</button></div>
+    <p class="mut sm" style="margin:6px 0 8px">Drag its corners and grid points (Shift: finer); the white corner is where you started, its first side runs along the ${x.cols} column${x.cols === 1 ? '' : 's'}. Set its face (1–6) if you know which face it is part of (it then shows on that face's row of the timeline); leave it at ? if not (it shows on the Parts row). ${Object.keys(x.grid || {}).length ? `${Object.keys(x.grid).length} grid point${Object.keys(x.grid).length === 1 ? '' : 's'} moved. ` : ''}Parts do not move other labels.</p>
+    ${x.face ? `<p class="sm" style="margin:0 0 8px">${x.center ? `Centre sticker: the ring (row ${x.center[0] + 1}, column ${x.center[1] + 1}).` : 'The centre sticker is not in this part.'} <button class="btn sm" data-act="cycleCenter" title="R; Shift+R goes back">${x.center ? (centerOptions(x).length > 1 ? 'Other cell / none' : 'Not in this part') : 'Centre is in it'}</button> <kbd>R</kbd></p>` : ''}
     <div class="row" style="gap:6px;margin-bottom:8px"><button class="btn sm${A.gridEdit ? ' on' : ''}" data-act="gridEdit" aria-pressed="${!!A.gridEdit}" title="Drag its grid points, not only its corners (Y)">Edit grid points <kbd>Y</kbd></button>${x.grid ? `<button class="btn sm" data-act="gridReset" title="Put its moved grid points back">Put grid back</button>` : ''}</div>
     <button class="btn sm" data-act="delPiece">Delete part</button>
-    ${chips ? `<p class="mut sm" style="margin:10px 0 4px">Frames with parts:</p>${chips}` : ''}</div>`;
+    <p class="mut sm" style="margin:10px 0 4px">All parts (${head}):</p>${chips}</div>`;
 }
 
 /* ================= grid points ================= */
@@ -2406,8 +2438,8 @@ async function fillFromImage() {
   const d = (rot - t.rot + 4) % 4;
   if (d) { if (whole) t.rot = rot; else seg.forEach(k => Object.assign(k, reexpress(k, rot, t.rot))); seg.forEach(touch); }
   if (n) { // the colors seen on this frame, taken back through the moves before it to the start state
-    const now = setFaceFromLocal(st, t.face, t.rot, write.map((g, k) => g)), done = movesDone(A.cur).map(m => m.move).join(' ');
-    A.labels.cube.state = done ? applyAlg(now, invertAlg(done)) : now; A.labels.cube.source = 'manual';
+    const sc = sectionAt(), now = setFaceFromLocal(st, t.face, t.rot, write.map((g, k) => g)), done = movesDone(A.cur).filter(m => m.f1 > sc.f0 || sc.i < 0).map(m => m.move).join(' ');
+    sc.x.state = done ? applyAlg(now, invertAlg(done)) : now; sc.x.source = 'manual';
   }
   changed();
   const range = whole ? '' : ` (frames ${seg[0].f}–${seg.at(-1).f})`;
@@ -2503,7 +2535,7 @@ function drawTimeline() {
     rows.push({ moves: true, y0: y - 1, y1: y + rowH - 1, y });
   }
   { // parts lane: a mark on every frame with parts of faces
-    const y = 28 + 7 * rowH, n = pieces().length;
+    const y = 28 + 7 * rowH, n = pieces().filter(x => !x.face).length;
     if (rowH >= 14) { c.fillStyle = '#98a1b0'; c.font = '500 11.5px system-ui'; c.fillText(n ? `Parts · ${n}` : 'Parts', 28, y + rowH / 2); }
     c.strokeStyle = '#3fd0ff'; c.lineWidth = 1.4; c.strokeRect(13, y + rowH / 2 - 4, 8, 8); c.beginPath(); c.moveTo(13, y + rowH / 2); c.lineTo(21, y + rowH / 2); c.stroke();
     rows.push({ parts: true, y0: y - 1, y1: y + rowH - 1, y });
@@ -2532,12 +2564,15 @@ function drawTimeline() {
     if (ksel) { c.fillStyle = 'rgba(91,140,255,.22)'; c.fillRect(X(ksel.a), y, Math.max(2, X(ksel.b) - X(ksel.a)), rowH - 2); }
     ks.forEach(k => { const x = X(k.f), m = y + rowH / 2, s = Math.min(5, rowH / 2 - 1); if (x < x0 - 8 || x > x1 + 8) return; c.beginPath(); c.moveTo(x, m - s); c.lineTo(x + s, m); c.lineTo(x, m + s); c.lineTo(x - s, m); c.closePath(); c.fillStyle = ksel?.fs.includes(k.f) ? '#5b8cff' : unreviewed(k) ? '#ffb020' : '#fff'; c.fill(); c.strokeStyle = '#000'; c.lineWidth = 1; c.stroke(); });
   });
-  if (turnsFrom() != null) { // unmarked turns: a hatched band on the moves lane from the first one on
-    const r = rows.find(x => x.moves), xa = Math.max(x0, X(turnsFrom())), xb = X(N - 1), y = r.y + 2, h = rowH - 5;
-    if (xb > xa) { c.save(); c.beginPath(); c.rect(xa, y, xb - xa, h); c.clip(); c.fillStyle = 'rgba(152,161,176,.12)'; c.fillRect(xa, y, xb - xa, h);
-      c.strokeStyle = 'rgba(152,161,176,.35)'; c.lineWidth = 1; c.beginPath(); for (let x = xa - h; x < xb; x += 7) { c.moveTo(x, y + h); c.lineTo(x + h, y); } c.stroke();
-      if (xb - xa > 90 && rowH >= 14) { c.fillStyle = '#c4cad4'; c.font = '500 10.5px system-ui'; c.fillText('turns not marked', xa + 6, y + h / 2); } c.restore();
-      c.fillStyle = '#98a1b0'; c.fillRect(X(turnsFrom()) - 1, r.y, 2, rowH - 1); }
+  { // sections: a mark where each starts; hatched where only the centers are known (turns not marked)
+    const r = rows.find(x => x.moves), secs = sections();
+    secs.forEach((sx, i) => {
+      const xa = Math.max(x0, X(sx.f)), xb = X((secs[i + 1]?.f ?? N) - 1), y = r.y + 2, h = rowH - 5;
+      if (centersOnlyState(sx.state) && xb > xa) { c.save(); c.beginPath(); c.rect(xa, y, xb - xa, h); c.clip(); c.fillStyle = 'rgba(152,161,176,.12)'; c.fillRect(xa, y, xb - xa, h);
+        c.strokeStyle = 'rgba(152,161,176,.35)'; c.lineWidth = 1; c.beginPath(); for (let x = xa - h; x < xb; x += 7) { c.moveTo(x, y + h); c.lineTo(x + h, y); } c.stroke();
+        if (xb - xa > 90 && rowH >= 14) { c.fillStyle = '#c4cad4'; c.font = '500 10.5px system-ui'; c.fillText('turns not marked', xa + 6, y + h / 2); } c.restore(); }
+      if (X(sx.f) >= x0 - 2 && X(sx.f) <= x1 + 2) { c.fillStyle = '#c4cad4'; c.fillRect(X(sx.f) - 1, r.y, 2, rowH - 1); c.beginPath(); c.moveTo(X(sx.f) - 4, r.y); c.lineTo(X(sx.f) + 4, r.y); c.lineTo(X(sx.f), r.y + 5); c.closePath(); c.fill(); }
+    });
   }
   { // moves: a block from f0 to f1 each, labeled with the move
     const r = rows.find(x => x.moves), m0 = moveAt(A.cur);
@@ -2554,12 +2589,16 @@ function drawTimeline() {
     c.textBaseline = 'middle';
   }
   { // parts: one mark per frame (a number where there are several), the selected part's filled
-    const r = rows.find(x => x.parts), byF = new Map(); for (const x of pieces()) byF.set(x.f, [...(byF.get(x.f) || []), x]);
-    const sp = pieceSel(), m = r.y + rowH / 2 - 1, s = Math.min(5, rowH / 2 - 1);
-    for (const [f, xs] of byF) {
-      const x = X(f); if (x < x0 - 8 || x > x1 + 8) continue;
-      c.beginPath(); c.rect(x - s, m - s, 2 * s, 2 * s); c.fillStyle = sp && sp.f === f ? '#3fd0ff' : 'rgba(63,208,255,.25)'; c.fill(); c.strokeStyle = '#3fd0ff'; c.lineWidth = 1.2; c.stroke();
-      if (xs.length > 1 && rowH >= 14) { c.fillStyle = '#cfefff'; c.font = '600 9.5px system-ui'; c.fillText(String(xs.length), x + s + 2, m); }
+    // (parts with a face on that face's row, under its keyframes; the others on the Parts row)
+    const sp = pieceSel();
+    for (const r of rows.filter(x => x.parts || x.face)) {
+      const byF = new Map(); for (const x of pieces()) if (r.parts ? !x.face : x.face === r.face) byF.set(x.f, [...(byF.get(x.f) || []), x]);
+      const m = r.parts ? r.y + rowH / 2 - 1 : r.y + rowH - 4, s = r.parts ? Math.min(5, rowH / 2 - 1) : Math.min(3, rowH / 4);
+      for (const [f, xs] of byF) {
+        const x = X(f); if (x < x0 - 8 || x > x1 + 8) continue;
+        c.beginPath(); c.rect(x - s, m - s, 2 * s, 2 * s); c.fillStyle = sp && xs.includes(sp) ? '#3fd0ff' : 'rgba(63,208,255,.25)'; c.fill(); c.strokeStyle = '#3fd0ff'; c.lineWidth = 1.2; c.stroke();
+        if (xs.length > 1 && rowH >= 14 && r.parts) { c.fillStyle = '#cfefff'; c.font = '600 9.5px system-ui'; c.fillText(String(xs.length), x + s + 2, m); }
+      }
     }
   }
   if (tlDrag?.kind === 'move' && tlDrag.target) { // where the dragged keyframes will land
@@ -2595,6 +2634,10 @@ function bindTimeline() {
       return m ? { row, mv: m, edge: null } : { row };
     }
     if (row?.parts) return { row };
+    if (row?.face && x >= tlGeo.x0 - 6 && y > row.y + tlGeo.rowH / 2 + 1) { // a part's mark on a face's row
+      const X = tlGeo.X, fs = [...new Set(pieces().filter(p => p.face === row.face).map(p => p.f))], f = fs.filter(f => Math.abs(X(f) - x) <= 5).sort((a, b) => Math.abs(X(a) - x) - Math.abs(X(b) - x))[0];
+      if (f != null) return { row, partF: f };
+    }
     if (!row?.t || x < tlGeo.x0 - 6) return { row };
     const ks = row.t.keyframes, X = tlGeo.X, key = ks.find(k => Math.abs(X(k.f) - x) <= 6);
     if (key) return { row, key };
@@ -2609,10 +2652,11 @@ function bindTimeline() {
     if (h.row?.id && A.sel !== h.row.id) { A.sel = h.row.id; renderSide(); requestRender(); }
     if (x < tlGeo.LBL - 4) return drawTimeline();
     video.pause(); tl.setPointerCapture(e.pointerId);
-    if (h.row?.parts) { // a part's mark: go to its frame and select it (again: the next part there)
-      const X = tlGeo.X, fs = [...new Set(pieces().map(x => x.f))], f = fs.filter(f => Math.abs(X(f) - x) <= 6).sort((a, b) => Math.abs(X(a) - x) - Math.abs(X(b) - x))[0];
+    if (h.row?.parts || h.partF != null) { // a part's mark: go to its frame and select it (again: the next part there)
+      const X = tlGeo.X, mine = p => h.row.parts ? !p.face : p.face === h.row.face, fs = [...new Set(pieces().filter(mine).map(x => x.f))];
+      const f = h.partF ?? fs.filter(f => Math.abs(X(f) - x) <= 6).sort((a, b) => Math.abs(X(a) - x) - Math.abs(X(b) - x))[0];
       if (f == null) { tlDrag = { kind: 'scrub', x, y }; return seek(tlGeo.inv(x)); }
-      const xs = pieces().filter(p => p.f === f), i = xs.findIndex(p => p.id === A.psel);
+      const xs = pieces().filter(p => p.f === f && mine(p)), i = xs.findIndex(p => p.id === A.psel);
       seek(f); A.psel = xs[(i + 1) % xs.length].id; A.sel = null; A.ksel = null; renderSide(); requestRender(); drawTimeline(); return;
     }
     if (h.row?.moves) {
@@ -2818,7 +2862,7 @@ function poseSection() {
     ${cam ? `<p class="mut sm" style="margin:6px 0 0">${cam}</p>` : ''}</div>`;
 }
 function renderCube() {
-  const st = A.labels.cube.state, v = validate(st), t = selTrack();
+  const sc = sectionAt(), st = sc.x.state, v = validate(st), t = selTrack();
   const hl = t ? FACES.indexOf(t.face) : -1;
   const pos = { U: [3, 0], L: [0, 3], F: [3, 3], R: [6, 3], B: [9, 3], D: [3, 6] };
   let cells = '';
@@ -2828,19 +2872,21 @@ function renderCube() {
   }
   const status = v.ok ? `<div class="valid ok"><b>Valid cube state.</b> All 54 stickers are consistent; every sticker in a labeled face is known.</div>`
     : `<div class="valid ${v.errors.length ? 'bad' : ''}"><b>${v.errors.length ? 'Impossible state' : `${v.unknown} sticker${v.unknown === 1 ? '' : 's'} unknown`}</b>${v.errors.length ? `<ul>${v.errors.slice(0, 6).map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : '<br><span class="mut sm">Fill them with the palette, or select a face in the video and press <kbd>C</kbd> to read its colors from the image.</span>'}</div>`;
-  const u = turnsFrom();
-  const turnsSec = `<div class="sec" id="turnsSec"><h3>Turns not marked</h3>
-    <p class="mut sm" style="margin:0 0 6px">${u != null ? `From frame <b>${u}</b> the layers turn and the turns are not marked: from there only the centers count as known (the faces you label keep their face), and tracking stops there. Before it, the state above holds.` : 'If the cube is solved or scrambled at the start and then turned, without you marking the turns (X): go to the frame where the first turn starts and press this. The state above then holds up to there; after it only the centers count.'}</p>
-    <div class="det-row"><button class="btn sm" data-act="turnsFrom" title="The first unmarked turn starts on this frame (frame ${A.cur})">${u != null ? 'Move to this frame' : 'First turn starts here'} (${A.cur})</button>${u != null ? `<button class="btn sm" data-act="turnsGo">Go to frame ${u}</button><button class="btn sm" data-act="turnsClear">Clear</button>` : ''}</div></div>`;
-  $('#tab-cube').innerHTML = `${movesSection()}${turnsSec}${status}
+  const secs = [{ f: 0, x: A.labels.cube }, ...sections().map(x => ({ f: x.f, x }))];
+  const secLine = (y, i) => { const f1 = (secs[i + 1]?.f ?? A.frames.length) - 1, cur = i === sc.i + 1; return `<button class="chip" aria-pressed="${cur}" data-sec="${y.f}" title="Go to frame ${y.f}">${y.f}–${f1}: ${esc(SOURCE_TXT[y.x.source] || y.x.source || '')}${y.x.scramble ? ' ' + esc(y.x.scramble.split(' ').length + ' moves') : ''}</button>`; };
+  const secSec = `<div class="sec" id="secSec"><h3>Cube state on frame ${A.cur} <span class="mut sm">section ${sc.f0}–${sc.f1}</span></h3>
+    <p class="mut sm" style="margin:0 0 6px">The net and the buttons below set the state of <b>this section</b> (frames ${sc.f0}–${sc.f1}), as it is at its first frame; moves you mark (X) change it from where they end. ${secs.length > 1 ? 'Other sections keep theirs.' : 'Start a new section where the cube changes without marked moves (turned, scrambled again).'}</p>
+    ${secs.length > 1 ? `<div class="chips" style="margin-bottom:6px">${secs.map(secLine).join('')}</div>` : ''}
+    <div class="det-row"><button class="btn sm" data-act="secNew" title="From this frame on, a state of its own (it starts as the state here)">New section from here (${A.cur})</button><button class="btn sm" data-act="secTurns" title="The layers start turning here and you will not mark the turns: from here only the centers count">Turns not marked from here</button>${sc.i >= 0 ? '<button class="btn sm" data-act="secDel" title="Frames of this section follow the section before">Delete this section</button>' : ''}</div></div>`;
+  $('#tab-cube').innerHTML = `${secSec}${movesSection()}${status}
     <div class="counts">${COLOR_KEYS.map(k => `<div><i style="background:${COLORS[k].hex};opacity:${v.counts[k] === 9 ? 1 : .45}"></i>${v.counts[k]}/9</div>`).join('')}</div>
     <div class="net" id="net">${cells}</div>
     <div class="palette" role="group" aria-label="Paint color">${[...COLOR_KEYS, '?'].map(k => `<button data-paint="${k}" aria-pressed="${A.paint === k}" style="background:${COLORS[k].hex};color:${COLORS[k].ink}" title="${COLORS[k].name}">${k}</button>`).join('')}</div>
     <div class="row" style="justify-content:center;margin-bottom:16px"><button class="btn sm" data-act="solved">Set solved</button><button class="btn sm" data-act="clear">Centers only</button></div>
-    <div class="field"><span>Apply a scramble to a solved cube held with</span><div id="annOrient"></div></div>
-    <label class="field"><span>Scramble</span><textarea id="scr" rows="2" spellcheck="false">${esc(A.scrDraft ?? A.labels.cube.scramble ?? '')}</textarea></label>
+    ${sc.i < 0 ? '<div class="field"><span>Apply a scramble to a solved cube held with</span><div id="annOrient"></div></div>' : `<p class="mut sm">Solved and scrambles in this section: held as at the start (${esc(orientationText(A.labels.cube.orientation))}).</p>`}
+    <label class="field"><span>Scramble</span><textarea id="scr" rows="2" spellcheck="false">${esc(A.scrDraft ?? sc.x.scramble ?? '')}</textarea></label>
     <button class="btn sm" data-act="scramble">Apply scramble</button>
-    <p class="mut sm" style="margin-top:14px">Source: <b>${esc(A.labels.cube.source)}</b>${A.labels.cube.source === 'scramble' ? `, held with ${esc(orientationText(A.labels.cube.orientation))}` : ''}. The net shows Up on top, then Left, Front, Right, Back, then Down. Only the relative layout matters; each face is identified by its center color.</p>`;
+    <p class="mut sm" style="margin-top:14px">Source: <b>${esc(SOURCE_TXT[sc.x.source] || sc.x.source)}</b>${sc.x.source === 'scramble' && sc.i < 0 ? `, held with ${esc(orientationText(A.labels.cube.orientation))}` : ''}. The net shows Up on top, then Left, Front, Right, Back, then Down. Only the relative layout matters; each face is identified by its center color.</p>`;
 }
 function mountOrient() {
   const el = $('#annOrient'); if (!el) return;
@@ -2927,9 +2973,10 @@ const saveMeta = debounce(async () => { if (!A) return; try { await store.writeJ
 let painting = false;
 $('.ann-side').addEventListener('click', e => {
   if (!A) return;
-  const b = e.target.closest('[data-sel],[data-face],[data-pface],[data-pshape],[data-occ],[data-act],[data-paint],[data-bg],[data-mv],[data-tf]'); if (!b) return;
+  const b = e.target.closest('[data-sel],[data-face],[data-pface],[data-pshape],[data-occ],[data-act],[data-paint],[data-bg],[data-mv],[data-tf],[data-sec],[data-psel]'); if (!b) return;
   if (b.dataset.mv) { const m = A.labels.moves.find(x => x.id === b.dataset.mv); if (m) { A.msel = m.id; video.pause(); seek(m.f0); renderSide(); } }
   else if (b.dataset.sel) { A.psel = null; A.sel = b.dataset.sel; const t = selTrack(); if (!trackAt(t, A.cur)) seek(nearestKey(t, A.cur).f); renderSide(); drawTimeline(); requestRender(); }
+  else if (b.dataset.psel) { const x = pieces().find(y => y.id === b.dataset.psel); if (x) { video.pause(); seek(x.f); A.psel = x.id; A.sel = null; A.ksel = null; renderSide(); requestRender(); drawTimeline(); } }
   else if (b.dataset.pshape !== undefined) setPieceShape(+b.dataset.pshape);
   else if (b.dataset.pface !== undefined) setPieceFace(b.dataset.pface || null);
   else if (b.dataset.face) setFace(b.dataset.face);
@@ -2960,14 +3007,16 @@ $('.ann-side').addEventListener('click', e => {
     if (a === 'forgetDemo') confirmDialog({ title: 'Forget the labels on this demo?', body: 'They are removed from this browser now; the labels open here stay until you reload or open the demo again. Download them first to keep a copy.', ok: 'Forget them', danger: true }).then(ok => { if (!ok || !A) return; try { localStorage.removeItem(DEMO_LABELS + A.meta.demo); } catch { /* */ } A.meta = { ...A.meta, demo: null }; renderSide(); toast('Forgotten: the next time you open this demo it starts empty.', 'ok'); });
     if (a === 'addKey') addKey(); if (a === 'delKey') delKey(); if (a === 'delTrack') delTrack(); if (a === 'detect') detect(); if (a === 'lineup') lineUp(); if (a === 'calibrate') calibrateColors();
     const o = A.orientDraft || A.labels.cube.orientation;
-    if (a === 'turnsFrom') { snap('First turn starts here'); A.labels.cube = { ...A.labels.cube, turns_from: A.cur }; changed(); drawTimeline(); toast(`The cube state holds up to frame ${A.cur - 1}; from frame ${A.cur} only the centers count.`, 'ok'); }
-    if (a === 'turnsClear') { snap('Clear unmarked turns'); const { turns_from, ...rest } = A.labels.cube; A.labels.cube = rest; changed(); drawTimeline(); }
-    if (a === 'turnsGo' && turnsFrom() != null) seek(turnsFrom());
-    if (a === 'solved') { snap('Set cube to solved'); A.labels.cube = { ...A.labels.cube, state: solved(o), source: 'solved', scramble: null, orientation: o }; changed(); }
-    if (a === 'clear') { snap('Reset to centers only'); A.labels.cube = { ...A.labels.cube, state: centersOnly(o), source: 'manual', scramble: null, orientation: o }; changed(); }
+    if (a === 'secNew' || a === 'secTurns') addSection(a === 'secTurns');
+    if (a === 'secDel') delSection();
+    if (b.dataset.sec != null) seek(+b.dataset.sec);
+    const sc = sectionAt(), so = sc.i < 0 ? o : A.labels.cube.orientation; // a later section: held as at the start (the centers name the faces)
+    const setSec = (msg, v) => { snap(msg); if (sc.i < 0) A.labels.cube = { ...A.labels.cube, ...v, orientation: o }; else { const { orientation, ...w } = v; Object.assign(sc.x, w); if (!w.scramble) delete sc.x.scramble; } changed(); drawTimeline(); };
+    if (a === 'solved') setSec('Set cube to solved', { state: solved(so), source: 'solved', scramble: null });
+    if (a === 'clear') setSec('Reset to centers only', { state: centersOnly(so), source: sc.i < 0 ? 'manual' : 'turns', scramble: null });
     if (a === 'scramble') {
       const s = $('#scr').value.trim();
-      try { const st = applyAlg(solved(o), s); snap('Apply scramble'); A.labels.cube = { ...A.labels.cube, state: st, source: 'scramble', scramble: s, orientation: o }; A.scrDraft = null; changed(); toast(`Scramble applied with ${orientationText(o)}.`, 'ok'); }
+      try { const st = applyAlg(solved(so), s); setSec('Apply scramble', { state: st, source: 'scramble', scramble: s }); A.scrDraft = null; toast(`Scramble applied with ${orientationText(so)}${sc.i < 0 ? '' : ` to section from frame ${sc.f0}`}.`, 'ok'); }
       catch (err) { toast(err.message, 'error'); }
     }
   }
@@ -2989,9 +3038,10 @@ $('.ann-side').addEventListener('change', e => {
   if (m) { A.meta[m] = e.target.value || null; $('#annTitle').textContent = A.meta.name || A.id; saveMeta(); }
 });
 function paintCell(b) {
-  const i = +b.dataset.cell, st = A.labels.cube.state;
+  const i = +b.dataset.cell, sc = sectionAt(), st = sc.x.state;
   if (st[i] === A.paint) return;
-  A.labels.cube.state = st.slice(0, i) + A.paint + st.slice(i + 1); A.labels.cube.source = 'manual';
+  if (i % 9 === 4 && sc.i >= 0) return toast('The centers are the same in every section (they name the faces): change them in the first section.');
+  sc.x.state = st.slice(0, i) + A.paint + st.slice(i + 1); sc.x.source = 'manual';
   b.style.background = COLORS[A.paint].hex; b.style.color = COLORS[A.paint].ink;
   A.dirty = true; setSave('busy', 'Unsaved'); saveNow(); requestRender(); drawTimeline();
 }

@@ -437,3 +437,11 @@ details.more .sub > h4 { margin: 0 0 6px; font-size: 13px; display: flex; justif
 
 /* a narrow bar: only the current shape (clicking it, or G, moves to the next), so the instructions have room */
 @container (max-width: 760px) { .mode-pill .part-sizes .btn:not(.on) { display: none; } }
+/* parts of faces: the list to review (Faces tab) */
+.part-list { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow-y: auto; margin: 2px 0; }
+.part-row { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border: 1px solid transparent; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; text-align: left; }
+.part-row:hover { background: rgba(255,255,255,.05); }
+.part-row.sel { border-color: #3fd0ff; background: rgba(63,208,255,.08); }
+.part-row .pr-f { width: 38px; font-variant-numeric: tabular-nums; color: #c4cad4; }
+.part-row .size-ico { color: #3fd0ff; }
+.part-row .pr-face { min-width: 20px; height: 18px; border-radius: 4px; display: inline-grid; place-items: center; font-weight: 700; font-size: 11px; background: #2a303b; color: #c4cad4; }

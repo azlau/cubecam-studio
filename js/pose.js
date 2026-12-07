@@ -117,7 +117,7 @@ const dot2 = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]
 export const rotDist = (A, B) => norm(rotvec(mm(A, T3(B))));
 // The other pose a single square can have: its normal mirrored about the line of sight, turning about the face center
 // (a flat square seen in perspective often fits two tilts almost equally well).
-function mirrored(pose, face) {
+export function mirrored(pose, face) { // the same face center, tipped the other way about the line of sight (a face seen alone fits both)
   const n = mv(pose.R, faceNormal(face)), c = mv(pose.R, scale(faceNormal(face), 0.5)), cc = [c[0] + pose.t[0], c[1] + pose.t[1], c[2] + pose.t[2]];
   const v = scale(cc, 1 / norm(cc)), n2 = sub(scale(v, 2 * dot(n, v)), n), ax = cross(n, n2), s = norm(ax), ang = Math.atan2(s, dot(n, n2));
   if (s < 1e-9) return null;

@@ -67,7 +67,9 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   await p.keyboard.press('3'); await p.waitForTimeout(100);
   check(JSON.stringify((await pieces())[0].center) === '[0,1]', 'a 1×3 with a face has its centre in its middle cell');
   await p.keyboard.press('r'); await p.waitForTimeout(100);
-  check(JSON.stringify((await pieces())[0].center) === '[0,1]' && await A(() => window.__ann.labels.tracks[0].rot) === 0, 'R on it: only one cell can be the centre (the face is not rotated)');
+  check((await pieces())[0].center === null && await A(() => window.__ann.labels.tracks[0].rot) === 0, 'R on it: its one cell, then “centre not in this part” (the face is not rotated)');
+  await p.keyboard.press('r'); await p.waitForTimeout(100);
+  check(JSON.stringify((await pieces())[0].center) === '[0,1]', 'R again: back in the middle cell');
   await p.keyboard.press('0'); await p.waitForTimeout(100);
   check(!(await pieces())[0].center, '0 clears the centre with the face');
   // a 2×3: two cells can be the centre, R switches
@@ -81,7 +83,7 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   await p.keyboard.press('r'); await p.waitForTimeout(100);
   check(JSON.stringify((await last()).center) === '[1,1]', 'R switches it to the other row');
   await p.click('#pieceSec [data-act=cycleCenter]'); await p.waitForTimeout(100);
-  check(JSON.stringify((await last()).center) === '[0,1]', 'and the panel button back');
+  check((await last()).center === null && /not in this part/.test(await p.locator('#pieceSec').textContent()), 'the panel button next: the centre is not in this part');
   await p.keyboard.press('Shift+R'); await p.waitForTimeout(100);
   check(JSON.stringify((await last()).center) === '[1,1]', 'Shift+R too');
   await p.click('#pieceSec [data-pshape="2"]'); await p.waitForTimeout(100);
@@ -156,7 +158,10 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   check(saved.pieces.some(x => x.grid?.['1,0']) && saved.tracks[0].keyframes[0].grid?.['1,1']?.length === 2, 'labels.json holds the moved grid points (part and face)');
   check((await pieces()).some(x => x.grid?.['1,0']) && await A(() => !!window.__ann.labels.tracks[0].keyframes[0].grid?.['1,1']), 'moved grid points come back after a reload');
   await go(60);
-  check(await p.locator('#pieceFrames [data-tf="60"]').count() === 1, 'the Faces tab lists the frames with parts');
+  const rows = await p.locator('#partList [data-psel]').allTextContents();
+  check(rows.length === (await pieces()).length && rows.some(t => /^60/.test(t)), `the Faces tab lists every part (${rows.length}: ${rows.slice(0, 3).join(', ')}…)`);
+  await p.click('#partList [data-psel] >> nth=0'); await p.waitForTimeout(250);
+  check(await A(() => !!window.__ann.psel) && await A(() => window.__ann.cur) === (await pieces()).slice().sort((a, b) => a.f - b.f)[0].f, 'clicking one in the list goes there and selects it');
   await go(10); await p.keyboard.press('Escape');
   const tm = await A(() => { const g = window.__tlGeo(), r = g.rows.find(x => x.parts), b = document.querySelector('#timeline, #annTimeline, canvas.timeline')?.getBoundingClientRect(); return { x: g.X(60), y: r.y + g.rowH / 2 - 1, b: b && [b.left, b.top] }; });
   check(!!tm.b, 'the timeline has a Parts row');
@@ -168,6 +173,17 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
     check(await A(() => window.__ann.psel) !== first, 'clicking it again selects the other part there');
     await p.keyboard.press('Delete'); await p.waitForTimeout(150);
     check((await pieces()).length === 1, 'and Delete removes it');
+    // a part with a face: on that face's row (under its keyframes), not on the Parts row
+    await p.click('#partList [data-psel] >> nth=0'); await p.waitForTimeout(200); await p.mouse.move(5, 5);
+    await p.keyboard.press('2'); await p.waitForTimeout(150);
+    check((await pieces())[0].face === 'R', 'the part set to the R face');
+    await go(10); await p.keyboard.press('Escape'); await A(() => { window.__ann.psel = null; });
+    const fr = await A(() => { const g = window.__tlGeo(), r = g.rows.find(x => x.face === 'R'); return { x: g.X(60), y: r.y + g.rowH - 4 }; });
+    await p.mouse.click(tm.b[0] + fr.x, tm.b[1] + fr.y); await p.waitForTimeout(300);
+    check(await A(() => window.__ann.cur) === 60 && await A(() => window.__ann.psel) === (await pieces())[0].id, 'its mark on the R row goes to frame 60 and selects it');
+    await go(10); await A(() => { window.__ann.psel = null; });
+    await p.mouse.click(tm.b[0] + tm.x, tm.b[1] + tm.y); await p.waitForTimeout(300);
+    check(await A(() => !window.__ann.psel), 'the Parts row no longer has it (only parts without a face)');
   }
   await p.keyboard.press('n'); await p.keyboard.press('Escape'); await p.waitForTimeout(80);
   check(await A(() => window.__ann.mode) === 'select', 'Esc leaves New face');

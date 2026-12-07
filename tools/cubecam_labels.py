@@ -133,12 +133,25 @@ def centers_only(state):
     return "".join(c if i % 9 == 4 else "?" for i, c in enumerate(state))
 
 
+def sections(labels):
+    """cube.sections ({f, state}: the state set again from frame f on), with cube.turns_from (the first version:
+    centers only from there) as one."""
+    cube = labels["cube"]
+    secs = [x for x in cube.get("sections", []) if isinstance(x.get("f"), int) and len(x.get("state", "")) == 54]
+    u = cube.get("turns_from")
+    if isinstance(u, int) and u > 0 and not any(x["f"] == u for x in secs):
+        secs.append({"f": u, "state": centers_only(cube["state"])})
+    return sorted(secs, key=lambda x: x["f"])
+
+
 def state_at(labels, f):
-    """Cube state on frame f: the start state with every move finished by then (f1 <= f) applied; from
-    cube.turns_from on (turns not marked), only the centers."""
-    s = apply_moves(labels["cube"]["state"], [m["move"] for m in labels.get("moves", []) if m["f1"] <= f])
-    u = labels["cube"].get("turns_from")
-    return centers_only(s) if isinstance(u, int) and f >= u else s
+    """Cube state on frame f: the state of the section it is in (the start state, or a section of cube.sections from its
+    frame on) with every move that ended after the section began and by frame f applied."""
+    s, f0 = labels["cube"]["state"], -1
+    for x in sections(labels):
+        if x["f"] <= f:
+            s, f0 = x["state"], x["f"]
+    return apply_moves(s, [m["move"] for m in sorted(labels.get("moves", []), key=lambda m: m["f1"]) if f0 < m["f1"] <= f])
 
 
 def layer_of(face):
@@ -303,12 +316,13 @@ def expand(rec_dir):
     moves = sorted(labels.get("moves", []), key=lambda m: m["f1"])
     cache = {}
 
-    def states(f):  # state on frame f, one apply per move boundary
-        k = sum(1 for m in moves if m["f1"] <= f)
+    secs = sections(labels)
+
+    def states(f):  # state on frame f, one computation per section and move boundary
+        k = (sum(1 for x in secs if x["f"] <= f), sum(1 for m in moves if m["f1"] <= f))
         if k not in cache:
-            cache[k] = apply_moves(state, [m["move"] for m in moves[:k]])
-        u = labels["cube"].get("turns_from")
-        return centers_only(cache[k]) if isinstance(u, int) and f >= u else cache[k]
+            cache[k] = state_at(labels, f)
+        return cache[k]
     out = {}
     for t in labels.get("tracks", []):
         ks = t["keyframes"]
