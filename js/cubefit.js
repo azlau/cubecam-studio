@@ -285,7 +285,7 @@ export function detectAll(rgba, w, h, { state = null, refs, detect, focal, cente
 export let ALIGN = { lw: 0.4, floor: -0.1, minFacing: 0.3, rampW: 0.4, base: 0.35, sigma: 14, other: 30, grid: 5, extent: 0.85, band: [0.2, 0.4], outW: 0.5, borderW: 0.3, border: [0.47, 0.5], learn: 0.3, levels: 5, ang: 0.04, px: 4, iters: 6, keep: 4, shifts: true };
 export const setAlign = o => { ALIGN = { ...ALIGN, ...o }; };
 // raised whenever the tracker's results change: a preview saved by an older tracker is marked as such (Run again)
-export const TRACKER_VERSION = 2;
+export const TRACKER_VERSION = 3;
 const NEIGH = Object.fromEntries(FACES.split('').map(f => {
   const F = FRAME[f], dirOf = v => { const n = Math.hypot(...v); return FACES.split('').find(g => dot(faceNormal(g), v) / n > 0.9); };
   return [f, { ap: dirOf(F.u), an: dirOf(F.u.map(x => -x)), bp: dirOf(F.v), bn: dirOf(F.v.map(x => -x)) }];
@@ -304,12 +304,40 @@ export function cubeBox(poses, w, h, cx, cy, grow = 0.25) {
 export function colorMaps(rgba, w, box, R) {
   const [x0, y0, x1, y1] = box, bw = x1 - x0, bh = y1 - y0, n = bw * bh, lab = labImage(rgba, w, x0, y0, x1, y1);
   const maps = new Float32Array(6 * n), s2 = 2 * ALIGN.sigma * ALIGN.sigma, eps = Math.exp(-ALIGN.other * ALIGN.other / s2), P = new Float64Array(6);
+  const pl = PLATE.cur && PLATE.w && PLATE.cur.w === w ? PLATE.cur : null, sp2 = 2 * PLATE.sigma * PLATE.sigma;
   for (let p = 0, o = 0; p < n; p++, o += 3) {
     let tot = eps;
     for (let k = 0; k < 6; k++) { const a = ALIGN.lw * (lab[o] - R[k][0]), b = lab[o + 1] - R[k][1], c = lab[o + 2] - R[k][2]; P[k] = Math.exp(-(a * a + b * b + c * c) / s2); tot += P[k]; }
+    if (pl) { // what is usually at this pixel when the cube is not (background, hands): a color close to it is likely that
+      const q = 3 * ((y0 + Math.floor(p / bw)) * w + x0 + p % bw);
+      if (pl.lab[q] >= 0) { const a = ALIGN.lw * (lab[o] - pl.lab[q]), b = lab[o + 1] - pl.lab[q + 1], c = lab[o + 2] - pl.lab[q + 2]; tot += PLATE.w * Math.exp(-(a * a + b * b + c * c) / sp2); }
+    }
     for (let k = 0; k < 6; k++) maps[k * n + p] = P[k] / tot;
   }
   return { maps, x0, y0, bw, bh, n };
+}
+// The background picture (plate): on frames where the cube was tracked, every pixel outside the cube's box (grown by
+// PLATE.grow) is a sample of what is there when the cube is not; per pixel, the median of its samples (Lab; L < 0 where
+// a pixel had fewer than PLATE.min samples: no picture there). With a static camera that is the table, the wall and
+// where the hands usually are. samples: [{ rgba, pose }] at w×h. A tracker given it (cubeTracker({ plate })) counts
+// colors close to it as background.
+export let PLATE = { w: 1, sigma: 10, grow: 0.15, min: 3, cur: null, every: 8, max: 60 };
+export const setPlate = o => { PLATE = { ...PLATE, ...o }; };
+export function buildPlate(samples, w, h, center) {
+  const [cx, cy] = center || [w / 2, h / 2], N = w * h, use = [];
+  for (const { rgba, pose } of samples) { const b = pose && cubeBox([pose], w, h, cx, cy, PLATE.grow); if (b) use.push({ rgba, b }); }
+  const out = new Uint8ClampedArray(N * 4), ok = new Uint8Array(N), vals = [[], [], []];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    vals[0].length = vals[1].length = vals[2].length = 0;
+    const i = y * w + x;
+    for (const { rgba, b } of use) { if (x >= b[0] && x < b[2] && y >= b[1] && y < b[3]) continue; vals[0].push(rgba[4 * i]); vals[1].push(rgba[4 * i + 1]); vals[2].push(rgba[4 * i + 2]); }
+    if (vals[0].length < PLATE.min) continue;
+    ok[i] = 1; for (let c = 0; c < 3; c++) { const v = vals[c].sort((p, q) => p - q); out[4 * i + c] = v[v.length >> 1]; }
+    out[4 * i + 3] = 255;
+  }
+  const lab = labImage(out, w, 0, 0, w, h);
+  for (let i = 0; i < N; i++) if (!ok[i]) lab[3 * i] = -1;
+  return { lab, w, h, frames: use.length, covered: ok.reduce((n, v) => n + v, 0) / N };
 }
 function mapAt(M, k, x, y) {
   const fx = x - M.x0, fy = y - M.y0, ix = Math.floor(fx), iy = Math.floor(fy);
@@ -587,7 +615,13 @@ export function colorAcquire(rgba, w, h, state, { focal, center = null, R = REFS
   const M2 = colorMaps(rgba, w, box2, R);
   return { ...searchPose(starts, M2, state, cx, cy), M: M2 };
 }
-export function cubeTracker({ focal, center, refs, seams } = {}) {
+// tracker options as sent to the worker: plateFrom (frames and poses of an earlier pass) becomes the plate
+export function trackerOpts({ plateFrom, ...o }) {
+  if (!plateFrom?.samples?.length) return o;
+  try { return { ...o, plate: buildPlate(plateFrom.samples.map(x => ({ rgba: new Uint8ClampedArray(x.buf), pose: x.pose })), plateFrom.w, plateFrom.h, o.center) }; }
+  catch { return o; } // (frames already handed to a worker that then failed: no picture)
+}
+export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
   let pose = null, prev = null, weak = 0, sinceTry = Infinity, sinceCheck = 0, R = refs ? [...KEYS].map(k => refs[k]) : REFS0;
   const predict = () => {
     if (!prev) return pose;
@@ -603,7 +637,8 @@ export function cubeTracker({ focal, center, refs, seams } = {}) {
     get pose() { return pose; },
     get colors() { return Object.fromEntries([...KEYS].map((k, i) => [k, R[i]])); },
     reset() { pose = prev = null; weak = 0; sinceTry = Infinity; },
-    step(rgba, w, h, { state, moving = false, alt = [] } = {}) {
+    step(rgba, w, h, opts = {}) { PLATE.cur = plate; try { return this.step0(rgba, w, h, opts); } finally { PLATE.cur = null; } }, // (colorMaps reads the plate while this frame is fitted)
+    step0(rgba, w, h, { state, moving = false, alt = [] } = {}) {
       if (!state || /\?/.test(state)) return { status: 'no-state', faces: [] };
       if (moving) { prev = null; return { status: 'move', faces: [] }; }
       const [cx, cy] = center || [w / 2, h / 2];

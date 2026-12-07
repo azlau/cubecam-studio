@@ -3,6 +3,10 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 54, date: '2026-12-07', title: 'The tracker learns the background', items: [
+    'Preview tracking and B learn what is behind the cube: on the way back over the video, each pixel is compared with what is usually there when the cube is not (the table, the wall, where your hands usually are), so those colors are not taken for stickers. This helps most where one face fills the view and the next one is seen nearly edge-on: on your recordings, those faces within half a sticker went from 31% to 41%.',
+    'Previews made before this are marked as made by an older tracker: Run again to see the new one.',
+  ] },
   { id: 53, date: '2026-12-07', title: 'The preview first', items: [
     'The Faces tab is about the preview (W). Detect faces, Fit cube, Track cube, the 3D pose and colors are folded under <b>More tools</b>, each saying what it is for: the preview does what they do for the whole video.',
     '<b>Use here (U)</b>: on a frame where the preview is off, copy its faces into your labels (not reviewed) and drag the corners where they are wrong, instead of N and four clicks.',

@@ -4,7 +4,7 @@ import { store, LABELS_FORMAT } from './store.js';
 import { FACES, COLORS, COLOR_KEYS, FACE_NAMES, faceStickers, setFaceFromLocal, localToCanon, validate, solved, centersOnly, applyAlg, invertAlg, remapAlg, orientationText, DEFAULT_ORIENTATION, rgb2lab, dE, REF_LAB } from './cube.js';
 import { orientPicker } from './orient-ui.js';
 import { detectFaces } from './detect.js';
-import { detectAll, cubeTracker, TRACKER_VERSION } from './cubefit.js';
+import { detectAll, cubeTracker, trackerOpts, TRACKER_VERSION, PLATE } from './cubefit.js';
 import { FrameSource } from './framesrc.js';
 import { calibrate, faceEvidence, defaultModel, loadModel, saveModel, toLin, best as bestColor } from './colors.js';
 import { followFace, smoothPath } from './trackrun.js';
@@ -1562,9 +1562,9 @@ function trackerClient(opts) {
     w = new Worker(new URL(`./cubeworker.js?v=${APP_VERSION}`, import.meta.url), { type: 'module' });
     w.onmessage = e => { ok = true; const p = waiting.get(e.data.id); waiting.delete(e.data.id); if (e.data.error) p?.rej(new Error(e.data.error)); else p?.res(e.data); };
     w.onerror = e => { e.preventDefault?.(); w.terminate(); w = null; for (const p of waiting.values()) p.retry(); waiting.clear(); };
-    w.postMessage({ type: 'init', opts });
+    w.postMessage({ type: 'init', opts }, (opts.plateFrom?.samples || []).map(x => x.buf));
   } catch { w = null; }
-  const inline = (rgba, wd, ht, args) => { local ||= cubeTracker(opts); const r = local.step(rgba, wd, ht, args); return { r, pose: local.pose }; };
+  const inline = (rgba, wd, ht, args) => { local ||= cubeTracker(trackerOpts(opts)); const r = local.step(rgba, wd, ht, args); return { r, pose: local.pose }; };
   return {
     step(rgba, wd, ht, args) {
       if (!w) return Promise.resolve(inline(rgba, wd, ht, args));
@@ -1580,12 +1580,15 @@ function trackerClient(opts) {
 }
 // Both ways (COLOR_BOTH): after the pass from f0 to the end, a second tracker goes back from the end to f0, and each frame
 // keeps the pose that matches the colors better (a wrong lock one way is rarely there the other way; frames where the
-// cube was lost one way are often followed the other way).
+// cube was lost one way are often followed the other way). The way back also has the background picture (js/cubefit.js
+// buildPlate): from frames of the first pass (every PLATE.every-th, at most PLATE.max), what is at each pixel when the
+// tracked cube is not there (table, wall, where the hands usually are), so those colors are not taken for stickers.
 const COLOR_BOTH = true;
 async function colorTrack(a, { f0, end, dir = 1, force = null, stop = () => false, onFrame = async () => {} }) {
   const fps = a.meta.video?.fps_nominal || 30, step = Math.max(1, Math.round(fps / 30)), rf = recFocalFixed(a), best = new Map();
   let reason = '', last = f0;
   a.src ||= await FrameSource.open(a.file, a.frames);
+  const plateFrom = { samples: [], w: 0, h: 0 }, every = Math.max(PLATE.every, Math.ceil(Math.abs(end - f0) / PLATE.max));
   const pass = async (from, d, to, n) => {
     let tracker = null;
     try {
@@ -1593,11 +1596,13 @@ async function colorTrack(a, { f0, end, dir = 1, force = null, stop = () => fals
         if (stop()) { fr.bmp.close(); reason = 'stopped'; break; }
         if ((fr.i - f0) % step && !force?.has(fr.i)) { fr.bmp.close(); continue; }
         if (n === 0) last = fr.i;
-        tracker ||= trackerClient(rf ? { focal: rf * fr.scale } : {});
+        tracker ||= trackerClient({ ...(rf ? { focal: rf * fr.scale } : {}), ...(n === 1 && plateFrom.samples.length ? { plateFrom } : {}) });
+        const keep = n === 0 && COLOR_BOTH && fr.i % every === 0 ? fr.rgba.slice() : null; // (the step hands the frame to the worker)
         const { r, pose: p } = await tracker.step(fr.rgba, fr.w, fr.h, { state: stateAt(fr.i, a), moving: !!a.labels.moves.find(m => m.f0 <= fr.i && fr.i < m.f1) });
         let pose = null;
         if ((r.status === 'tracked' || r.status === 'acquired') && r.faces.length) {
           pose = { R: p.R, t: p.t, focal: p.focal / fr.scale };
+          if (keep) { plateFrom.samples.push({ buf: keep.buffer, pose: { R: p.R, t: p.t, focal: p.focal } }); plateFrom.w = fr.w; plateFrom.h = fr.h; }
           // each face's outline refined in the image (normalized, the face's own corner order); m: how well it matches
           const e = { f: fr.i, pose, faces: Object.fromEntries(r.faces.map(q => [q.face, q.fixed.map(([x, y]) => [x / fr.w, y / fr.h])])), m: r.match ?? 0 };
           const o = best.get(fr.i); if (!o || e.m > o.m + 0.02) best.set(fr.i, e);

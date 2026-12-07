@@ -13,7 +13,8 @@
 // Defaults: the demo clip (demo/gtd1s/video.webm) with ../cubecam-data/demo/gtd1s-clip/labels.json.
 import { spawn, execFileSync } from 'child_process';
 import fs from 'fs'; import path from 'path'; import { fileURLToPath } from 'url';
-import { cubeTracker, setTrack, TRACK, setAlign, ALIGN, setRefine } from '../js/cubefit.js';
+import { cubeTracker, setTrack, TRACK, setAlign, ALIGN, setRefine, buildPlate, setPlate } from '../js/cubefit.js';
+if (process.env.PLT) setPlate(JSON.parse(process.env.PLT));
 if (process.env.AL) setAlign(JSON.parse(process.env.AL));
 if (process.env.RF) setRefine(JSON.parse(process.env.RF));
 import { predictFaces, interpPose } from '../js/pose.js';
@@ -91,8 +92,30 @@ else for await (const { i, rgba } of frames()) {
 }
 // track backward too (as the app does; --one-way: forward only) (frames decoded in chunks, each run in reverse) and keep, per frame, the direction whose pose
 // matches the colors better
+// as the app: after the forward pass, a background picture from its poses (buildPlate) for the backward pass (--no-plate:
+// none; env PL=2: also a second forward pass with it)
+let plate = null;
+const PLM = process.env.PL ?? (process.argv.includes('--no-plate') || process.argv.includes('--one-way') ? '' : '1');
+if (PLM && !(PATHF && fs.existsSync(PATHF))) {
+  const byF = new Map(tpath.map(p => [p.f, p])), samples = [], EV = +(process.env.PLSTEP || 8);
+  for await (const { i, rgba } of frames()) if (i % EV === 0 && byF.has(i)) samples.push({ rgba, pose: byF.get(i).pose });
+  const tp = performance.now(); plate = buildPlate(samples, W, H); console.log(`plate: ${plate.frames} frames, ${Math.round(plate.covered * 100)}% of the picture, ${Math.round(performance.now() - tp)} ms`);
+  if (+PLM >= 2) {
+    const fw = cubeTracker({ ...(focal ? { focal } : {}), plate }), cur = new Map(tpath.map(p => [p.f, p])); let took = 0;
+    for await (const { i: f, rgba } of frames()) {
+      if (f < FA || f > FB || ((f - FA) % STEP && !truthFrames.has(f))) continue;
+      const r = fw.step(rgba, W, H, { state: stateAt(f), moving: moving(f) });
+      if ((r.status === 'tracked' || r.status === 'acquired') && r.faces.length) {
+        const p = fw.pose, e = { f, pose: { R: p.R, t: p.t, focal: p.focal, W, H }, faces: Object.fromEntries(r.faces.map(q => [q.face, q.fixed.map(([x, y]) => [x / W, y / H])])), m: r.match };
+        const o = cur.get(f); if (!o || e.m > o.m + 0.02 || process.env.PLREPLACE) { cur.set(f, e); took++; }
+      }
+    }
+    tpath.length = 0; tpath.push(...[...cur.values()].sort((x, y) => x.f - y.f)); raw.clear(); for (const x of tpath) raw.set(x.f, x);
+    console.log(`forward with the plate: used on ${took}`);
+  }
+}
 if (!process.argv.includes('--one-way') && !(PATHF && fs.existsSync(PATHF))) {
-  const back = cubeTracker(focal ? { focal } : {}), fwd = new Map(tpath.map(p => [p.f, p])), CH = 120;
+  const back = cubeTracker({ ...(focal ? { focal } : {}), plate }), fwd = new Map(tpath.map(p => [p.f, p])), CH = 120;
   let nb = 0, took = 0;
   for (let b = FB; b >= FA; b -= CH) {
     const a = Math.max(FA, b - CH + 1), chunk = [];
@@ -153,6 +176,8 @@ const summary = {
   found: r3(found.length / rows.length),
   median_st: r3(med(est)), p90_st: r3(q90(est)),
   within_half_st: r3(acc.filter(r => r.status === 'found' && r.err_st <= 0.5).length / (acc.length || 1)), // found and readable, of the non-steep faces
+  // the steep faces on their own (nearly edge-on beside one big face: where the pose is least pinned down); not found counts as not readable
+  steep_median_st: r3(med(rows.filter(r => r.steep).map(r => r.status === 'found' ? r.err_st : 9))), steep_within_half_st: r3(rows.filter(r => r.steep && r.status === 'found' && r.err_st <= 0.5).length / (rows.length - acc.length || 1)),
   within_0_3_st: r3(acc.filter(r => r.status === 'found' && r.err_st <= 0.3).length / (acc.length || 1)),
   median_px: med(accF.map(r => r.err_px)),
   tracker_median_st: r3(med(rawSt)), tracker_faces: rawSt.length,
@@ -162,5 +187,6 @@ const summary = {
 if (VERBOSE) { console.log(line.join(' ')); for (const r of rows) console.log(`${String(r.f).padStart(4)} ${r.face} ${r.status.padEnd(17)} ${r.err_st ?? '–'} st (${r.err_px ?? '–'} px)  tracker ${r.raw_err_st ?? '–'} st  squash ${r.squash}${r.steep ? ' steep' : ''}`); }
 console.log(`statuses: ${Object.entries(status).map(([k, v]) => `${k} ${v}`).join(', ')}`);
 console.log(`found ${Math.round(100 * summary.found)}% of ${rows.length} faces; error (not steep, ${accF.length}): median ${summary.median_st} st, 90% ${summary.p90_st} st (median ${summary.median_px} px); readable (≤ 0.5 st) ${Math.round(100 * summary.within_half_st)}%, ≤ 0.3 st ${Math.round(100 * summary.within_0_3_st)}%; tracker alone median ${summary.tracker_median_st} st on ${summary.tracker_faces}; wobble ${summary.wobble_st} st (90% ${summary.wobble_p90_st}); ${summary.keyframes} keyframes; ${summary.s} s (${summary.ms_per_frame} ms/frame)`);
+console.log(`steep faces (${rows.length - acc.length}): median ${summary.steep_median_st} st, readable ${Math.round(100 * summary.steep_within_half_st)}%`);
 const out = opt('--json', null);
 if (out) fs.writeFileSync(out, JSON.stringify({ labels: path.basename(path.dirname(LABELS)), track: TRACK, align: ALIGN, summary, rows }, null, 1));
