@@ -157,6 +157,18 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   check((await pieces()).some(x => x.grid?.['1,0']) && await A(() => !!window.__ann.labels.tracks[0].keyframes[0].grid?.['1,1']), 'moved grid points come back after a reload');
   await go(60);
   check(await p.locator('#pieceFrames [data-tf="60"]').count() === 1, 'the Faces tab lists the frames with parts');
+  await go(10); await p.keyboard.press('Escape');
+  const tm = await A(() => { const g = window.__tlGeo(), r = g.rows.find(x => x.parts), b = document.querySelector('#timeline, #annTimeline, canvas.timeline')?.getBoundingClientRect(); return { x: g.X(60), y: r.y + g.rowH / 2 - 1, b: b && [b.left, b.top] }; });
+  check(!!tm.b, 'the timeline has a Parts row');
+  if (tm.b) {
+    await p.mouse.click(tm.b[0] + tm.x, tm.b[1] + tm.y); await p.waitForTimeout(300);
+    check(await A(() => window.__ann.cur) === 60 && await A(() => !!window.__ann.psel), `clicking its mark on the timeline goes to frame 60 and selects the part (${await A(() => window.__ann.cur)})`);
+    const first = await A(() => window.__ann.psel);
+    await p.mouse.click(tm.b[0] + tm.x, tm.b[1] + tm.y); await p.waitForTimeout(200);
+    check(await A(() => window.__ann.psel) !== first, 'clicking it again selects the other part there');
+    await p.keyboard.press('Delete'); await p.waitForTimeout(150);
+    check((await pieces()).length === 1, 'and Delete removes it');
+  }
   await p.keyboard.press('n'); await p.keyboard.press('Escape'); await p.waitForTimeout(80);
   check(await A(() => window.__ann.mode) === 'select', 'Esc leaves New face');
   check(errs.length === 0, 'no page errors: ' + errs.join(' | '));

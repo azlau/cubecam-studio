@@ -159,7 +159,7 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   const lanes = () => A(() => Object.fromEntries(window.__ann.labels.tracks.map(t => [t.face, t.keyframes.map(k => k.f + (k.gap ? 'g' : '')).join(',')])));
   const tlPt = (f, lane) => A(([f, lane]) => {
     const A = window.__ann, tl = document.querySelector('#timeline'), r = tl.getBoundingClientRect(), W = tl.clientWidth, H = tl.clientHeight;
-    const rowH = Math.max(10, Math.min(22, (H - 34) / 7)), span = (A.frames.length - 1) / A.tlv.z, x0 = 128, x1 = W - 14;
+    const rowH = Math.max(10, Math.min(22, (H - 34) / 8)), span = (A.frames.length - 1) / A.tlv.z, x0 = 128, x1 = W - 14;
     return [r.left + x0 + (x1 - x0) * (f - A.tlv.v0) / span, r.top + 28 + 'URFDLB'.indexOf(lane) * rowH + rowH / 2 - 1];
   }, [f, lane]);
   const dragTl = async (a, b, shift) => { if (shift) await p.keyboard.down('Shift'); await p.mouse.move(...a); await p.mouse.down(); await p.mouse.move(...b, { steps: 6 }); await p.mouse.up(); if (shift) await p.keyboard.up('Shift'); await p.waitForTimeout(150); };
@@ -281,7 +281,7 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   check(await p.locator('#appNews .news-dot').isVisible(), 'What’s new shows a dot before it was opened');
   await p.click('#appNews'); await p.waitForSelector('#dlg[open] .chg');
   const chg = await p.evaluate(() => ({ n: document.querySelectorAll('#dlg .chg').length, first: document.querySelector('#dlg .chg h4').textContent, news: document.querySelectorAll('#dlg .chg.new').length }));
-  check(chg.n > 10 && /Instructions under the video fit/.test(chg.first) && chg.news === chg.n, `What’s new lists ${chg.n} changes, newest first (${chg.first.slice(0, 30)}…), all new on the first visit`);
+  check(chg.n > 10 && /Parts on the timeline/.test(chg.first) && chg.news === chg.n, `What’s new lists ${chg.n} changes, newest first (${chg.first.slice(0, 30)}…), all new on the first visit`);
   await p.click('#dlg button[value="ok"]'); await p.reload(); await p.waitForSelector('#v-library:not([hidden])');
   check(!(await p.locator('#appNews .news-dot').isVisible()), 'the dot is gone after opening it');
   console.log(fails ? `${fails} FAILURES` : 'ALL CHECKS PASSED', 'errors:', errs);

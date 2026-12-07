@@ -2472,7 +2472,7 @@ function drawTimeline() {
   if (A.cur < tv.v0) tv.v0 = A.cur - span * 0.05; else if (A.cur > tv.v0 + span) tv.v0 = A.cur - span * 0.95;
   tv.v0 = clamp(tv.v0, 0, Math.max(0, N - 1 - span));
   const X = f => x0 + (x1 - x0) * (f - tv.v0) / span, ppf = (x1 - x0) / span;
-  const st = A.labels.cube.state, rowH = clamp((H - 34) / 7, 10, 22), tracks = A.labels.tracks;
+  const st = A.labels.cube.state, rowH = clamp((H - 34) / 8, 10, 22), tracks = A.labels.tracks;
   const lanes = [...FACES].map(face => ({ face, t: tracks.find(x => x.face === face) }));
   c.fillStyle = '#12151b'; c.fillRect(0, 0, W, 22);
   c.fillStyle = '#98a1b0'; c.font = '600 11px system-ui'; c.textBaseline = 'middle'; c.textAlign = 'left';
@@ -2495,6 +2495,12 @@ function drawTimeline() {
     if (rowH >= 14) { c.fillStyle = '#98a1b0'; c.font = '500 11.5px system-ui'; c.fillText(n ? `Moves · ${n}` : 'Moves', 28, y + rowH / 2); }
     c.fillStyle = '#98a1b0'; c.font = '700 10px system-ui'; c.textAlign = 'center'; c.fillText('⟳', 17, y + rowH / 2); c.textAlign = 'left';
     rows.push({ moves: true, y0: y - 1, y1: y + rowH - 1, y });
+  }
+  { // parts lane: a mark on every frame with parts of faces
+    const y = 28 + 7 * rowH, n = pieces().length;
+    if (rowH >= 14) { c.fillStyle = '#98a1b0'; c.font = '500 11.5px system-ui'; c.fillText(n ? `Parts · ${n}` : 'Parts', 28, y + rowH / 2); }
+    c.strokeStyle = '#3fd0ff'; c.lineWidth = 1.4; c.strokeRect(13, y + rowH / 2 - 4, 8, 8); c.beginPath(); c.moveTo(13, y + rowH / 2); c.lineTo(21, y + rowH / 2); c.stroke();
+    rows.push({ parts: true, y0: y - 1, y1: y + rowH - 1, y });
   }
   c.save(); c.beginPath(); c.rect(x0 - 7, 0, x1 - x0 + 14, H); c.clip();
   c.font = '11px ui-monospace, Menlo, monospace'; c.fillStyle = '#6b7383'; c.strokeStyle = '#2a303b'; c.lineWidth = 1;
@@ -2534,6 +2540,15 @@ function drawTimeline() {
     }
     c.textBaseline = 'middle';
   }
+  { // parts: one mark per frame (a number where there are several), the selected part's filled
+    const r = rows.find(x => x.parts), byF = new Map(); for (const x of pieces()) byF.set(x.f, [...(byF.get(x.f) || []), x]);
+    const sp = pieceSel(), m = r.y + rowH / 2 - 1, s = Math.min(5, rowH / 2 - 1);
+    for (const [f, xs] of byF) {
+      const x = X(f); if (x < x0 - 8 || x > x1 + 8) continue;
+      c.beginPath(); c.rect(x - s, m - s, 2 * s, 2 * s); c.fillStyle = sp && sp.f === f ? '#3fd0ff' : 'rgba(63,208,255,.25)'; c.fill(); c.strokeStyle = '#3fd0ff'; c.lineWidth = 1.2; c.stroke();
+      if (xs.length > 1 && rowH >= 14) { c.fillStyle = '#cfefff'; c.font = '600 9.5px system-ui'; c.fillText(String(xs.length), x + s + 2, m); }
+    }
+  }
   if (tlDrag?.kind === 'move' && tlDrag.target) { // where the dragged keyframes will land
     const r = tlDrag.target, same = r.face === tlDrag.t.face, m = r.y + rowH / 2, s = Math.min(5, rowH / 2 - 1);
     c.strokeStyle = same ? '#6b7383' : '#5b8cff'; c.lineWidth = 1.5; c.setLineDash([4, 3]); c.strokeRect(x0 - 6, r.y - 1, x1 - x0 + 12, rowH); c.setLineDash([]);
@@ -2566,6 +2581,7 @@ function bindTimeline() {
       const m = ms.find(m => x >= X(m.f0) - 2 && x <= Math.max(X(m.f1), X(m.f0) + 3) + 2);
       return m ? { row, mv: m, edge: null } : { row };
     }
+    if (row?.parts) return { row };
     if (!row?.t || x < tlGeo.x0 - 6) return { row };
     const ks = row.t.keyframes, X = tlGeo.X, key = ks.find(k => Math.abs(X(k.f) - x) <= 6);
     if (key) return { row, key };
@@ -2580,6 +2596,12 @@ function bindTimeline() {
     if (h.row?.id && A.sel !== h.row.id) { A.sel = h.row.id; renderSide(); requestRender(); }
     if (x < tlGeo.LBL - 4) return drawTimeline();
     video.pause(); tl.setPointerCapture(e.pointerId);
+    if (h.row?.parts) { // a part's mark: go to its frame and select it (again: the next part there)
+      const X = tlGeo.X, fs = [...new Set(pieces().map(x => x.f))], f = fs.filter(f => Math.abs(X(f) - x) <= 6).sort((a, b) => Math.abs(X(a) - x) - Math.abs(X(b) - x))[0];
+      if (f == null) { tlDrag = { kind: 'scrub', x, y }; return seek(tlGeo.inv(x)); }
+      const xs = pieces().filter(p => p.f === f), i = xs.findIndex(p => p.id === A.psel);
+      seek(f); A.psel = xs[(i + 1) % xs.length].id; A.sel = null; A.ksel = null; renderSide(); requestRender(); drawTimeline(); return;
+    }
     if (h.row?.moves) {
       if (!h.mv) { if (A.msel) { A.msel = null; renderSide(); } tlDrag = { kind: 'scrub', x, y }; return seek(tlGeo.inv(x)); }
       A.msel = h.mv.id; A.ksel = null; renderSide();

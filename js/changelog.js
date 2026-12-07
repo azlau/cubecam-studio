@@ -3,6 +3,9 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 64, date: '2026-12-08', title: 'Parts on the timeline', items: [
+    'The timeline has a <b>Parts</b> row under Moves: a mark on every frame with parts of faces (a number where there are several). Click a mark to go there and select the part (again: the next part on that frame); Delete removes it.',
+  ] },
   { id: 63, date: '2026-12-08', title: 'Instructions under the video fit', items: [
     'The bar under the video is a little taller and its text takes two lines where needed, so the instructions are not cut off with “…”; hover over it to see all of it.',
     'In a narrow window, New face shows only the current shape: click it (or press G) for the next one.',

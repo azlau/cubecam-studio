@@ -54,7 +54,7 @@ const key = (f, face) => ({ f, corners: truth[f][face].corners, occluded: [], sr
   await go(32);
   const geo = await p.evaluate(() => { const r = document.getElementById('timeline').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
   const tlX = f => p.evaluate(f => { const A = window.__ann, x0 = 128, x1 = document.getElementById('timeline').clientWidth - 14, span = (A.frames.length - 1) / A.tlv.z; return x0 + (x1 - x0) * (f - A.tlv.v0) / span; }, f);
-  const rowY = await p.evaluate(() => { const H = document.getElementById('timeline').clientHeight, rowH = Math.max(10, Math.min(22, (H - 34) / 7)); return 28 + 6 * rowH + rowH / 2; });
+  const rowY = await p.evaluate(() => { const H = document.getElementById('timeline').clientHeight, rowH = Math.max(10, Math.min(22, (H - 34) / 8)); return 28 + 6 * rowH + rowH / 2; });
   await p.evaluate(() => { window.__ann.tlv.z = 4; window.__ann.tlv.v0 = 0; }); await go(32);
   const xe = await tlX(34), xm = (await tlX(30) + await tlX(34)) / 2, ppf = (await tlX(10)) - (await tlX(9));
   await p.mouse.move(geo.x + xe, geo.y + rowY); await p.mouse.down(); await p.mouse.move(geo.x + xe + 3 * ppf, geo.y + rowY, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(150);
