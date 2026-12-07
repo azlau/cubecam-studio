@@ -407,3 +407,11 @@ body.trying .folder-only, body.no-rec .rec-only { display: none !important; }
   .pill-hint { display: none; }
   .rec-bar { flex-wrap: wrap; }
 }
+/* Faces tab: the hand tools, folded under More tools (remembered) */
+details.more > summary { list-style: none; cursor: pointer; }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary h3 { margin: 0; display: flex; align-items: baseline; gap: 8px; }
+details.more > summary h3::before { content: '▸'; color: var(--mut); font-size: 11px; transition: transform .15s; display: inline-block; }
+details.more[open] > summary h3::before { transform: rotate(90deg); }
+details.more .sub { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
+details.more .sub > h4 { margin: 0 0 6px; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }

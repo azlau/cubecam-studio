@@ -281,7 +281,7 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   check(await p.locator('#appNews .news-dot').isVisible(), 'What’s new shows a dot before it was opened');
   await p.click('#appNews'); await p.waitForSelector('#dlg[open] .chg');
   const chg = await p.evaluate(() => ({ n: document.querySelectorAll('#dlg .chg').length, first: document.querySelector('#dlg .chg h4').textContent, news: document.querySelectorAll('#dlg .chg.new').length }));
-  check(chg.n > 10 && /More room for the video/.test(chg.first) && chg.news === chg.n, `What’s new lists ${chg.n} changes, newest first (${chg.first.slice(0, 30)}…), all new on the first visit`);
+  check(chg.n > 10 && /The preview first/.test(chg.first) && chg.news === chg.n, `What’s new lists ${chg.n} changes, newest first (${chg.first.slice(0, 30)}…), all new on the first visit`);
   await p.click('#dlg button[value="ok"]'); await p.reload(); await p.waitForSelector('#v-library:not([hidden])');
   check(!(await p.locator('#appNews .news-dot').isVisible()), 'the dot is gone after opening it');
   console.log(fails ? `${fails} FAILURES` : 'ALL CHECKS PASSED', 'errors:', errs);

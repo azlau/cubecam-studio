@@ -70,6 +70,17 @@ const URL0 = 'http://127.0.0.1:8765/';
     check(rep.format === 'cubecam-cube-tracking-test' && rep.rows.length === rep.summary.truth_faces && rep.rows.length >= 1 && !rep._pred && rep.rows.every(r => r.truth.length === 4), `Details lists each face and downloads the report (${rep.rows.length} faces, no images)`);
     await p.click('#dlg [value=ok]'); await p.waitForTimeout(200);
   }
+  // More tools (detect, fit, track, 3D pose, colors) is folded by default; the preview is what the tab is about
+  check(await p.evaluate(() => !document.querySelector('#moreTools').open) && !(await p.isVisible('[data-act=calibrate]')) && /Cube lost/.test(await p.textContent('#ibMain')) && /Big error/.test(await p.textContent('#ibMain')), 'More tools is folded; the bar names its steps (Cube lost, Big error)');
+  // U / Use here: the preview's faces on this frame become keyframes, not reviewed, to correct; Ctrl+Z takes them back
+  await p.fill('#tFrame', '200'); await p.press('#tFrame', 'Enter'); await p.waitForTimeout(400);
+  const nu = await p.evaluate(() => window.__ann.labels.tracks.filter(t => t.keyframes.some(k => k.f === 200)).length);
+  check(nu === 0 && await p.isVisible('#infoBar [data-ib=use]'), 'on a frame you have not labeled, the bar offers Use here');
+  await p.locator('#annStage').hover(); await p.keyboard.press('u'); await p.waitForTimeout(300);
+  const used = await p.evaluate(() => window.__ann.labels.tracks.flatMap(t => t.keyframes.filter(k => k.f === 200).map(k => ({ face: t.face, src: k.src, reviewed: k.reviewed }))));
+  check(used.length >= 1 && used.every(k => k.src === 'track' && k.reviewed === false) && !(await p.isVisible('#infoBar [data-ib=use]')), `U copies the preview's faces here, not reviewed (${used.map(k => k.face).join(', ')})`);
+  await p.keyboard.press('Control+z'); await p.waitForTimeout(300);
+  check(await p.evaluate(() => !window.__ann.labels.tracks.some(t => t.keyframes.some(k => k.f === 200))), 'Ctrl+Z takes them back');
   // J: the frame where a label helps most (no test frames here), then Skip suggests another
   await p.keyboard.press('j'); await p.waitForTimeout(400);
   const sg = await p.evaluate(() => ({ f: window.__ann.cur, s: window.__ann.suggested, moves: window.__ann.labels.moves.map(m => [m.f0, m.f1]) }));

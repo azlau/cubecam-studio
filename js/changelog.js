@@ -3,6 +3,12 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 53, date: '2026-12-07', title: 'The preview first', items: [
+    'The Faces tab is about the preview (W). Detect faces, Fit cube, Track cube, the 3D pose and colors are folded under <b>More tools</b>, each saying what it is for: the preview does what they do for the whole video.',
+    '<b>Use here (U)</b>: on a frame where the preview is off, copy its faces into your labels (not reviewed) and drag the corners where they are wrong, instead of N and four clicks.',
+    'The steps in the bar under the video are named <b>Cube lost</b> (where the preview does not follow the cube) and <b>Big error</b> (a face you labeled that it misses by more than 0.3 sticker).',
+    'Colors are learned by themselves once about 4 frames are labeled, and again as you label more: no need to press Calibrate.',
+  ] },
   { id: 52, date: '2026-12-07', title: 'More room for the video', items: [
     'The side bar folds to icons: the button at its foot, or <b>\\</b>. It stays folded until you unfold it.',
     'Under the video, one bar is always there, so the video never changes size: what is labeled on this frame, why J suggested it, the preview and its error, or what to do in the current mode. The instructions for a new face (N), Fit cube and tracking, and the faces found by Detect, are now in this bar instead of over the video.',

@@ -13,6 +13,7 @@ const FRAMES = [20, 50, 80, 110, 140];
 (async () => {
   const b = await chromium.launch();
   const p = await (await b.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+  await p.addInitScript(() => { if (!localStorage.getItem('cubecam.moreTools')) localStorage.setItem('cubecam.moreTools', 'true'); }); // the tools folded under More tools: open
   const errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.route('**/__test/t.webm', r => r.fulfill({ body: fs.readFileSync(SP + '/test.webm'), contentType: 'video/webm' }));
   await p.goto('http://127.0.0.1:8765/?storage=opfs'); await p.waitForSelector('#v-library:not([hidden])');
@@ -65,6 +66,7 @@ const FRAMES = [20, 50, 80, 110, 140];
   const lit = await p.evaluate(() => { const c = document.getElementById('cube3d'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 0 && (d[i] > 120 || d[i + 1] > 120 || d[i + 2] > 120)) n++; return n / (d.length / 4); });
   check(lit > 0.1 && /As the camera sees it/.test(await p.locator('#cube3dCap').textContent()), `3D view drawn (${Math.round(lit * 100)}% colored) as the camera sees it`);
   await p.screenshot({ path: SP + '/pose_3d.png' });
+  await p.locator('#cube3d').scrollIntoViewIfNeeded();
   const cb = await p.locator('#cube3d').boundingBox();
   await p.mouse.move(cb.x + cb.width / 2, cb.y + cb.height / 2); await p.mouse.down(); await p.mouse.move(cb.x + cb.width / 2 + 120, cb.y + cb.height / 2 + 30, { steps: 5 }); await p.mouse.up();
   const v1 = await snap3();

@@ -22,6 +22,7 @@ function trueColor(f, e) {
 (async () => {
   const b = await chromium.launch();
   const p = await (await b.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+  await p.addInitScript(() => { if (!localStorage.getItem('cubecam.moreTools')) localStorage.setItem('cubecam.moreTools', 'true'); localStorage.setItem('cubecam.autoColors', 'false'); }); // the tools folded under More tools: open
   const errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.route('**/__test/t.webm', r => r.fulfill({ body: fs.readFileSync(SP + '/test.webm'), contentType: 'video/webm' }));
   await p.goto('http://127.0.0.1:8765/?storage=opfs'); await p.waitForSelector('#v-library:not([hidden])');
@@ -46,14 +47,14 @@ function trueColor(f, e) {
   const go = async f => { await p.fill('#tFrame', String(f)); await p.press('#tFrame', 'Enter'); await p.waitForTimeout(350); };
 
   // ---- before calibration ----
-  check(await p.isVisible('#colorSec') && /not calibrated/.test(await p.textContent('#colorSec')), 'the Faces tab says the colors are not calibrated');
+  check(await p.isVisible('#colorSec') && /typical/.test(await p.textContent('#colorSec h4')), 'the Faces tab says the colors are the typical ones');
   check(await p.evaluate(() => window.__colorModel()) === null, 'no color model yet');
   // ---- calibrate ----
   await p.click('#colorSec [data-act=calibrate]');
   await p.waitForFunction(() => window.__colorModel(), null, { timeout: 30000 });
   const cm = await p.evaluate(() => ({ ...window.__ann.labels.color_model, colors: undefined }));
   check(cm.n >= 60 && cm.keyframes === 5 && cm.faces === 10, `Calibrate colors reads the 5 keyframes: ${cm.n} stickers on ${cm.faces} faces`);
-  check(/Calibrated on \d+ stickers from 5 frames/.test(await p.textContent('#colorStatus')), `the panel says so ("${(await p.textContent('#colorStatus')).slice(0, 50)}…")`);
+  check(/Learned from \d+ stickers on 5 labeled frames/.test(await p.textContent('#colorStatus')), `the panel says so ("${(await p.textContent('#colorStatus')).slice(0, 50)}…")`);
 
   // ---- evidence between keyframes ----
   let n = 0, right = 0, fromPose = 0, poseRight = 0, unsure = 0, hand = 0, handOk = 0; const wrong = [];
@@ -101,7 +102,7 @@ function trueColor(f, e) {
   const saved = await p.evaluate(async () => JSON.parse(await (await (await (await (await (await navigator.storage.getDirectory()).getDirectoryHandle('recordings')).getDirectoryHandle('col')).getFileHandle('labels.json')).getFile()).text()));
   check(saved.color_model && Object.keys(saved.color_model.colors).length === 6 && saved.color_model.colors.G.mean.length === 3, 'the model is saved in labels.json (color_model: a mean and covariance per color)');
   await open();
-  check(!!(await p.evaluate(() => window.__colorModel())) && /calibrated/.test(await p.textContent('#colorSec h3')) && !/not calibrated/.test(await p.textContent('#colorSec h3')), 'reopened: the recording is still calibrated');
+  check(!!(await p.evaluate(() => window.__colorModel())) && /learned/.test(await p.textContent('#colorSec h4')), 'reopened: the recording is still calibrated');
   await go(95);
   const ev2 = await p.evaluate(() => window.__evidence()); let r2 = 0, n2 = 0;
   for (const e of ev2) { const tc = trueColor(95, e); if (!tc || e.i % 9 === 4 || underHand(e.at)) continue; n2++; if (e.best === tc) r2++; }
