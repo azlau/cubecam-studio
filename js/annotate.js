@@ -15,7 +15,7 @@ import { benchmark, stretches, summaryText, isTruth, outlineError, squash, STEEP
 import { fitPose, fitPoints, predictFaces, estimateFocal, rotvec, rodrigues, fovDeg, cubeEdges, interpPose, cornerPoints, faceFacing, CUBE_CORNERS } from './pose.js';
 import { drawCube3D, turn, mm, layerTurn, turnProgress, turnedStickers, turnedLayerEdges, poseStickers } from './cube3d.js';
 
-let poseOn = prefs.get('posePred', true), poseInterp = prefs.get('poseInterp', true), opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), quadZ = prefs.get('quadZoom', 1), quadInner = prefs.get('quadInner', true), quadOthers = prefs.get('quadOthers', true), newGrid = prefs.get('newGrid', true), partSize = Math.max(0, Math.min(5, prefs.get('partSize', 0) | 0)), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
+let poseOn = prefs.get('posePred', true), poseInterp = prefs.get('poseInterp', true), opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), quadZ = prefs.get('quadZoom', 1), quadInner = prefs.get('quadInner', true), quadOthers = prefs.get('quadOthers', true), newGrid = prefs.get('newGrid', true), partSize = Math.max(0, Math.min(8, prefs.get('partSize', 0) | 0)), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
 const video = $('#annVideo'), cv = $('#annCanvas'), ctx = cv.getContext('2d'), stage = $('#annStage');
 const tl = $('#timeline'), tctx = tl.getContext('2d');
 const grab = document.createElement('canvas'), gctx = grab.getContext('2d', { willReadFrequently: true });
@@ -912,7 +912,15 @@ function suggest(corners, excludeFaces) {
 // the way, or pulled away from the others, is labeled as parts that need not line up. Parts are kept apart from the
 // face tracks (labels.pieces), so tools working on whole faces never see them. The first side clicked runs along the
 // part's columns (its long side); rows × cols.
-const PART_SIZES = [[3, 3], [2, 3], [1, 3], [2, 2], [1, 2], [1, 1]];
+const PART_SIZES = [[3, 3], [2, 3], [3, 2], [1, 3], [3, 1], [2, 2], [1, 2], [2, 1], [1, 1]];
+// a size as a picture: a face's 3×3 faint, the part's cells filled; its top edge is the first side clicked, from the
+// dot (rows × cols: cols cells along the first side)
+function sizeIcon([r, c]) {
+  const u = 6, o = 2.5; let cells = '';
+  for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) cells += i < c && j < r ? `<rect x="${o + i * u}" y="${o + j * u}" width="${u - 1}" height="${u - 1}" rx=".8" fill="currentColor"/>` : `<rect x="${o + i * u + 0.5}" y="${o + j * u + 0.5}" width="${u - 2}" height="${u - 2}" rx=".8" fill="none" stroke="currentColor" stroke-width=".8" opacity=".45"/>`;
+  return `<svg class="size-ico" viewBox="0 0 22 22" width="22" height="22" aria-hidden="true">${cells}<circle cx="${o}" cy="${o}" r="2.2" fill="#ff9f1c" stroke="#000" stroke-width=".6"/></svg>`;
+}
+const sizeTitle = ([r, c]) => r === 3 && c === 3 ? 'A whole face (3×3)' : `Part of a face: ${c} cell${c === 1 ? '' : 's'} along the first side you click (from the dot), ${r} along the second`;
 const pieces = () => (A.labels.pieces ||= []);
 const pieceSel = () => A.psel && pieces().find(x => x.id === A.psel) || null;
 const piecesAt = (f = A.cur) => pieces().filter(x => x.f === f);
@@ -944,6 +952,12 @@ function centerOptions(x) {
   for (let r = Math.max(0, x.rows - 2); r <= Math.min(1, x.rows - 1); r++) for (let c = Math.max(0, x.cols - 2); c <= Math.min(1, x.cols - 1); c++) out.push([r, c]);
   return out;
 }
+function setPieceShape(i) {
+  const x = pieceSel(), z = PART_SIZES[i]; if (!x || !z || (x.rows === z[0] && x.cols === z[1])) return;
+  snap('Part of a face: shape'); const had = x.grid && Object.keys(x.grid).length;
+  x.rows = z[0]; x.cols = z[1]; delete x.grid; if (x.face) x.center = centerOptions(x)[0];
+  if (had) toast('Its moved grid points were put back: the grid has changed.'); changed();
+}
 function cycleCenter(d) {
   const x = pieceSel(); if (!x) return false;
   if (!x.face) { toast('Set the part\'s face first (1–6), if its centre sticker is in it.'); return true; }
@@ -961,13 +975,13 @@ function pieceHit(p) { // the selected part's corner handle, else the smallest p
 function drawPieces() {
   for (const x of piecesAt()) {
     const S = x.corners.map(toScreen), sel = x.id === A.psel;
-    drawLabelGrid(x.corners, x.rows, x.cols, x.grid, sel ? '#3fd0ff' : 'rgba(63,208,255,.8)', sel ? 1.6 : 1.1, sel && A.mode === 'select');
+    drawLabelGrid(x.corners, x.rows, x.cols, x.grid, sel ? '#3fd0ff' : 'rgba(63,208,255,.8)', sel ? 1.6 : 1.1, sel && A.mode === 'select' && A.gridEdit);
     if (x.face && x.center) { // the centre sticker: a ring in the face's colour
       const Hm = homog(S), [cx, cy] = Hm((x.center[1] + 0.5) / x.cols, (x.center[0] + 0.5) / x.rows), r = clamp(Math.min(dist(S[0], S[1]) / x.cols, dist(S[0], S[3]) / x.rows) * 0.36, 6, 20), c = COLORS[centerOf(x.face)];
       ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.lineWidth = 4.5; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.stroke(); ctx.lineWidth = 2.8; ctx.strokeStyle = c.hex; ctx.stroke();
       ctx.beginPath(); ctx.arc(cx, cy, 1.8, 0, 7); ctx.fillStyle = c.hex; ctx.fill();
     }
-    ctx.setLineDash([]); ctx.strokeStyle = sel ? '#3fd0ff' : 'rgba(63,208,255,.8)'; ctx.lineWidth = sel ? 2.2 : 1.4; ctx.beginPath(); S.forEach((q, i) => i ? ctx.lineTo(...q) : ctx.moveTo(...q)); ctx.closePath(); ctx.stroke();
+    ctx.setLineDash([]); ctx.strokeStyle = sel ? '#3fd0ff' : 'rgba(63,208,255,.8)'; ctx.lineWidth = sel ? 2.2 : 1.4; ctx.beginPath(); outlinePts(x.corners, x.rows, x.cols, x.grid).map(toScreen).forEach((q, i) => i ? ctx.lineTo(...q) : ctx.moveTo(...q)); ctx.closePath(); ctx.stroke();
     if (sel) S.forEach((q, i) => { ctx.beginPath(); ctx.arc(q[0], q[1], i ? 5 : 6.5, 0, 7); ctx.fillStyle = i ? '#3fd0ff' : '#fff'; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.stroke(); });
     const label = `${x.face || '?'} ${sizeTxt([x.rows, x.cols])}`, top = S.reduce((m, q) => q[1] < m[1] ? q : m, S[0]);
     ctx.font = '600 11px system-ui'; const tw = ctx.measureText(label).width;
@@ -982,9 +996,11 @@ function pieceSection() {
   const chips = frames.length ? `<div class="chips" id="pieceFrames">${frames.slice(0, 30).map(f => `<button class="chip" data-tf="${f}">${f}</button>`).join('')}${frames.length > 30 ? ` <span class="mut sm">…${frames.length - 30} more</span>` : ''}</div>` : '';
   if (!x) return `<div class="sec" id="pieceSec"><h3>Parts of faces <span class="mut sm">${all.length} on ${frames.length} frame${frames.length === 1 ? '' : 's'}</span></h3>${chips}</div>`;
   return `<div class="sec editor" id="pieceSec"><h3>Part of a face · ${sizeTxt([x.rows, x.cols])} <span class="mut sm">frame ${x.f}</span></h3>
+    <div class="part-sizes side" role="group" aria-label="Shape">${PART_SIZES.map((z, i) => `<button class="btn sm${z[0] === x.rows && z[1] === x.cols ? ' on' : ''}" data-pshape="${i}" aria-pressed="${z[0] === x.rows && z[1] === x.cols}" aria-label="${sizeTxt(z)}" title="${sizeTitle(z)}; the white corner is the dot">${sizeIcon(z)}</button>`).join('')}</div>
     <div class="face-pick" role="group" aria-label="Which face this part is on">${FACES.split('').map(f => { const c = COLORS[centerOf(f)]; return `<button data-pface="${f}" aria-pressed="${f === x.face}" style="background:${c.hex};color:${c.ink}" title="${esc(FACE_NAMES[f])} (${FACES.indexOf(f) + 1})">${f}</button>`; }).join('')}<button data-pface="" aria-pressed="${!x.face}" title="Not known: no centre in view (0)">?</button></div>
     <p class="mut sm" style="margin:6px 0 8px">Drag its corners and grid points (Shift: finer); the white corner is where you started, its first side runs along the ${x.cols} column${x.cols === 1 ? '' : 's'}. Set its face only if the face's centre sticker is in this part; otherwise leave it at ? and just fit its corners and grid points. ${Object.keys(x.grid || {}).length ? `${Object.keys(x.grid).length} grid point${Object.keys(x.grid).length === 1 ? '' : 's'} moved. ` : ''}Parts do not move other labels.</p>
     ${x.face && x.center ? `<p class="sm" style="margin:0 0 8px">Centre sticker: the ring (row ${x.center[0] + 1}, column ${x.center[1] + 1}).${centerOptions(x).length > 1 ? ` <button class="btn sm" data-act="cycleCenter" title="R; Shift+R goes back">Other cell</button> <kbd>R</kbd>` : ''}</p>` : ''}
+    <div class="row" style="gap:6px;margin-bottom:8px"><button class="btn sm${A.gridEdit ? ' on' : ''}" data-act="gridEdit" aria-pressed="${!!A.gridEdit}" title="Drag its grid points, not only its corners (Y)">Edit grid points <kbd>Y</kbd></button>${x.grid ? `<button class="btn sm" data-act="gridReset" title="Put its moved grid points back">Put grid back</button>` : ''}</div>
     <button class="btn sm" data-act="delPiece">Delete part</button>
     ${chips ? `<p class="mut sm" style="margin:10px 0 4px">Frames with parts:</p>${chips}` : ''}</div>`;
 }
@@ -999,7 +1015,8 @@ function gridOf(sel = true) { // the selected face's grid on this frame (its key
   const x = pieceSel(); if (x && x.f === A.cur) return { x, rows: x.rows, cols: x.cols, corners: x.corners, grid: x.grid || null };
   return null;
 }
-function gridHit(p) { // a grid point of the selected face or part that is not a corner
+function gridHit(p) { // a grid point of the selected face or part that is not a corner (while editing grid points)
+  if (!A.gridEdit) return null;
   const G = gridOf(); if (!G) return null;
   const pts = labelGrid(G.corners, G.rows, G.cols, G.grid).filter(q => !q.corner);
   let best = null, bd = 8; for (const q of pts) { const d = dist(toScreen(q.at), p); if (d < bd) { bd = d; best = q; } }
@@ -1010,9 +1027,17 @@ function setGridPoint(G, key, at) { // on a face, the point belongs to this fram
   if (G.t) { o = G.t.keyframes.find(k => k.f === A.cur); if (!o) { const at0 = trackAt(G.t, A.cur); o = setKey(G.t, A.cur, at0.corners.map(q => q.slice()), at0.occ.slice()); } else touch(o); }
   (o.grid ||= {})[key] = at; return o;
 }
-function resetGridPoint(p) {
-  const h = A.mouse && gridHit(A.mouse); if (!h?.q.moved) return false;
-  const o = h.G.x || h.G.k; snap('Reset grid point'); delete o.grid[h.q.key]; if (!Object.keys(o.grid).length) delete o.grid; changed(); return true;
+function resetGridPoint() { // while editing grid points: the moved one under the pointer, else all of the selected face's / part's here
+  if (!A.gridEdit) return false;
+  const h = A.mouse && gridHit(A.mouse);
+  if (h?.q.moved) { const o = h.G.x || h.G.k; snap('Put back a grid point'); delete o.grid[h.q.key]; if (!Object.keys(o.grid).length) delete o.grid; changed(); return true; }
+  const G = gridOf(), o = G && (G.x || G.k), n = o?.grid ? Object.keys(o.grid).length : 0;
+  if (!n) { toast('No moved grid points on the selected face here.'); return true; }
+  snap('Put back grid points'); delete o.grid; toast(`${n} grid point${n === 1 ? '' : 's'} put back (Ctrl+Z undoes).`); changed(); return true;
+}
+function toggleGridEdit(on = !A.gridEdit) {
+  if (on && !gridOf()) return toast('Select a face or a part first: then Y lets you drag its grid points.');
+  A.gridEdit = on; renderSide(); requestRender();
 }
 // A keyframe written for another corner order (R): its moved grid points get the names they have in the new order.
 function rekeyGrid(grid, from, to, rows = 3, cols = 3) {
@@ -1022,6 +1047,16 @@ function rekeyGrid(grid, from, to, rows = 3, cols = 3) {
   return out;
 }
 const shiftGrid = (grid, dx, dy) => grid && Object.fromEntries(Object.entries(grid).map(([k, q]) => [k, [clampC(q[0] + dx), clampC(q[1] + dy)]]));
+// the outline through the grid points on it (in order around: corner 0 → 1 → 2 → 3), so a moved edge point bends it
+function outlinePts(corners, rows, cols, grid) {
+  if (!grid) return corners;
+  const P = labelGrid(corners, rows, cols, grid), at = (i, j) => P[j * (cols + 1) + i].at, out = [];
+  for (let i = 0; i < cols; i++) out.push(at(i, 0));
+  for (let j = 0; j < rows; j++) out.push(at(cols, j));
+  for (let i = cols; i > 0; i--) out.push(at(i, rows));
+  for (let j = rows; j > 0; j--) out.push(at(0, j));
+  return out;
+}
 // the grid lines through the grid points (bent where points were moved), and handles on the selected one
 function drawLabelGrid(corners, rows, cols, grid, color, lw, handles) {
   const P = labelGrid(corners, rows, cols, grid), S = P.map(q => toScreen(q.at)), at = (i, j) => S[j * (cols + 1) + i];
@@ -1073,12 +1108,12 @@ function render() {
   for (const { t, at } of visibleTracks()) {
     if (A.trk && (t === A.trk.t || A.trk.kind === 'cube')) continue;
     if (pvOn && !A.preview.mine) continue;
-    const sel = t.id === A.sel, S = at.corners.map(toScreen), Hm = homog(S);
-    ctx.beginPath(); S.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath();
+    const sel = t.id === A.sel, S = at.corners.map(toScreen), Hm = homog(S), kg0 = at.key ? t.keyframes.find(k => k.f === A.cur)?.grid : null;
+    ctx.beginPath(); outlinePts(at.corners, 3, 3, kg0).map(toScreen).forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath();
     ctx.fillStyle = sel ? 'rgba(91,140,255,.12)' : 'rgba(255,255,255,.04)'; ctx.fill();
     ctx.lineWidth = sel ? 2.2 : 1.4; ctx.strokeStyle = sel ? '#5b8cff' : 'rgba(255,255,255,.8)'; ctx.stroke();
     const kg = at.key ? t.keyframes.find(k => k.f === A.cur)?.grid : null;
-    drawLabelGrid(at.corners, 3, 3, kg, sel ? 'rgba(91,140,255,.75)' : 'rgba(255,255,255,.4)', 1, sel && A.mode === 'select');
+    drawLabelGrid(at.corners, 3, 3, kg, sel ? 'rgba(91,140,255,.75)' : 'rgba(255,255,255,.4)', 1, sel && A.mode === 'select' && A.gridEdit);
     const cols = faceStickers(st, t.face, t.rot), occ = new Set(at.occ), cell = Math.min(dist(S[0], S[1]), dist(S[0], S[3])) / 3, r = clamp(cell * 0.2, 3.5, 13);
     const chk = checkOn && (video.paused || sel) ? colorCheck(t, at) : null;
     cols.forEach((c, k) => {
@@ -1206,8 +1241,9 @@ function render() {
   if (A.trk) { /* no magnifier or corner view while tracking: they read the paused video */ }
   else if (A.quad) drawQuad(W, H); else drawLoupe(W, H);
   const mp = $('#modePill');
+  if (A.gridEdit && !gridOf()) A.gridEdit = false; // grid editing is for the selected face or part
   const np = props()?.length || 0;
-  mp.hidden = A.mode !== 'new' && !np;
+  mp.hidden = A.mode !== 'new' && !np && !(A.gridEdit && gridOf());
   mp.classList.remove('bottom');
   // each mode with a button to leave it (touch screens have no Esc); the keys are mentioned where there is a keyboard
   // (the text changes on every frame while tracking; the buttons stay the same elements, so a tap on them always lands)
@@ -1223,7 +1259,8 @@ function render() {
   }
   else if (A.trk) pill(`Tracking the ${FACE_NAMES[A.trk.t.face]} face ${A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur}`, `<button class="btn sm" data-pact="stop" title="Stop tracking (Esc)">Stop</button>${key('Esc')}`);
   else if (A.cube) pill(`Fit cube · drag a corner square onto the real corner, or inside the cube to move it`, `<button class="btn sm" data-pact="cubeDone" title="Finish fitting the cube (M or Esc)">Done</button>${key('M')}`);
-  else if (A.mode === 'new') { const sz = PART_SIZES[partSize], part = partSize > 0; pill(part ? `Part of a face, ${sizeTxt(sz)}: tap its 4 corners, going around it, first along its ${sz[1]}-cell side (${A.pending.length}/4)` : `Tap or click the 4 corners of one face, going around it (${A.pending.length}/4)${A.pending.length === 3 ? `<span class="pill-hint"> · I ${newGrid ? 'hides' : 'shows'} the grid</span>` : ''}`, `<span class="part-sizes" role="group" aria-label="Size: a whole face or part of one">${PART_SIZES.map((z, i) => `<button class="btn sm${i === partSize ? ' on' : ''}" data-pact="size${i}" aria-pressed="${i === partSize}" title="${i ? `Part of a face: ${sizeTxt(z)} cells` : 'A whole face'} (G cycles)">${sizeTxt(z)}</button>`).join('')}</span><button class="btn sm" data-pact="cancelNew" title="Cancel (Esc)">Cancel</button>${key('Esc')}`); }
+  else if (A.mode === 'new') { const sz = PART_SIZES[partSize], part = partSize > 0; pill(part ? `Part: tap its 4 corners, from the dot, first along the side with ${sz[1]} cell${sz[1] === 1 ? '' : 's'} (${A.pending.length}/4)${A.pending.length === 3 ? '<span class="pill-hint"> · G or a picture changes the shape</span>' : ''}` : `Tap or click the 4 corners of one face, going around it (${A.pending.length}/4)${A.pending.length === 3 ? `<span class="pill-hint"> · I ${newGrid ? 'hides' : 'shows'} the grid</span>` : ''}`, `<span class="part-sizes" role="group" aria-label="Size: a whole face or part of one">${PART_SIZES.map((z, i) => `<button class="btn sm${i === partSize ? ' on' : ''}" data-pact="size${i}" aria-pressed="${i === partSize}" aria-label="${sizeTxt(z)}" title="${sizeTitle(z)} (G cycles)">${sizeIcon(z)}</button>`).join('')}</span><button class="btn sm" data-pact="cancelNew" title="Cancel (Esc)">Cancel</button>${key('Esc')}`); }
+  else if (A.gridEdit && gridOf()) pill(`<b>Grid points</b> · drag the diamonds onto the grooves (Shift: finer)<span class="pill-hint"> · Delete: put back the one under the pointer, or all of them here</span>`, `<button class="btn sm" data-pact="gridDone" title="Stop editing grid points (Y or Esc)">Done</button>${key('Y')}`);
   else if (np) pill(`${np} face${np > 1 ? 's' : ''} found<span class="pill-hint"> · tap one to accept</span>`, `<button class="btn sm primary" data-pact="all">${np > 1 ? 'Accept all' : 'Accept'}</button> <button class="btn sm" data-pact="none">Dismiss</button>`);
   else { delete mp.dataset.btns; delete mp.dataset.txt; }
   renderInfoBar(pvOn); $('#ibMain').hidden = !mp.hidden; // (a mode's message takes the bar's place)
@@ -1253,7 +1290,7 @@ function drawLoupe(W, H) {
   if (A.mode === 'new') {
     const P = A.pending.map(toScreen).map(Lm);
     if (P.length) { ctx.setLineDash([6, 5]); ctx.strokeStyle = '#ffd500'; ctx.lineWidth = 1.5; ctx.beginPath(); [...P, [cx, cy]].forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.stroke(); ctx.setLineDash([]); }
-    if (P.length === 3 && newGrid) drawGuideGrid([...P, [cx, cy]]);
+    if (P.length === 3 && newGrid) drawGuideGrid([...P, [cx, cy]], ...PART_SIZES[partSize]);
     P.forEach(p => { ctx.beginPath(); ctx.arc(p[0], p[1], 4, 0, 7); ctx.fillStyle = '#ffd500'; ctx.fill(); });
   }
   // crosshair with a dark outline so it shows on any background
@@ -2244,7 +2281,7 @@ $('#infoBar').addEventListener('click', e => {
 $('#infoBar').addEventListener('change', e => { if (e.target.dataset.ib === 'mine') previewMine(); });
 $('#modePill').addEventListener('click', e => {
   const b = e.target.closest('[data-pact]'); if (!b || !A) return; const k = b.dataset.pact;
-  if (/^size\d$/.test(k)) setPartSize(+k.slice(4)); else if (k === 'stop') stopTrack(); else if (k === 'cubeDone') toggleCube(); else if (k === 'cancelNew') cancelNew(); else if (k === 'all') accept(props()); else dismissProps(); });
+  if (/^size\d$/.test(k)) setPartSize(+k.slice(4)); else if (k === 'gridDone') toggleGridEdit(false); else if (k === 'stop') stopTrack(); else if (k === 'cubeDone') toggleCube(); else if (k === 'cancelNew') cancelNew(); else if (k === 'all') accept(props()); else dismissProps(); });
 function toggleAuto(on = !autoAccept) {
   autoAccept = on; prefs.set('autoAccept', on);
   toast(on ? 'Confident detections will be added without a click (marked not reviewed).' : 'Detected faces wait for your click.'); renderSide();
@@ -2625,7 +2662,8 @@ function bindKeys() {
       z: zoomToFace, Z: zoomToFace, l: toggleLoupe, L: toggleLoupe, v: toggleCheck, V: toggleCheck, e: toggleEvidence, E: toggleEvidence,
       n: startNew, N: startNew, s: detect, S: detect, Enter: () => props()?.length && accept(props().slice()),
       q: toggleQuad, Q: toggleQuad, i: () => A.mode === 'new' ? toggleNewGrid() : toggleInner(), I: () => A.mode === 'new' ? toggleNewGrid() : toggleInner(), o: toggleOthers, O: toggleOthers,
-      Escape: () => A.psel && A.mode !== 'new' ? (A.psel = null, renderSide(), requestRender()) : A.cube ? toggleCube() : A.ghost ? (A.ghost = null, requestRender()) : A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.msel ? (A.msel = null, drawTimeline(), renderSide()) : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
+      y: () => toggleGridEdit(), Y: () => toggleGridEdit(),
+      Escape: () => A.gridEdit ? toggleGridEdit(false) : A.psel && A.mode !== 'new' ? (A.psel = null, renderSide(), requestRender()) : A.cube ? toggleCube() : A.ghost ? (A.ghost = null, requestRender()) : A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.msel ? (A.msel = null, drawTimeline(), renderSide()) : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
       r: () => cycleCenter(1) || rotate(1), R: () => cycleCenter(-1) || rotate(-1), t: () => runTrack(1), T: () => runTrack(-1), h: gotoHint, H: gotoHint, k: addKey, K: addKey, g: () => A.mode === 'new' ? setPartSize(partSize + 1) : toggleGap(), G: () => A.mode === 'new' ? setPartSize(partSize - 1) : toggleGap(), j: nextToLabel, J: nextToLabel, u: usePreviewHere, U: usePreviewHere,
       Delete: () => e.shiftKey ? delTrack() : resetGridPoint() || delPiece() || delMove() || delKey(), Backspace: () => e.shiftKey ? delTrack() : resetGridPoint() || delPiece() || delMove() || delKey(),
       '[': () => jumpKey(-1), ']': () => jumpKey(1), x: movePicker, X: movePicker, ',': () => jumpMove(-1), '.': () => jumpMove(1), Tab: cycleTrack, f: fit, F: fit, p: togglePose, P: togglePose, m: toggleCube, M: toggleCube, b: () => runCube(1), B: () => runCube(-1), w: togglePreview, W: togglePreview, c: fillFromImage, '?': showHelp,
@@ -2641,7 +2679,7 @@ function bindKeys() {
 }
 function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
-  const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners, going around it; at the 4th the 3×3 grid follows the pointer (I hides / shows it)'], ['N, then G', 'Part of a face (2×3, 1×3, 2×2, 1×2, 1×1): for a layer turned part of the way, pulled apart or partly hidden; click its corners starting along its long side. 1–6 sets its face only if its centre sticker is in it (a ring marks the centre; R switches it to the other cell it could be), 0 clears it'], ['Drag a grid point', 'On the selected face or part: every groove crossing and groove end is a label; drag the ones that are off (a keyframe is made here). Delete with the pointer on a moved one puts it back'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
+  const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners, going around it; at the 4th the 3×3 grid follows the pointer (I hides / shows it)'], ['N, then G', 'Part of a face (2×3, 3×2, 1×3, 3×1, 2×2, 1×2, 2×1, 1×1; the picture shows its cells, the dot is where you start and its top edge the first side you click): for a layer turned part of the way, pulled apart or partly hidden; click its corners starting along its long side. 1–6 sets its face only if its centre sticker is in it (a ring marks the centre; R switches it to the other cell it could be), 0 clears it'], ['Y', 'Edit grid points of the selected face or part: every groove crossing and groove end is a label; drag the ones that are off (a keyframe is made here). Delete puts back the one under the pointer, or all of them on this face here. Y or Esc stops (then a drag inside a face moves the whole face)'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
     ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['B / Shift B', 'Track the whole cube forward / back from the last cube pose on a keyframe to the next one (or the end) and add unreviewed keyframes for every face where needed (Esc stops, keeping what was tracked). With no cube pose labeled yet but the cube state (and moves) known, the cube is found by its colors instead'], ['W', 'Preview tracking: track the cube by its colors over the whole video and show the result (green dashed) next to your labels, without changing them; then W hides / shows it. The bar under the video compares it with your faces; apply or discard it in the Faces tab'], ['M', 'Fit cube: place the whole cube by dragging its corners (or inside it to move it); writes keyframes for every face facing the camera'], ['P', '3D pose: show / hide the cube outline and the faces it predicts (with 2 or more faces labeled); click a predicted face to add it'], ['X', 'Add a move (layer turn) starting on this frame, or change the selected move'], [', / .', 'Previous / next move'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['U', 'Use the preview here: its faces on this frame become keyframes (not reviewed) to correct'], ['J', 'Next to label: the frame where a label helps the tracker most (where the preview, W, loses the cube or is unsure; away from frames you labeled)'], ['Delete', 'Delete the selected move, or the keyframe here (Shift: whole track)'],
     ['G', 'Hide / show the selected face between the two keyframes around this frame (on a keyframe: the stretch before it)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
@@ -2686,6 +2724,8 @@ function renderFaces() {
         <div class="ed-actions">
           <div class="row"><button class="btn sm" data-act="rotL" title="Rotate left (Shift R)" aria-label="Rotate left"><svg style="transform:scaleX(-1)"><use href="#i-rot"/></svg></button><button class="btn sm" data-act="rotR" title="Rotate right (R)" aria-label="Rotate right"><svg><use href="#i-rot"/></svg></button></div>
           <button class="btn sm" data-act="fill" title="Turn this appearance to match the known colors and fill unknown stickers from the image (C)" ${at ? '' : 'disabled'}>Read colors <kbd>C</kbd></button>
+          <button class="btn sm${A.gridEdit ? ' on' : ''}" data-act="gridEdit" aria-pressed="${!!A.gridEdit}" title="Drag the grid points (groove crossings and ends), not only the corners (Y)" ${at ? '' : 'disabled'}>Edit grid points <kbd>Y</kbd></button>
+          ${at?.key && ks.find(k => k.f === A.cur)?.grid ? `<button class="btn sm" data-act="gridReset" title="Put this keyframe's moved grid points back">Put grid back</button>` : ''}
           ${at?.key ? `<button class="btn sm" data-act="delKey">Delete keyframe</button>` : `<button class="btn sm" data-act="addKey"><svg><use href="#i-key"/></svg>Add keyframe</button>`}
           ${at?.key && ks[0].f !== A.cur ? `<label class="switch"><input type="checkbox" data-act="gap" ${ks.find(k => k.f === A.cur)?.gap ? 'checked' : ''}><span></span>Hidden before this key</label>` : ''}
         </div>
@@ -2848,9 +2888,10 @@ const saveMeta = debounce(async () => { if (!A) return; try { await store.writeJ
 let painting = false;
 $('.ann-side').addEventListener('click', e => {
   if (!A) return;
-  const b = e.target.closest('[data-sel],[data-face],[data-pface],[data-occ],[data-act],[data-paint],[data-bg],[data-mv],[data-tf]'); if (!b) return;
+  const b = e.target.closest('[data-sel],[data-face],[data-pface],[data-pshape],[data-occ],[data-act],[data-paint],[data-bg],[data-mv],[data-tf]'); if (!b) return;
   if (b.dataset.mv) { const m = A.labels.moves.find(x => x.id === b.dataset.mv); if (m) { A.msel = m.id; video.pause(); seek(m.f0); renderSide(); } }
   else if (b.dataset.sel) { A.psel = null; A.sel = b.dataset.sel; const t = selTrack(); if (!trackAt(t, A.cur)) seek(nearestKey(t, A.cur).f); renderSide(); drawTimeline(); requestRender(); }
+  else if (b.dataset.pshape !== undefined) setPieceShape(+b.dataset.pshape);
   else if (b.dataset.pface !== undefined) setPieceFace(b.dataset.pface || null);
   else if (b.dataset.face) setFace(b.dataset.face);
   else if (b.dataset.occ) toggleOcc(+b.dataset.occ);
@@ -2863,6 +2904,8 @@ $('.ann-side').addEventListener('click', e => {
     if (a === 'clearCovers') clearTrackerCovers();
     if (a === 'delPiece') delPiece();
     if (a === 'cycleCenter') cycleCenter(1);
+    if (a === 'gridEdit') toggleGridEdit();
+    if (a === 'gridReset') { const G = gridOf(), o = G && (G.x || G.k); if (o?.grid) { snap('Put back grid points'); delete o.grid; changed(); } }
     if (a === 'copyPath') { const t = `recordings/${A.id}`; navigator.clipboard.writeText(t).then(() => toast(`Copied: ${t}`, 'ok'), () => toast('Could not copy: select the path and copy it.', 'error')); }
     if (a === 'dlFiles') downloadFiles();
     if (a === 'dlLabels') download(new Blob([JSON.stringify(serialize(A), null, 1)], { type: 'application/json' }), `${A.id}_labels.json`);

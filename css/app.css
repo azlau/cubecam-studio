@@ -422,4 +422,11 @@ details.more .sub > h4 { margin: 0 0 6px; font-size: 13px; display: flex; justif
 .mode-pill .part-sizes { display: inline-flex; gap: 2px; flex: none; margin-left: 4px; }
 .mode-pill .part-sizes .btn { margin-left: 0; padding: 0 6px; height: 24px; font-size: 12px; }
 .mode-pill .part-sizes .btn.on { background: var(--acc); border-color: var(--acc); color: #111; }
+.part-sizes .btn { padding: 0 4px; }
+.part-sizes .size-ico { display: block; width: 22px; height: 22px; }
+.mode-pill .part-sizes .btn { height: 28px; }
+.ed-actions .btn.on, #pieceSec .row .btn.on { background: var(--acc); border-color: var(--acc); color: #111; }
+.part-sizes.side { display: flex; flex-wrap: wrap; gap: 3px; margin: 0 0 8px; }
+.part-sizes.side .btn { height: 28px; }
+.part-sizes.side .btn.on { background: var(--acc); border-color: var(--acc); color: #111; }
 .mode-pill .ib-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

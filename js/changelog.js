@@ -3,6 +3,12 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 62, date: '2026-12-08', title: 'Grid points on request; shapes as pictures', items: [
+    'Grid points are no longer draggable all the time: only the corners are, so a drag inside a face moves the whole face. Press <b>Y</b> (or <b>Edit grid points</b> in the panel) to drag the selected face\'s grid points; Y or Esc stops.',
+    'While editing grid points, <b>Delete</b> puts back the one under the pointer, or with the pointer elsewhere all of them on that face here (Ctrl+Z undoes). <b>Put grid back</b> in the panel does the same.',
+    'A moved grid point on the edge of a face now bends its outline too, instead of leaving the outline straight and the grid broken.',
+    'Part sizes are pictures, in both orientations (2×3 and 3×2, 1×3 and 3×1, 1×2 and 2×1): the filled cells are the part, the dot is the corner you start from and the top edge the first side you click. A placed part can change shape in its panel.',
+  ] },
   { id: 61, date: '2026-12-08', title: 'The centre of a part', items: [
     'When you set the face of a part of a face (1–6), a ring in the face\'s colour marks its centre sticker. Where the centre could be in more than one cell (a 2×3 has two, a 2×2 four), <b>R</b> switches it (Shift+R back), or <b>Other cell</b> in the panel. A 1×3 or 1×1 has only one.',
   ] },

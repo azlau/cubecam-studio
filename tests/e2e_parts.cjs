@@ -39,13 +39,13 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
 
   await go(60);
   await p.keyboard.press('n'); await p.waitForTimeout(100);
-  check(await p.locator('#modePill [data-pact^=size]').count() === 6, 'New face shows the sizes: a whole face or part of one');
+  check(await p.locator('#modePill [data-pact^=size]').count() === 9 && await p.locator('#modePill [data-pact^=size] svg').count() === 9, 'New face shows 9 shapes as pictures (both orientations)');
   check(/Tap or click the 4 corners of one face/.test(await p.textContent('#modePill')), 'starts as a whole face (3×3)');
-  await p.keyboard.press('g'); await p.keyboard.press('g'); await p.waitForTimeout(100);
-  check(/Part of a face, 1×3/.test(await p.textContent('#modePill')) && await p.getAttribute('#modePill [data-pact=size2]', 'aria-pressed') === 'true', 'G cycles to 1×3');
-  await p.click('#modePill [data-pact=size1]'); await p.waitForTimeout(100);
-  check(/Part of a face, 2×3/.test(await p.textContent('#modePill')), 'a size button picks 2×3');
-  await p.click('#modePill [data-pact=size2]'); await p.waitForTimeout(100);
+  await p.keyboard.press('g'); await p.keyboard.press('g'); await p.keyboard.press('g'); await p.waitForTimeout(100);
+  check(/side with 3 cells/.test(await p.textContent('#modePill')) && await p.getAttribute('#modePill [data-pact=size3]', 'aria-pressed') === 'true', 'G cycles to 1×3 (after 2×3 and 3×2)');
+  await p.click('#modePill [data-pact=size4]'); await p.waitForTimeout(100);
+  check(/side with 1 cell /.test(await p.textContent('#modePill')), 'the picture for 3×1: first side has 1 cell');
+  await p.click('#modePill [data-pact=size3]'); await p.waitForTimeout(100);
   // the top row of the face: corners 0 → 1 along the 3-cell side, then down a third
   const P = [T[0], T[1], lerp(T[1], T[2], 1 / 3), lerp(T[0], T[3], 1 / 3)];
   for (const q of P) { const s = await scr(q); await p.mouse.click(s[0], s[1]); await p.waitForTimeout(60); }
@@ -84,10 +84,12 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   check(JSON.stringify((await last()).center) === '[0,1]', 'and the panel button back');
   await p.keyboard.press('Shift+R'); await p.waitForTimeout(100);
   check(JSON.stringify((await last()).center) === '[1,1]', 'Shift+R too');
+  await p.click('#pieceSec [data-pshape="2"]'); await p.waitForTimeout(100);
+  check((await last()).rows === 3 && (await last()).cols === 2 && JSON.stringify((await last()).center) === '[1,0]', `its panel turns it into 3×2, keeping corners (centre ${JSON.stringify((await last()).center)})`);
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '_centre.png' });
   await p.mouse.move(5, 5); await p.keyboard.press('Delete'); await p.waitForTimeout(100);
   check((await pieces()).length === 1, '(removed again)');
-  await p.keyboard.press('n'); await p.click('#modePill [data-pact=size2]'); await p.keyboard.press('Escape'); await p.waitForTimeout(80);
+  await p.keyboard.press('n'); await p.click('#modePill [data-pact=size3]'); await p.keyboard.press('Escape'); await p.waitForTimeout(80);
   { const s = await scr(P.reduce((m, q) => [m[0] + q[0] / 4, m[1] + q[1] / 4], [0, 0])); await p.mouse.click(s[0], s[1]); await p.waitForTimeout(120); }
   // drag a corner
   const c0 = await scr(pc[0].corners[2]);
@@ -96,13 +98,19 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   check(Math.hypot((pc[0].corners[2][0] - P[2][0]) * 640, (pc[0].corners[2][1] - P[2][1]) * 360) > 3, 'its corner drags');
   // a second part, 1×3 again (the size is remembered)
   await p.keyboard.press('n'); await p.waitForTimeout(80);
-  check(/1×3/.test(await p.textContent('#modePill')), 'the size is remembered');
+  check(await p.getAttribute('#modePill [data-pact=size3]', 'aria-pressed') === 'true', 'the size is remembered');
   const P2 = [lerp(T[0], T[3], 2 / 3), lerp(T[1], T[2], 2 / 3), T[2], T[3]];
   for (const q of P2) { const s = await scr(q); await p.mouse.click(s[0], s[1]); await p.waitForTimeout(60); }
   await p.waitForTimeout(200);
   check((await pieces()).length === 2, 'two parts on one frame (layers pulled apart)');
   // grid points of the selected part (the second one): (1,0) is a third of the way along its first side
   const gp = lerp(P2[0], P2[1], 1 / 3), g0 = await scr(gp);
+  await p.mouse.move(g0[0], g0[1]); await p.mouse.down(); await p.mouse.move(g0[0] + 8, g0[1] + 5, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(150);
+  pc = await pieces();
+  check(!pc[1].grid && Math.hypot((pc[1].corners[0][0] - P2[0][0]) * 640, (pc[1].corners[0][1] - P2[0][1]) * 360) > 3, 'grid points are off by default: the drag moves the whole part');
+  await p.keyboard.press('Control+z'); await p.waitForTimeout(120);
+  await p.keyboard.press('y'); await p.waitForTimeout(100);
+  check(await A(() => window.__ann.gridEdit) === true && /Grid points/.test(await p.textContent('#modePill')), 'Y: editing grid points');
   await p.mouse.move(g0[0], g0[1]); await p.mouse.down(); await p.mouse.move(g0[0] + 8, g0[1] + 5, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(150);
   pc = await pieces();
   const mg = pc[1]?.grid?.['1,0'];
@@ -124,7 +132,13 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   check(Math.max(...kf[0].corners.map((c, i) => Math.hypot((c[0] - T[i][0]) * 640, (c[1] - T[i][1]) * 360))) < 0.5, "the face's corners stay");
   await go(60);
   const c2 = await scr(P2.reduce((m, q) => [m[0] + q[0] / 4, m[1] + q[1] / 4], [0, 0])); await p.mouse.click(c2[0], c2[1]); await p.waitForTimeout(150);
-  await p.mouse.move(5, 5);
+  await p.mouse.move(5, 5); await p.keyboard.press('Delete'); await p.waitForTimeout(120);
+  check(!(await pieces())[1].grid && (await pieces()).length === 2, 'Delete with the pointer elsewhere puts back all its grid points');
+  await p.keyboard.press('Control+z'); await p.waitForTimeout(120);
+  check(!!(await pieces())[1].grid, 'undo');
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '_edit.png' });
+  await p.keyboard.press('Escape'); await p.waitForTimeout(80);
+  check(await A(() => !window.__ann.gridEdit) && await A(() => !!window.__ann.psel), 'Esc stops editing grid points (the part stays selected)');
   if (process.env.SHOT) { await p.screenshot({ path: process.env.SHOT + '_parts.png' }); await p.keyboard.press('n'); await p.waitForTimeout(100); await p.screenshot({ path: process.env.SHOT + '_pill.png', clip: { x: 0, y: 500, width: 1440, height: 400 } }); await p.keyboard.press('Escape'); }
   await p.keyboard.press('Delete'); await p.waitForTimeout(150);
   check((await pieces()).length === 1, 'Delete removes the selected part');
