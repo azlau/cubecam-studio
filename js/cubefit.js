@@ -553,7 +553,7 @@ export function lockPose(pose, ev, state) {
   }
   return best;
 }
-export let TRACK = { minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true, recheck: 10, recheckBelow: 0.65, recheckTurns: [0.6, 1.0], recheckMargin: 0.3, gridPose: true, gridFacing: 0.1 };
+export let TRACK = { minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true, recheck: 10, recheckBelow: 0.65, recheckTurns: [0.6, 1.0], recheckMargin: 0.3, gridPose: true, gridFacing: 0.1, tiltDirs: true, tiltSizes: [0.1, 0.2, 0.3], tiltBig: 0.75, tiltThin: [0.03, 0.5], tiltMargin: 0.15, tiltDrop: 0.5 };
 // R and R turned by each of TRACK.turns (radians) either way about each camera axis
 const turnsOf = (R, big = false) => [R, ...[0, 1, 2].flatMap(k => (big ? [...TRACK.turns, ...TRACK.bigTurns] : TRACK.turns).flatMap(a => [a, -a].map(sg => mm(rodrigues([0, 1, 2].map(j => j === k ? sg : 0)), R))))];
 export const setTrack = o => { TRACK = { ...TRACK, ...o }; };
@@ -618,13 +618,64 @@ export function colorAcquire(rgba, w, h, state, { focal, center = null, R = REFS
   return { ...searchPose(starts, M2, state, cx, cy), M: M2 };
 }
 // tracker options as sent to the worker: plateFrom (frames and poses of an earlier pass) becomes the plate
+// the cube tipped about its biggest face's center by TRACK.tiltSizes (the sine of the angle between that face's normal
+// and the line of sight), toward 8 directions around the line of sight
+function tippedWays(pose, big) {
+  const n = mv(pose.R, faceNormal(big)), c = mv(pose.R, faceNormal(big).map(x => x * 0.5)), cc = c.map((x, i) => x + pose.t[i]);
+  const L = Math.hypot(...cc), v = cc.map(x => -x / L);
+  const e1 = Math.abs(v[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], p1 = e1.map((x, i) => x - dot(e1, v) * v[i]), l1 = Math.hypot(...p1), a = p1.map(x => x / l1);
+  const b = [v[1] * a[2] - v[2] * a[1], v[2] * a[0] - v[0] * a[2], v[0] * a[1] - v[1] * a[0]], out = [];
+  for (const sz of TRACK.tiltSizes) for (let k = 0; k < 8; k++) {
+    const th = k * Math.PI / 4, n2 = v.map((x, i) => Math.sqrt(1 - sz * sz) * x + sz * (Math.cos(th) * a[i] + Math.sin(th) * b[i]));
+    const ax = [n[1] * n2[2] - n[2] * n2[1], n[2] * n2[0] - n[0] * n2[2], n[0] * n2[1] - n[1] * n2[0]], sn = Math.hypot(...ax), ang = Math.atan2(sn, dot(n, n2));
+    if (sn < 1e-9) continue;
+    const R2 = mm(rodrigues(ax.map(x => x * ang / sn)), pose.R), c2 = mv(R2, faceNormal(big).map(x => x * 0.5));
+    out.push({ ...pose, R: R2, t: cc.map((x, i) => x - c2[i]) });
+  }
+  return out;
+}
+// how well the thin faces of a pose (facing the camera between TRACK.tiltThin) show their colors: their cells' mean
+// likelihood of their own color; null without thin faces
+function thinMatch(pose, M, state, cx, cy) {
+  let s = 0, n = 0;
+  for (const f of FACES) {
+    const fc = facing(pose, f); if (fc < TRACK.tiltThin[0] || fc >= TRACK.tiltThin[1]) continue;
+    const base = FACES.indexOf(f) * 9;
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+      const k = KEYS.indexOf(state[base + 3 * r + c]); if (k < 0) continue;
+      let cs = 0, m = 0;
+      for (const [a, b] of [[0, 0], [-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]]) { const q = project(pose, facePt(f, c - 1 + a, r - 1 + b), cx, cy); if (q) { cs += mapAt(M, k, q[0], q[1]); m++; } }
+      if (m) { s += cs / m; n++; }
+    }
+  }
+  return n ? s / n : null;
+}
+function tiltWays(r, rgba, w, h, state, cx, cy, R) {
+  const fc = [...FACES].map(f => [f, facing(r.pose, f)]).sort((a, b) => b[1] - a[1]);
+  if (globalThis.__tiltDbg) globalThis.__tiltDbg(fc.map(([f, v]) => f + v.toFixed(2)).join(' '));
+  if (fc[0][1] < TRACK.tiltBig || fc[1][1] >= TRACK.tiltThin[1]) return null;
+  const alts = tippedWays(r.pose, fc[0][0]); if (!alts.length) return null;
+  const box = cubeBox([r.pose, ...alts], w, h, cx, cy, 0.3); if (!box) return null;
+  const M = colorMaps(rgba, w, box, R);
+  const t0 = thinMatch(r.pose, M, state, cx, cy) ?? 0, s0 = alignScore(r.pose, M, state, cx, cy).score;
+  let best = null, bt = t0 + TRACK.tiltMargin;
+  if (globalThis.__tiltDbg) globalThis.__tiltDbg('t0 ' + t0.toFixed(2) + ' s0 ' + s0.toFixed(2) + ' alts ' + alts.map(p => (thinMatch(p, M, state, cx, cy) ?? -1).toFixed(2) + '/' + alignScore(p, M, state, cx, cy).score.toFixed(2) + '/' + [...FACES].map(f => f + facing(p, f).toFixed(2)).join(',')).join(' | '));
+  for (const p of alts) {
+    const t = thinMatch(p, M, state, cx, cy); if (t == null || t <= bt) continue;
+    if (alignScore(p, M, state, cx, cy).score < s0 - TRACK.tiltDrop) continue;
+    best = p; bt = t;
+  }
+  if (!best) return null;
+  const m = alignScore(best, M, state, cx, cy, { read: true });
+  return { ...r, ...m, pose: best, M };
+}
 export function trackerOpts({ plateFrom, ...o }) {
   if (!plateFrom?.samples?.length) return o;
   try { return { ...o, plate: buildPlate(plateFrom.samples.map(x => ({ rgba: new Uint8ClampedArray(x.buf), pose: x.pose })), plateFrom.w, plateFrom.h, o.center) }; }
   catch { return o; } // (frames already handed to a worker that then failed: no picture)
 }
 export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
-  let pose = null, prev = null, weak = 0, sinceTry = Infinity, sinceCheck = 0, R = refs ? [...KEYS].map(k => refs[k]) : REFS0;
+  let pose = null, out = null, prev = null, weak = 0, sinceTry = Infinity, sinceCheck = 0, R = refs ? [...KEYS].map(k => refs[k]) : REFS0;
   const predict = () => {
     if (!prev) return pose;
     const dR = mm(pose.R, tr3(prev.R));
@@ -636,11 +687,12 @@ export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
     return alignedFaces(r.pose, r.faces, state, cx, cy, r.M, { rgba, w, h });
   };
   return {
-    get pose() { return pose; },
+    get pose() { return out || pose; }, // (this frame's pose as reported; the tracker goes on from its own)
     get colors() { return Object.fromEntries([...KEYS].map((k, i) => [k, R[i]])); },
-    reset() { pose = prev = null; weak = 0; sinceTry = Infinity; },
+    reset() { pose = prev = out = null; weak = 0; sinceTry = Infinity; },
     step(rgba, w, h, opts = {}) { PLATE.cur = plate; try { return this.step0(rgba, w, h, opts); } finally { PLATE.cur = null; } }, // (colorMaps reads the plate while this frame is fitted)
     step0(rgba, w, h, { state, moving = false, alt = [] } = {}) {
+      out = null;
       if (!state || /\?/.test(state)) return { status: 'no-state', faces: [] };
       if (moving) { prev = null; return { status: 'move', faces: [] }; }
       const [cx, cy] = center || [w / 2, h / 2];
@@ -673,6 +725,9 @@ export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
           const r2 = alignFrame(rgba, w, h, alts, state, { center: [cx, cy], R });
           if (r2 && r2.score > r.score + TRACK.recheckMargin && r2.match > r.match) r = r2;
         }
+        // one big face and thin ones beside it: which way the cube is tipped (toward which neighbouring face) is barely
+        // seen in the big face itself. Also try it tipped as much the other three ways (about the line of sight to the
+        // big face), and keep the way whose thin faces show their colors clearly better
         // the pose fitted to the faces' grids found in the image (grooves and outlines; js/grid.js), thin faces
         // included: a face seen steeply still shows where its grooves are, which fixes the cube's tilt
         if (r && r.M && TRACK.gridPose && !center) {
@@ -694,6 +749,10 @@ export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
         }
         if (r && r.match >= TRACK.minMatch) {
           prev = pose; pose = r.pose; weak = 0;
+          // (the way it is tipped is checked for what this frame reports only: the next frame starts from the pose
+          // followed so far, so one doubtful choice does not carry on)
+          const r2 = TRACK.tiltDirs ? tiltWays(r, rgba, w, h, state, cx, cy, R) : null;
+          if (r2) { r = r2; out = r2.pose; } else out = null;
           return { status: 'tracked', score: r.score, match: r.match, faces: accept(r, rgba, w, h, state, cx, cy) };
         }
         weak++; prev = null;
