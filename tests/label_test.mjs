@@ -13,8 +13,10 @@
 // Defaults: the demo clip (demo/gtd1s/video.webm) with ../cubecam-data/demo/gtd1s-clip/labels.json.
 import { spawn, execFileSync } from 'child_process';
 import fs from 'fs'; import path from 'path'; import { fileURLToPath } from 'url';
-import { cubeTracker, setTrack, TRACK, setAlign, ALIGN, setRefine, buildPlate, setPlate } from '../js/cubefit.js';
+import { cubeTracker, setTrack, TRACK, setAlign, ALIGN, setRefine, buildPlate, setPlate, setSkin, mergePasses, setMerge } from '../js/cubefit.js';
 if (process.env.PLT) setPlate(JSON.parse(process.env.PLT));
+if (process.env.MRG) setMerge(JSON.parse(process.env.MRG));
+if (process.env.SKN) setSkin(JSON.parse(process.env.SKN));
 if (process.env.AL) setAlign(JSON.parse(process.env.AL));
 if (process.env.RF) setRefine(JSON.parse(process.env.RF));
 import { predictFaces, interpPose } from '../js/pose.js';
@@ -99,7 +101,7 @@ const PLM = process.env.PL ?? (process.argv.includes('--no-plate') || process.ar
 if (PLM && !(PATHF && fs.existsSync(PATHF))) {
   const byF = new Map(tpath.map(p => [p.f, p])), samples = [], EV = +(process.env.PLSTEP || 8);
   for await (const { i, rgba } of frames()) if (i % EV === 0 && byF.has(i)) samples.push({ rgba, pose: byF.get(i).pose });
-  const tp = performance.now(); plate = buildPlate(samples, W, H); console.log(`plate: ${plate.frames} frames, ${Math.round(plate.covered * 100)}% of the picture, ${Math.round(performance.now() - tp)} ms`);
+  const tp = performance.now(); plate = buildPlate(samples, W, H); console.log(`plate: ${plate.frames} frames, ${Math.round(plate.covered * 100)}% of the picture, ${plate.skin.length} hand colors [${plate.skin.map(c => c.map(Math.round).join('/')).join(' ')}], ${Math.round(performance.now() - tp)} ms`);
   if (+PLM >= 2) {
     const fw = cubeTracker({ ...(focal ? { focal } : {}), plate }), cur = new Map(tpath.map(p => [p.f, p])); let took = 0;
     for await (const { i: f, rgba } of frames()) {
@@ -116,7 +118,7 @@ if (PLM && !(PATHF && fs.existsSync(PATHF))) {
 }
 if (!process.argv.includes('--one-way') && !(PATHF && fs.existsSync(PATHF))) {
   const back = cubeTracker({ ...(focal ? { focal } : {}), plate }), fwd = new Map(tpath.map(p => [p.f, p])), CH = 120;
-  let nb = 0, took = 0;
+  let nb = 0, took = 0; const bl = [], MD = process.env.MERGE === 'dp';
   for (let b = FB; b >= FA; b -= CH) {
     const a = Math.max(FA, b - CH + 1), chunk = [];
     const ff = spawn('ffmpeg', ['-loglevel', 'fatal', '-i', VIDEO, '-fps_mode', 'passthrough', '-vf', `select='between(n\\,${a}\\,${b})'${SC < 1 ? `,scale=${W}:${H}:flags=area` : ''}`, '-pix_fmt', 'rgba', '-f', 'rawvideo', '-'], { stdio: ['ignore', 'pipe', 'inherit'] });
@@ -127,10 +129,12 @@ if (!process.argv.includes('--one-way') && !(PATHF && fs.existsSync(PATHF))) {
       const r = back.step(rgba, W, H, { state: stateAt(f), moving: moving(f) });
       if ((r.status === 'tracked' || r.status === 'acquired') && r.faces.length) {
         nb++; const p = back.pose, e = { f, pose: { R: p.R, t: p.t, focal: p.focal, W, H }, faces: Object.fromEntries(r.faces.map(q => [q.face, q.fixed.map(([x, y]) => [x / W, y / H])])), m: r.match };
+        bl.push(e); if (MD) continue;
         const o = fwd.get(f); if (!o || e.m > o.m + 0.02) { fwd.set(f, e); took++; }
       }
     }
   }
+  if (MD) { const m = mergePasses(tpath, bl); took = m.filter(e => bl.includes(e)).length; fwd.clear(); for (const e of m) fwd.set(e.f, e); }
   tpath.length = 0; tpath.push(...[...fwd.values()].sort((x, y) => x.f - y.f)); raw.clear(); for (const x of tpath) raw.set(x.f, x);
   console.log(`backward: followed ${nb} frames, used on ${took}`);
 }

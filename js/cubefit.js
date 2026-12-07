@@ -142,6 +142,13 @@ const ORIENTS = orientations();
 
 // projected area of the cube's silhouette (convex hull of its 8 corners) for a pose
 const CORNERS = Array.from({ length: 8 }, (_, i) => [(i & 4 ? 0.5 : -0.5), (i & 2 ? 0.5 : -0.5), (i & 1 ? 0.5 : -0.5)]);
+function hullPts(pts) {
+  const P = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]), cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const p of P) { while (lo.length >= 2 && cr(lo.at(-2), lo.at(-1), p) <= 0) lo.pop(); lo.push(p); }
+  for (const p of P.slice().reverse()) { while (up.length >= 2 && cr(up.at(-2), up.at(-1), p) <= 0) up.pop(); up.push(p); }
+  return lo.slice(0, -1).concat(up.slice(0, -1)); // counter-clockwise in image coordinates (y down: clockwise on screen)
+}
 function hullArea(pts) {
   const P = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]), cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
   const lo = [], up = [];
@@ -305,12 +312,18 @@ export function colorMaps(rgba, w, box, R) {
   const [x0, y0, x1, y1] = box, bw = x1 - x0, bh = y1 - y0, n = bw * bh, lab = labImage(rgba, w, x0, y0, x1, y1);
   const maps = new Float32Array(6 * n), s2 = 2 * ALIGN.sigma * ALIGN.sigma, eps = Math.exp(-ALIGN.other * ALIGN.other / s2), P = new Float64Array(6);
   const pl = PLATE.cur && PLATE.w && PLATE.cur.w === w ? PLATE.cur : null, sp2 = 2 * PLATE.sigma * PLATE.sigma;
+  const sk = SKIN.w && PLATE.cur?.skin?.length ? PLATE.cur.skin : null, ss2 = 2 * SKIN.sigma * SKIN.sigma;
   for (let p = 0, o = 0; p < n; p++, o += 3) {
     let tot = eps;
     for (let k = 0; k < 6; k++) { const a = ALIGN.lw * (lab[o] - R[k][0]), b = lab[o + 1] - R[k][1], c = lab[o + 2] - R[k][2]; P[k] = Math.exp(-(a * a + b * b + c * c) / s2); tot += P[k]; }
     if (pl) { // what is usually at this pixel when the cube is not (background, hands): a color close to it is likely that
       const q = 3 * ((y0 + Math.floor(p / bw)) * w + x0 + p % bw);
       if (pl.lab[q] >= 0) { const a = ALIGN.lw * (lab[o] - pl.lab[q]), b = lab[o + 1] - pl.lab[q + 1], c = lab[o + 2] - pl.lab[q + 2]; tot += PLATE.w * Math.exp(-(a * a + b * b + c * c) / sp2); }
+    }
+    if (sk) { // hands: colors seen next to the cube that are neither the background nor stickers
+      let m = 0;
+      for (const c of sk) { const a = ALIGN.lw * (lab[o] - c[0]), b = lab[o + 1] - c[1], d = lab[o + 2] - c[2], v = Math.exp(-(a * a + b * b + d * d) / ss2); if (v > m) m = v; }
+      tot += SKIN.w * m;
     }
     for (let k = 0; k < 6; k++) maps[k * n + p] = P[k] / tot;
   }
@@ -323,6 +336,42 @@ export function colorMaps(rgba, w, box, R) {
 // colors close to it as background.
 export let PLATE = { w: 1, sigma: 10, grow: 0.15, min: 3, cur: null, every: 8, max: 60 };
 export const setPlate = o => { PLATE = { ...PLATE, ...o }; };
+// The hand model: on the same frames, pixels just outside the cube's outline (within SKIN.grow of its size) that differ
+// from the background picture by more than SKIN.fg are the hands (or whatever holds the cube); k-means on them gives
+// SKIN.k colors, minus any within SKIN.keep of a sticker color (an orange sticker must stay an orange sticker).
+export let SKIN = { w: 1, sigma: 10, grow: 0.3, fg: 18, k: 6, keep: 22, max: 30000, minShare: 0.04 };
+export const setSkin = o => { SKIN = { ...SKIN, ...o }; };
+function inHull(H, x, y) {
+  for (let i = 0; i < H.length; i++) { const a = H[i], b = H[(i + 1) % H.length]; if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) return false; }
+  return true;
+}
+function buildSkin(use, w, h, cx, cy, plab) {
+  const pts = [], wl = ALIGN.lw;
+  for (const { rgba, pose } of use) {
+    const q = CORNERS.map(X => project(pose, X, cx, cy)); if (q.some(v => !v)) continue;
+    const g = q.reduce((a, v) => [a[0] + v[0] / 8, a[1] + v[1] / 8], [0, 0]), H = hullPts(q.map(v => [g[0] + 1.06 * (v[0] - g[0]), g[1] + 1.06 * (v[1] - g[1])]));
+    const b = cubeBox([pose], w, h, cx, cy, SKIN.grow); if (!b) continue;
+    const lab = labImage(rgba, w, b[0], b[1], b[2], b[3]), bw = b[2] - b[0];
+    for (let y = b[1]; y < b[3]; y += 2) for (let x = b[0]; x < b[2]; x += 2) {
+      if (inHull(H, x, y)) continue;
+      const o = 3 * ((y - b[1]) * bw + x - b[0]), i = 3 * (y * w + x);
+      if (plab[i] < 0) continue;
+      const dl = wl * (lab[o] - plab[i]), da = lab[o + 1] - plab[i + 1], db = lab[o + 2] - plab[i + 2];
+      if (dl * dl + da * da + db * db < SKIN.fg * SKIN.fg) continue;
+      pts.push([lab[o], lab[o + 1], lab[o + 2]]);
+    }
+  }
+  if (pts.length < 200) return [];
+  const P = pts.length > SKIN.max ? Array.from({ length: SKIN.max }, (_, i) => pts[Math.floor(i * pts.length / SKIN.max)]) : pts;
+  const d2 = (p, c) => { const a = wl * (p[0] - c[0]), b = p[1] - c[1], e = p[2] - c[2]; return a * a + b * b + e * e; };
+  let C = Array.from({ length: SKIN.k }, (_, j) => P[Math.floor((j + 0.5) * P.length / SKIN.k)].slice()), cnt;
+  for (let it = 0; it < 12; it++) {
+    const S = C.map(() => [0, 0, 0]); cnt = C.map(() => 0);
+    for (const p of P) { let bj = 0, bd = Infinity; C.forEach((c, j) => { const d = d2(p, c); if (d < bd) { bd = d; bj = j; } }); cnt[bj]++; for (let t = 0; t < 3; t++) S[bj][t] += p[t]; }
+    C = C.map((c, j) => cnt[j] ? S[j].map(v => v / cnt[j]) : c);
+  }
+  return C.filter((c, j) => cnt[j] >= SKIN.minShare * P.length && REFS0.every(r => d2(c, r) > SKIN.keep * SKIN.keep));
+}
 export function buildPlate(samples, w, h, center) {
   const [cx, cy] = center || [w / 2, h / 2], N = w * h, use = [];
   for (const { rgba, pose } of samples) { const b = pose && cubeBox([pose], w, h, cx, cy, PLATE.grow); if (b) use.push({ rgba, b }); }
@@ -337,7 +386,8 @@ export function buildPlate(samples, w, h, center) {
   }
   const lab = labImage(out, w, 0, 0, w, h);
   for (let i = 0; i < N; i++) if (!ok[i]) lab[3 * i] = -1;
-  return { lab, w, h, frames: use.length, covered: ok.reduce((n, v) => n + v, 0) / N };
+  const skin = SKIN.w ? buildSkin(samples.filter(x => x.pose), w, h, cx, cy, lab) : [];
+  return { lab, w, h, frames: use.length, covered: ok.reduce((n, v) => n + v, 0) / N, skin };
 }
 function mapAt(M, k, x, y) {
   const fx = x - M.x0, fy = y - M.y0, ix = Math.floor(fx), iy = Math.floor(fy);
@@ -552,7 +602,7 @@ export function lockPose(pose, ev, state) {
   }
   return best;
 }
-export let TRACK = { minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true, recheck: 10, recheckBelow: 0.65, recheckTurns: [0.6, 1.0], recheckMargin: 0.3 };
+export let TRACK = { minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true, recheck: 10, recheckBelow: 0.65, recheckTurns: [0.6, 1.0], recheckMargin: 0.3, tilt: [0.1, 0.2, 0.3], tiltBelow: 0.45, tiltFacing: 0.08, tiltMin: 0.15, tiltMargin: 0.02 };
 // R and R turned by each of TRACK.turns (radians) either way about each camera axis
 const turnsOf = (R, big = false) => [R, ...[0, 1, 2].flatMap(k => (big ? [...TRACK.turns, ...TRACK.bigTurns] : TRACK.turns).flatMap(a => [a, -a].map(sg => mm(rodrigues([0, 1, 2].map(j => j === k ? sg : 0)), R))))];
 export const setTrack = o => { TRACK = { ...TRACK, ...o }; };
@@ -616,6 +666,35 @@ export function colorAcquire(rgba, w, h, state, { focal, center = null, R = REFS
   return { ...searchPose(starts, M2, state, cx, cy), M: M2 };
 }
 // tracker options as sent to the worker: plateFrom (frames and poses of an earlier pass) becomes the plate
+// Merging the two passes: per frame there is the forward pass's pose, the backward pass's, or both. Instead of taking the
+// better match frame by frame (a confident wrong lock wins), choose the sequence that best agrees with itself: a
+// Viterbi path whose cost is MERGE.jump × how far the cube's 8 corners move between consecutive frames (in cube sizes,
+// per frame of gap) minus the match of each pose taken. Entries: { f, pose: { R, t, focal, W, H }, m }.
+export let MERGE = { jump: 1, cap: 1.5 };
+export const setMerge = o => { MERGE = { ...MERGE, ...o }; };
+export function mergePasses(a, b) {
+  const byF = new Map();
+  for (const e of a) byF.set(e.f, [e]);
+  for (const e of b) { const l = byF.get(e.f); if (l) l.push(e); else byF.set(e.f, [e]); }
+  const fs = [...byF.keys()].sort((x, y) => x - y);
+  if (!fs.length) return [];
+  const pts = e => { const P = e.pose, cx = P.W / 2, cy = P.H / 2, q = CORNERS.map(X => project(P, X, cx, cy)); if (q.some(v => !v)) return null; let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (const [x, y] of q) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } return { q, s: Math.max(1, Math.hypot(x1 - x0, y1 - y0)) }; };
+  const C = fs.map(f => byF.get(f).map(e => ({ e, p: pts(e) })));
+  const jump = (u, v, gap) => { if (!u.p || !v.p) return MERGE.cap; let d = 0; for (let i = 0; i < 8; i++) d += Math.hypot(u.p.q[i][0] - v.p.q[i][0], u.p.q[i][1] - v.p.q[i][1]); return Math.min(MERGE.cap, d / 8 / ((u.p.s + v.p.s) / 2) / Math.max(1, gap)); };
+  let cost = C[0].map(c => -(c.e.m || 0)), back = [C[0].map(() => -1)];
+  for (let i = 1; i < C.length; i++) {
+    const gap = fs[i] - fs[i - 1], nc = [], bk = [];
+    for (const c of C[i]) {
+      let best = Infinity, bj = 0;
+      C[i - 1].forEach((u, j) => { const v = cost[j] + MERGE.jump * jump(u, c, gap); if (v < best) { best = v; bj = j; } });
+      nc.push(best - (c.e.m || 0)); bk.push(bj);
+    }
+    cost = nc; back.push(bk);
+  }
+  let j = cost.indexOf(Math.min(...cost)); const out = [];
+  for (let i = C.length - 1; i >= 0; i--) { out.push(C[i][j].e); j = back[i][j]; }
+  return out.reverse();
+}
 export function trackerOpts({ plateFrom, ...o }) {
   if (!plateFrom?.samples?.length) return o;
   try { return { ...o, plate: buildPlate(plateFrom.samples.map(x => ({ rgba: new Uint8ClampedArray(x.buf), pose: x.pose })), plateFrom.w, plateFrom.h, o.center) }; }
@@ -670,6 +749,25 @@ export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
             ...[0, 1, 2].flatMap(k => TRACK.recheckTurns.flatMap(a => [a, -a].map(sg => ({ ...r.pose, R: mm(rodrigues([0, 1, 2].map(j => j === k ? sg : 0)), r.pose.R) }))))];
           const r2 = alignFrame(rgba, w, h, alts, state, { center: [cx, cy], R });
           if (r2 && r2.score > r.score + TRACK.recheckMargin && r2.match > r.match) r = r2;
+        }
+        // one big face and a thin one beside it: one face fixes the cube's position but hardly its tilt, and faces seen
+        // that steeply are left out of the score. Try the cube tipped about the big face's edges (the big face's
+        // center kept still), scored with the thin faces counted too, and keep a clearly better tilt
+        if (r && r.M && TRACK.tilt?.length) {
+          const fc = Object.fromEntries([...FACES].map(f => [f, facing(r.pose, f)])), big = [...FACES].sort((a, b) => fc[b] - fc[a])[0];
+          if ([...FACES].some(f => f !== big && fc[f] > -TRACK.tiltFacing && fc[f] < TRACK.tiltBelow)) {
+            const keep = ALIGN; ALIGN = { ...ALIGN, minFacing: TRACK.tiltMin - 0.1, rampW: 0.1 };
+            try {
+              const F = FRAME[big], c = mv(r.pose.R, F.c).map((v, i) => v + r.pose.t[i]);
+              const sc = p => alignScore(p, r.M, state, cx, cy).score;
+              let best = r.pose, bs = sc(r.pose), b0 = bs;
+              for (const ax of [F.u, F.v]) { const a = mv(r.pose.R, ax); for (const d of TRACK.tilt) for (const sg of [1, -1]) {
+                const Q = rodrigues(a.map(x => x * d * sg)), R2 = mm(Q, r.pose.R), t2 = mv(Q, r.pose.t.map((v, i) => v - c[i])).map((v, i) => v + c[i]);
+                const p = { ...r.pose, R: R2, t: t2 }, v = sc(p); if (v > bs) { bs = v; best = p; }
+              } }
+              if (best !== r.pose && bs > b0 + TRACK.tiltMargin) { ALIGN = keep; const m = alignScore(best, r.M, state, cx, cy, { read: true }); if (m.match >= TRACK.minMatch) r = { ...r, ...m, pose: best }; }
+            } finally { ALIGN = keep; }
+          }
         }
         if (r && r.match >= TRACK.minMatch) {
           prev = pose; pose = r.pose; weak = 0;
