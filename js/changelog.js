@@ -3,6 +3,10 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 66, date: '2026-12-08', title: 'Turns you don\'t mark', items: [
+    'For a solve you label for its faces only: enter the scramble as before (Cube tab), go to the frame where the first turn starts and press <b>First turn starts here</b> (Cube tab, <b>Turns not marked</b>). The colors hold up to there; after it only the centers count, so nothing is drawn or checked wrong, and you never need to mark when turns happen. The Moves row shows the stretch hatched.',
+    'Label faces (N) and parts of faces as usual after it: corners are enough, and a part needs no face. Preview tracking follows the cube up to the first turn.',
+  ] },
   { id: 65, date: '2026-12-08', title: 'Tracking holds the right tilt more often', items: [
     'When the tracker is unsure on a frame, it now also looks for the cube from scratch and keeps whichever pose lines up better with the grooves between the stickers. It used to carry on from its guess, which could leave the cube tilted wrongly for a hundred frames or more.',
     'On the four test videos, faces placed within half a sticker: 96% (was 89%), and it no longer depends much on small changes in the focal length.',

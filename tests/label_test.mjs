@@ -43,7 +43,7 @@ const focal = L.pose?.camera?.focal_px ? L.pose.camera.focal_px * SC : null, NEA
 
 // cube state on each frame: the start state with the moves done by then
 const moves = [...L.moves].sort((a, b) => a.f1 - b.f1), steps = []; { let s = L.cube.state; for (const m of moves) { s = applyAlg(s, m.move); steps.push({ f: m.f1, s }); } }
-const stateAt = f => { let s = L.cube.state; for (const x of steps) if (x.f <= f) s = x.s; return s; };
+const stateAt = f => { let s = L.cube.state; for (const x of steps) if (x.f <= f) s = x.s; return Number.isInteger(L.cube.turns_from) && f >= L.cube.turns_from ? s.replace(/./g, (c, i) => i % 9 === 4 ? c : '?') : s; }; // turns not marked from cube.turns_from: centers only
 const moving = f => L.moves.some(m => m.f0 <= f && f < m.f1);
 
 // truth: hand-labeled faces

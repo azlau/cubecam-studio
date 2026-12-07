@@ -97,6 +97,7 @@ function normalize(l, id) {
   const legacy = l.cube?.source === 'scramble' ? { top: 'W', front: 'G' } : DEFAULT_ORIENTATION;
   try { if (!out.cube.orientation) throw 0; solved(out.cube.orientation); } catch { out.cube.orientation = legacy; }
   if (!out.cube.state || out.cube.state.length !== 54) out.cube.state = centersOnly(out.cube.orientation);
+  if ('turns_from' in out.cube && !(Number.isInteger(out.cube.turns_from) && out.cube.turns_from >= 0)) delete out.cube.turns_from;
   const tracks = (l.tracks || []).map(t => ({ id: t.id || uid(), face: FACES.includes(t.face) ? t.face : 'F', rot: t.rot & 3, keyframes: (t.keyframes || []).map(k => ({ f: k.f, corners: k.corners, occluded: k.occluded || [], ...(k.gap ? { gap: true } : {}), ...gridIn(k.grid), ...provIn(k, t) })).sort((a, b) => a.f - b.f) }));
   // one track per face: older files could hold several tracks for the same face
   out.tracks = [];
@@ -219,10 +220,15 @@ function stateSteps(a = A) { // the state after each move (cached until the next
   for (const m of [...l.moves].sort((x, y) => x.f1 - y.f1)) { s = applyAlg(s, m.move); steps.push({ f: m.f1, s }); }
   stateCache.set(l, { key, steps }); return steps;
 }
+// labels.cube.turns_from: the frame where layers start turning without the turns being marked (a solve labeled for
+// its faces only). From there the stickers count as unknown; the centers, which turns never move, stay.
+const turnsFrom = (a = A) => Number.isInteger(a.labels.cube.turns_from) ? a.labels.cube.turns_from : null;
+const centersKept = s => s.replace(/./g, (c, i) => i % 9 === 4 ? c : '?');
 function stateAt(f, a = A) {
   const st = stateSteps(a); let lo = 0, hi = st.length; // lo: moves done by frame f
   while (lo < hi) { const m = (lo + hi) >> 1; if (st[m].f <= f) lo = m + 1; else hi = m; }
-  return lo ? st[lo - 1].s : a.labels.cube.state;
+  const s = lo ? st[lo - 1].s : a.labels.cube.state, u = turnsFrom(a);
+  return u != null && f >= u ? centersKept(s) : s;
 }
 const movesDone = f => A.labels.moves.filter(m => m.f1 <= f);
 const moveAt = f => A.labels.moves.find(m => m.f0 <= f && f < m.f1);
@@ -1856,7 +1862,7 @@ async function runColorCube(dir, { preview = false } = {}) {
 // this browser (localStorage), not in the recording's folder.
 function runPreview() {
   if (!A || A.trk) return;
-  if (/\?/.test(stateAt(A.cur))) return toast('Preview tracking finds the cube by its colors: enter the cube state (and its moves) first (Cube tab).');
+  if (/\?/.test(stateAt(0))) return toast('Preview tracking finds the cube by its colors: enter the cube state (and its moves) first (Cube tab).');
   A.preview = null; return runColorCube(1, { preview: true });
 }
 function finishPreview(trk) {
@@ -1936,7 +1942,7 @@ function previewVsMine(f = A.cur) {
   return truthAt(f).map(({ t, k }) => { const q = pf.find(x => x.face === t.face); return { face: t.face, st: q ? outlineError(px(q.corners), px(k.corners)).st : null }; });
 }
 function previewSection() {
-  const pv = A.preview, st = !/\?/.test(stateAt(A.cur));
+  const pv = A.preview, st = !/\?/.test(stateAt(0));
   if (!pv) return `<div class="sec" id="previewSec"><h3>Preview tracking</h3>
     <p class="mut sm" style="margin:0 0 8px">Tracks the cube by its colors over the whole video and shows the result next to your labels, without changing them, with its error against the faces you labeled.${st ? '' : ' Needs the cube state (and its moves).'}</p>
     <div class="det-row"><button class="btn sm" data-act="preview" ${st ? '' : 'disabled'} title="Track the cube by its colors over the whole video, as a preview (W)">Preview tracking <kbd>W</kbd></button></div></div>`;
@@ -2526,6 +2532,13 @@ function drawTimeline() {
     if (ksel) { c.fillStyle = 'rgba(91,140,255,.22)'; c.fillRect(X(ksel.a), y, Math.max(2, X(ksel.b) - X(ksel.a)), rowH - 2); }
     ks.forEach(k => { const x = X(k.f), m = y + rowH / 2, s = Math.min(5, rowH / 2 - 1); if (x < x0 - 8 || x > x1 + 8) return; c.beginPath(); c.moveTo(x, m - s); c.lineTo(x + s, m); c.lineTo(x, m + s); c.lineTo(x - s, m); c.closePath(); c.fillStyle = ksel?.fs.includes(k.f) ? '#5b8cff' : unreviewed(k) ? '#ffb020' : '#fff'; c.fill(); c.strokeStyle = '#000'; c.lineWidth = 1; c.stroke(); });
   });
+  if (turnsFrom() != null) { // unmarked turns: a hatched band on the moves lane from the first one on
+    const r = rows.find(x => x.moves), xa = Math.max(x0, X(turnsFrom())), xb = X(N - 1), y = r.y + 2, h = rowH - 5;
+    if (xb > xa) { c.save(); c.beginPath(); c.rect(xa, y, xb - xa, h); c.clip(); c.fillStyle = 'rgba(152,161,176,.12)'; c.fillRect(xa, y, xb - xa, h);
+      c.strokeStyle = 'rgba(152,161,176,.35)'; c.lineWidth = 1; c.beginPath(); for (let x = xa - h; x < xb; x += 7) { c.moveTo(x, y + h); c.lineTo(x + h, y); } c.stroke();
+      if (xb - xa > 90 && rowH >= 14) { c.fillStyle = '#c4cad4'; c.font = '500 10.5px system-ui'; c.fillText('turns not marked', xa + 6, y + h / 2); } c.restore();
+      c.fillStyle = '#98a1b0'; c.fillRect(X(turnsFrom()) - 1, r.y, 2, rowH - 1); }
+  }
   { // moves: a block from f0 to f1 each, labeled with the move
     const r = rows.find(x => x.moves), m0 = moveAt(A.cur);
     c.font = '600 10.5px ui-monospace, Menlo, monospace'; c.textBaseline = 'middle';
@@ -2815,7 +2828,11 @@ function renderCube() {
   }
   const status = v.ok ? `<div class="valid ok"><b>Valid cube state.</b> All 54 stickers are consistent; every sticker in a labeled face is known.</div>`
     : `<div class="valid ${v.errors.length ? 'bad' : ''}"><b>${v.errors.length ? 'Impossible state' : `${v.unknown} sticker${v.unknown === 1 ? '' : 's'} unknown`}</b>${v.errors.length ? `<ul>${v.errors.slice(0, 6).map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : '<br><span class="mut sm">Fill them with the palette, or select a face in the video and press <kbd>C</kbd> to read its colors from the image.</span>'}</div>`;
-  $('#tab-cube').innerHTML = `${movesSection()}${status}
+  const u = turnsFrom();
+  const turnsSec = `<div class="sec" id="turnsSec"><h3>Turns not marked</h3>
+    <p class="mut sm" style="margin:0 0 6px">${u != null ? `From frame <b>${u}</b> the layers turn and the turns are not marked: from there only the centers count as known (the faces you label keep their face), and tracking stops there. Before it, the state above holds.` : 'If the cube is solved or scrambled at the start and then turned, without you marking the turns (X): go to the frame where the first turn starts and press this. The state above then holds up to there; after it only the centers count.'}</p>
+    <div class="det-row"><button class="btn sm" data-act="turnsFrom" title="The first unmarked turn starts on this frame (frame ${A.cur})">${u != null ? 'Move to this frame' : 'First turn starts here'} (${A.cur})</button>${u != null ? `<button class="btn sm" data-act="turnsGo">Go to frame ${u}</button><button class="btn sm" data-act="turnsClear">Clear</button>` : ''}</div></div>`;
+  $('#tab-cube').innerHTML = `${movesSection()}${turnsSec}${status}
     <div class="counts">${COLOR_KEYS.map(k => `<div><i style="background:${COLORS[k].hex};opacity:${v.counts[k] === 9 ? 1 : .45}"></i>${v.counts[k]}/9</div>`).join('')}</div>
     <div class="net" id="net">${cells}</div>
     <div class="palette" role="group" aria-label="Paint color">${[...COLOR_KEYS, '?'].map(k => `<button data-paint="${k}" aria-pressed="${A.paint === k}" style="background:${COLORS[k].hex};color:${COLORS[k].ink}" title="${COLORS[k].name}">${k}</button>`).join('')}</div>
@@ -2943,6 +2960,9 @@ $('.ann-side').addEventListener('click', e => {
     if (a === 'forgetDemo') confirmDialog({ title: 'Forget the labels on this demo?', body: 'They are removed from this browser now; the labels open here stay until you reload or open the demo again. Download them first to keep a copy.', ok: 'Forget them', danger: true }).then(ok => { if (!ok || !A) return; try { localStorage.removeItem(DEMO_LABELS + A.meta.demo); } catch { /* */ } A.meta = { ...A.meta, demo: null }; renderSide(); toast('Forgotten: the next time you open this demo it starts empty.', 'ok'); });
     if (a === 'addKey') addKey(); if (a === 'delKey') delKey(); if (a === 'delTrack') delTrack(); if (a === 'detect') detect(); if (a === 'lineup') lineUp(); if (a === 'calibrate') calibrateColors();
     const o = A.orientDraft || A.labels.cube.orientation;
+    if (a === 'turnsFrom') { snap('First turn starts here'); A.labels.cube = { ...A.labels.cube, turns_from: A.cur }; changed(); drawTimeline(); toast(`The cube state holds up to frame ${A.cur - 1}; from frame ${A.cur} only the centers count.`, 'ok'); }
+    if (a === 'turnsClear') { snap('Clear unmarked turns'); const { turns_from, ...rest } = A.labels.cube; A.labels.cube = rest; changed(); drawTimeline(); }
+    if (a === 'turnsGo' && turnsFrom() != null) seek(turnsFrom());
     if (a === 'solved') { snap('Set cube to solved'); A.labels.cube = { ...A.labels.cube, state: solved(o), source: 'solved', scramble: null, orientation: o }; changed(); }
     if (a === 'clear') { snap('Reset to centers only'); A.labels.cube = { ...A.labels.cube, state: centersOnly(o), source: 'manual', scramble: null, orientation: o }; changed(); }
     if (a === 'scramble') {

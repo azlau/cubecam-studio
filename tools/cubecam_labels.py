@@ -128,9 +128,17 @@ def apply_moves(state, moves):
     return state
 
 
+def centers_only(state):
+    """Only the centers of a state; the other stickers '?'."""
+    return "".join(c if i % 9 == 4 else "?" for i, c in enumerate(state))
+
+
 def state_at(labels, f):
-    """Cube state on frame f: the start state with every move finished by then (f1 <= f) applied."""
-    return apply_moves(labels["cube"]["state"], [m["move"] for m in labels.get("moves", []) if m["f1"] <= f])
+    """Cube state on frame f: the start state with every move finished by then (f1 <= f) applied; from
+    cube.turns_from on (turns not marked), only the centers."""
+    s = apply_moves(labels["cube"]["state"], [m["move"] for m in labels.get("moves", []) if m["f1"] <= f])
+    u = labels["cube"].get("turns_from")
+    return centers_only(s) if isinstance(u, int) and f >= u else s
 
 
 def layer_of(face):
@@ -299,7 +307,8 @@ def expand(rec_dir):
         k = sum(1 for m in moves if m["f1"] <= f)
         if k not in cache:
             cache[k] = apply_moves(state, [m["move"] for m in moves[:k]])
-        return cache[k]
+        u = labels["cube"].get("turns_from")
+        return centers_only(cache[k]) if isinstance(u, int) and f >= u else cache[k]
     out = {}
     for t in labels.get("tracks", []):
         ks = t["keyframes"]
