@@ -418,3 +418,8 @@ details.more .sub > h4 { margin: 0 0 6px; font-size: 13px; display: flex; justif
 
 /* no keyboard (phones, tablets): the bar's buttons only, no key hints */
 @media (hover: none) { .pill-hint { display: none; } }
+/* New face (N): a whole face or part of one */
+.mode-pill .part-sizes { display: inline-flex; gap: 2px; flex: none; margin-left: 4px; }
+.mode-pill .part-sizes .btn { margin-left: 0; padding: 0 6px; height: 24px; font-size: 12px; }
+.mode-pill .part-sizes .btn.on { background: var(--acc); border-color: var(--acc); color: #111; }
+.mode-pill .ib-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
