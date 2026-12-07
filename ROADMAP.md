@@ -38,6 +38,11 @@ One rigid cube pose per frame instead of separate face outlines. Planned order:
      Done: **steadier labels** — each face's refinement is kept as an offset from the smoothed pose and smoothed over
      ~0.2 s (stray fits dropped), and between keyframes the offsets are interpolated with the pose; wobble (frame-to-frame
      second difference of the corners) on a real recording 0.067 → 0.018 sticker, 90% 0.33 → 0.08, accuracy unchanged.
+     Done (December 2026): **stickerless cubes and wrong locks** — colors compared with lightness weighed 0.4 (faces lit
+     differently), the cube found by its colors alone when the fit by tile gaps fails, a re-check of the cube's other
+     orientations every 10 frames or when the match weakens, and tracking both ways with the better pose kept per frame.
+     Two own recordings: found 69% → 97%, 86% → 98%; real_track.mjs 84% → 98%. Next: the demo (81% found: a face seen
+     straight on leaves the tilt loose), a motion filter, fit during moves.
      Done: **preview tracking** (W): the result over the whole video shown on its own, compared with hand labels per
      frame, applied or discarded without touching the labels.
    - Next for cube tracking: a selected range instead of keyframe to keyframe; less drift where one face carries the pose (fix the face tracker's covered-column failure; a constant-velocity motion prior for the pose); re-detect faces that were lost (detector + pose) instead of only predicting them.

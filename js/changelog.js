@@ -3,6 +3,12 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 51, date: '2026-12-07', title: 'The cube tracker on stickerless cubes', items: [
+    'Track cube by colors (B), Preview tracking and the cube tracking test now also go back over the video and keep, on each frame, the pose that fits the colors better, so a wrong turn one way is fixed by the other. They take about twice as long.',
+    'B finds the cube by its colors alone when the tile gaps are hard to see (stickerless cubes), weighs brightness less than hue (the top of the cube is usually brighter than its sides), and checks every few frames whether the cube has turned onto another side. On your two recordings: faces found 69% → 97% and 86% → 98%; outlines close enough to read the colors 64% → 88% and 87% → 97%.',
+    'While you place the 4th corner of a new face (N), its 3×3 grid follows the pointer, so you can see whether the stickers line up before clicking. <b>I</b> hides or shows it.',
+    'The Faces tab flags frames where two opposite faces are labeled (U and D, R and L, F and B), which cannot both be in view: one is the wrong face. The button goes to the frame.',
+  ] },
   { id: 50, date: '2026-12-07', title: 'Where the files are', items: [
     'Fixed: clicking a switch low in the side panel (for example Show under Preview tracking) could push the whole annotator up, hiding the header and the tabs. The side panel now scrolls on its own, as it should have (long panels could be cut off before).',
     'The folder button at the top of the annotator (and <b>Details → Files</b>) shows where the recording is in your dataset folder (<code>recordings/&lt;name&gt;</code>, with a Copy button), its files, and how to upload the folder or just its labels to a data repository on GitHub. In browser storage, <b>Download the files</b> saves them instead.',

@@ -13,7 +13,7 @@ import { benchmark, stretches, summaryText, isTruth, outlineError, squash, STEEP
 import { fitPose, fitPoints, predictFaces, estimateFocal, rotvec, rodrigues, fovDeg, cubeEdges, interpPose, cornerPoints, faceFacing, CUBE_CORNERS } from './pose.js';
 import { drawCube3D, turn, mm, layerTurn, turnProgress, turnedStickers, turnedLayerEdges, poseStickers } from './cube3d.js';
 
-let poseOn = prefs.get('posePred', true), poseInterp = prefs.get('poseInterp', true), opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), quadZ = prefs.get('quadZoom', 1), quadInner = prefs.get('quadInner', true), quadOthers = prefs.get('quadOthers', true), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
+let poseOn = prefs.get('posePred', true), poseInterp = prefs.get('poseInterp', true), opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), quadZ = prefs.get('quadZoom', 1), quadInner = prefs.get('quadInner', true), quadOthers = prefs.get('quadOthers', true), newGrid = prefs.get('newGrid', true), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
 const video = $('#annVideo'), cv = $('#annCanvas'), ctx = cv.getContext('2d'), stage = $('#annStage');
 const tl = $('#timeline'), tctx = tl.getContext('2d');
 const grab = document.createElement('canvas'), gctx = grab.getContext('2d', { willReadFrequently: true });
@@ -894,6 +894,13 @@ function suggest(corners, excludeFaces) {
 
 /* ================= rendering ================= */
 function requestRender() { if (!raf) raf = requestAnimationFrame(render); }
+// the 3×3 grid of a face from its 4 corners (screen px, in click order): the outline closed and the lines between stickers
+function drawGuideGrid(S) {
+  const Hm = homog(S);
+  ctx.lineWidth = 2.6; ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.beginPath();
+  for (let i = 1; i < 3; i++) { ctx.moveTo(...Hm(i / 3, 0)); ctx.lineTo(...Hm(i / 3, 1)); ctx.moveTo(...Hm(0, i / 3)); ctx.lineTo(...Hm(1, i / 3)); }
+  ctx.stroke(); ctx.lineWidth = 1.1; ctx.strokeStyle = 'rgba(255,213,0,.95)'; ctx.stroke();
+}
 function render() {
   raf = 0; if (!A) return;
   const dpr = devicePixelRatio || 1, W = stage.clientWidth, H = stage.clientHeight;
@@ -1023,6 +1030,7 @@ function render() {
     if (A.mouse && P.length < 4) P.push(A.mouse);
     ctx.setLineDash([6, 5]); ctx.strokeStyle = '#ffd500'; ctx.lineWidth = 1.6; ctx.beginPath();
     P.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); if (P.length === 4) ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
+    if (P.length === 4 && newGrid) drawGuideGrid(P); // placing the 4th corner: the face's 3×3 grid follows the pointer
     A.pending.map(toScreen).forEach(p => { ctx.beginPath(); ctx.arc(p[0], p[1], 5, 0, 7); ctx.fillStyle = '#ffd500'; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.stroke(); });
   }
   if (A.trk?.kind === 'cube' && A.trk.pose) for (const e of cubeEdges(A.trk.pose)) {
@@ -1057,9 +1065,9 @@ function render() {
   mp.classList.remove('bottom');
   renderInfoBar(pvOn);
   if (A.cube && !A.trk) { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `Fit cube · drag a corner square onto the real corner, or inside the cube to move it · frame ${A.cur} · M or Esc ends`; }
-  if (A.trk?.kind === 'cube') { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `${A.trk.preview ? 'Preview: tracking' : 'Tracking'} the cube ${A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur} · ${Math.max(0, A.trk.path.length - 1)} frames · ${A.trk.path.at(-1)?.faces?.join(', ') || ''} · Esc stops (keeps what was tracked)`; }
+  if (A.trk?.kind === 'cube') { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `${A.trk.preview ? 'Preview: tracking' : 'Tracking'} the cube ${A.trk.pass ? 'back again (to check)' : A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur} · ${Math.max(0, A.trk.path.length - 1)} frames · ${A.trk.path.at(-1)?.faces?.join(', ') || ''} · Esc stops (keeps what was tracked)`; }
   else if (A.trk) { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `Tracking ${FACE_NAMES[A.trk.t.face]} face ${A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur} · ${Math.max(0, A.trk.path.length - 1)} frames · Esc stops`; }
-  else if (A.mode === 'new') mp.textContent = `Click the 4 corners of one face (${A.pending.length}/4) · Esc cancels`;
+  else if (A.mode === 'new') mp.textContent = `Click the 4 corners of one face, going around it (${A.pending.length}/4)${A.pending.length === 3 ? ` · I ${newGrid ? 'hides' : 'shows'} the grid` : ''} · Esc cancels`;
   else if (np) { // buttons too, for touch screens without Enter and Esc
     const html = `${np} face${np > 1 ? 's' : ''} found<span class="pill-hint"> · tap one to accept</span> <button class="btn sm primary" data-pact="all">${np > 1 ? 'Accept all' : 'Accept'}</button> <button class="btn sm" data-pact="none">Dismiss</button>`;
     if (mp.dataset.html !== html) { mp.innerHTML = html; mp.dataset.html = html; }
@@ -1091,6 +1099,7 @@ function drawLoupe(W, H) {
   if (A.mode === 'new') {
     const P = A.pending.map(toScreen).map(Lm);
     if (P.length) { ctx.setLineDash([6, 5]); ctx.strokeStyle = '#ffd500'; ctx.lineWidth = 1.5; ctx.beginPath(); [...P, [cx, cy]].forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.stroke(); ctx.setLineDash([]); }
+    if (P.length === 3 && newGrid) drawGuideGrid([...P, [cx, cy]]);
     P.forEach(p => { ctx.beginPath(); ctx.arc(p[0], p[1], 4, 0, 7); ctx.fillStyle = '#ffd500'; ctx.fill(); });
   }
   // crosshair with a dark outline so it shows on any background
@@ -1181,6 +1190,7 @@ function drawQuad(W, H) {
     roundRect(T.x, T.y, T.w, T.h, 8); ctx.lineWidth = drag?.kind === 'qcorner' && drag.j === T.j ? 2.2 : 1; ctx.strokeStyle = drag?.kind === 'qcorner' && drag.j === T.j ? '#5b8cff' : '#2a303b'; ctx.stroke();
   }
 }
+function toggleNewGrid() { newGrid = !newGrid; prefs.set('newGrid', newGrid); requestRender(); toast(newGrid ? 'The 3×3 grid shows while you place the 4th corner.' : 'No grid while placing corners (I shows it again).'); }
 function toggleOthers() {
   if (!A?.quad) return;
   quadOthers = !quadOthers; prefs.set('quadOthers', quadOthers); requestRender();
@@ -1561,25 +1571,37 @@ function trackerClient(opts) {
     close() { w?.terminate(); w = null; },
   };
 }
+// Both ways (COLOR_BOTH): after the pass from f0 to the end, a second tracker goes back from the end to f0, and each frame
+// keeps the pose that matches the colors better (a wrong lock one way is rarely there the other way; frames where the
+// cube was lost one way are often followed the other way).
+const COLOR_BOTH = true;
 async function colorTrack(a, { f0, end, dir = 1, force = null, stop = () => false, onFrame = async () => {} }) {
-  const fps = a.meta.video?.fps_nominal || 30, step = Math.max(1, Math.round(fps / 30)), rf = recFocalFixed(a), path = [];
-  let tracker = null, reason = '';
+  const fps = a.meta.video?.fps_nominal || 30, step = Math.max(1, Math.round(fps / 30)), rf = recFocalFixed(a), best = new Map();
+  let reason = '', last = f0;
   a.src ||= await FrameSource.open(a.file, a.frames);
-  try {
-  for await (const fr of a.src.frames(f0, dir, { end, maxWidth: 640, rgba: true })) {
-    if (stop()) { fr.bmp.close(); reason = 'stopped'; break; }
-    if ((fr.i - f0) % step && !force?.has(fr.i)) { fr.bmp.close(); continue; }
-    tracker ||= trackerClient(rf ? { focal: rf * fr.scale } : {});
-    const { r, pose: p } = await tracker.step(fr.rgba, fr.w, fr.h, { state: stateAt(fr.i, a), moving: !!a.labels.moves.find(m => m.f0 <= fr.i && fr.i < m.f1) });
-    let pose = null;
-    if ((r.status === 'tracked' || r.status === 'acquired') && r.faces.length) {
-      pose = { R: p.R, t: p.t, focal: p.focal / fr.scale };
-      // each face's outline refined in the image (normalized, the face's own corner order)
-      path.push({ f: fr.i, pose, faces: Object.fromEntries(r.faces.map(q => [q.face, q.fixed.map(([x, y]) => [x / fr.w, y / fr.h])])) });
-    }
-    await onFrame(fr, pose); // closes fr.bmp (or keeps it)
-  }
-  } finally { tracker?.close(); }
+  const pass = async (from, d, to, n) => {
+    let tracker = null;
+    try {
+      for await (const fr of a.src.frames(from, d, { end: to, maxWidth: 640, rgba: true })) {
+        if (stop()) { fr.bmp.close(); reason = 'stopped'; break; }
+        if ((fr.i - f0) % step && !force?.has(fr.i)) { fr.bmp.close(); continue; }
+        if (n === 0) last = fr.i;
+        tracker ||= trackerClient(rf ? { focal: rf * fr.scale } : {});
+        const { r, pose: p } = await tracker.step(fr.rgba, fr.w, fr.h, { state: stateAt(fr.i, a), moving: !!a.labels.moves.find(m => m.f0 <= fr.i && fr.i < m.f1) });
+        let pose = null;
+        if ((r.status === 'tracked' || r.status === 'acquired') && r.faces.length) {
+          pose = { R: p.R, t: p.t, focal: p.focal / fr.scale };
+          // each face's outline refined in the image (normalized, the face's own corner order); m: how well it matches
+          const e = { f: fr.i, pose, faces: Object.fromEntries(r.faces.map(q => [q.face, q.fixed.map(([x, y]) => [x / fr.w, y / fr.h])])), m: r.match ?? 0 };
+          const o = best.get(fr.i); if (!o || e.m > o.m + 0.02) best.set(fr.i, e);
+        }
+        await onFrame(fr, pose, n); // closes fr.bmp (or keeps it)
+      }
+    } finally { tracker?.close(); }
+  };
+  await pass(f0, dir, end, 0);
+  if (COLOR_BOTH && reason !== 'stopped' && last !== f0) await pass(last, -dir, f0, 1);
+  const path = [...best.values()].sort((x, y) => dir * (x.f - y.f));
   // stretches (split where the cube was not followed for more than 0.4 s; a move alone is shorter) and their keyframes
   const { W, H } = vidSize(a);
   return { path, labels: trackedLabels(path, { fps, W, H }), reason };
@@ -1589,13 +1611,13 @@ async function runColorCube(dir, { preview = false } = {}) {
   const f0 = preview ? 0 : A.cur, end = next ? next.f : dir > 0 ? A.frames.length - 1 : 0;
   if (end === f0) return toast('Already at the end of the video.');
   video.pause(); if (A.mode === 'new') cancelNew(); if (A.cube) A.cube = null; A.props = null;
-  const { W, H } = vidSize(A), trk = A.trk = { kind: 'cube', colors: true, preview, t: null, dir, f0, f1: end, stop: false, path: [], q: null, bmp: null, pose: null, reason: '' };
+  const { W, H } = vidSize(A), trk = A.trk = { kind: 'cube', colors: true, preview, pass: 0, t: null, dir, f0, f1: end, stop: false, path: [], q: null, bmp: null, pose: null, reason: '' };
   let resolve; trk.done = new Promise(r => { resolve = r; });
   renderSide(); requestRender();
   const a = A; let last = performance.now();
   try {
-    const res = await colorTrack(a, { f0, end, dir, stop: () => trk.stop || A !== a, onFrame: async (fr, pose) => {
-      trk.bmp?.close(); trk.bmp = fr.bmp; trk.pose = pose ? { ...pose, W, H } : null; A.cur = fr.i;
+    const res = await colorTrack(a, { f0, end, dir, stop: () => trk.stop || A !== a, onFrame: async (fr, pose, n) => {
+      trk.pass = n; trk.bmp?.close(); trk.bmp = fr.bmp; trk.pose = pose ? { ...pose, W, H } : null; A.cur = fr.i;
       if (performance.now() - last > 30) { updateTransport(); drawTimeline(); requestRender(); await yieldNow(); last = performance.now(); }
     } });
     trk.path = res.path; trk.labels = res.labels; trk.reason = res.reason;
@@ -1926,9 +1948,9 @@ async function runCubeTest() {
   d.onclose = () => { b.stop = true; }; d.showModal();
   try {
     const frames = new Set(truth.map(x => x.k.f)); let processed = 0, last = 0;
-    const res = await colorTrack(a, { f0: 0, end: n - 1, force: frames, stop: () => b.stop || A !== a, onFrame: async fr => {
+    const res = await colorTrack(a, { f0: 0, end: n - 1, force: frames, stop: () => b.stop || A !== a, onFrame: async (fr, _p, pass) => {
       fr.bmp.close(); processed++;
-      if (performance.now() - last > 200 && $('#ctProg')) { $('#ctProg').textContent = `Frame ${fr.i} of ${n - 1}`; $('#ctBar').value = fr.i / (n - 1); await yieldNow(); last = performance.now(); }
+      if (performance.now() - last > 200 && $('#ctProg')) { $('#ctProg').textContent = pass ? `Back again (to check): frame ${fr.i}` : `Frame ${fr.i} of ${n - 1}`; $('#ctBar').value = pass ? 0.5 + 0.5 * (1 - fr.i / (n - 1)) : 0.5 * fr.i / (n - 1); await yieldNow(); last = performance.now(); }
     } });
     if (A !== a) return;
     if (res.reason === 'stopped') { d.onclose = null; d.close(); return toast('Stopped: no result.'); }
@@ -2456,7 +2478,7 @@ function bindKeys() {
       '+': () => zoomKey(1.4), '=': () => zoomKey(1.4), '-': () => zoomKey(1 / 1.4), '_': () => zoomKey(1 / 1.4),
       z: zoomToFace, Z: zoomToFace, l: toggleLoupe, L: toggleLoupe, v: toggleCheck, V: toggleCheck, e: toggleEvidence, E: toggleEvidence,
       n: startNew, N: startNew, s: detect, S: detect, Enter: () => props()?.length && accept(props().slice()),
-      q: toggleQuad, Q: toggleQuad, i: toggleInner, I: toggleInner, o: toggleOthers, O: toggleOthers,
+      q: toggleQuad, Q: toggleQuad, i: () => A.mode === 'new' ? toggleNewGrid() : toggleInner(), I: () => A.mode === 'new' ? toggleNewGrid() : toggleInner(), o: toggleOthers, O: toggleOthers,
       Escape: () => A.cube ? toggleCube() : A.ghost ? (A.ghost = null, requestRender()) : A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.msel ? (A.msel = null, drawTimeline(), renderSide()) : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
       r: () => rotate(1), R: () => rotate(-1), t: () => runTrack(1), T: () => runTrack(-1), h: gotoHint, H: gotoHint, k: addKey, K: addKey, g: toggleGap, G: toggleGap, j: nextToLabel, J: nextToLabel,
       Delete: () => e.shiftKey ? delTrack() : delMove() || delKey(), Backspace: () => e.shiftKey ? delTrack() : delMove() || delKey(),
@@ -2472,7 +2494,7 @@ function bindKeys() {
 }
 function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
-  const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
+  const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners, going around it; at the 4th the 3×3 grid follows the pointer (I hides / shows it)'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
     ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['B / Shift B', 'Track the whole cube forward / back from the last cube pose on a keyframe to the next one (or the end) and add unreviewed keyframes for every face where needed (Esc stops, keeping what was tracked). With no cube pose labeled yet but the cube state (and moves) known, the cube is found by its colors instead'], ['W', 'Preview tracking: track the cube by its colors over the whole video and show the result (green dashed) next to your labels, without changing them; then W hides / shows it. The bar under the video compares it with your faces; apply or discard it in the Faces tab'], ['M', 'Fit cube: place the whole cube by dragging its corners (or inside it to move it); writes keyframes for every face facing the camera'], ['P', '3D pose: show / hide the cube outline and the faces it predicts (with 2 or more faces labeled); click a predicted face to add it'], ['X', 'Add a move (layer turn) starting on this frame, or change the selected move'], [', / .', 'Previous / next move'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['J', 'Next frame to label: the test frames not labeled yet first, then the frame where a label helps the tracker most (where the preview, W, loses the cube or is unsure; away from frames you labeled)'], ['Delete', 'Delete the selected move, or the keyframe here (Shift: whole track)'],
     ['G', 'Hide / show the selected face between the two keyframes around this frame (on a keyframe: the stretch before it)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
@@ -2528,7 +2550,13 @@ function renderFaces() {
       <p class="mut sm" style="margin:10px 0 0">${status}. Click a sticker to mark it covered by a finger.${checkOn ? ' Outer rings show the color the camera sees (V hides them).' : ''}</p>
     </div>`;
   }
-  $('#tab-faces').innerHTML = `
+  // two opposite faces (U and D, R and L, F and B) can never both be in view: one of them is the wrong face
+  const OPP = { U: 'D', D: 'U', R: 'L', L: 'R', F: 'B', B: 'F' }, byF = new Map();
+  for (const x of tracks) for (const k of x.keyframes) (byF.get(k.f) || byF.set(k.f, []).get(k.f)).push(x.face);
+  const clash = [...byF].filter(([, fs]) => fs.some(f => fs.includes(OPP[f]))).sort((p, q) => p[0] - q[0]);
+  const clashSec = clash.length ? `<div class="sec warn-sec"><h3>Check these frames</h3><p class="sm" style="margin:0 0 6px">Opposite faces are both labeled here, which cannot happen: one of them is the wrong face (move its keyframe to the right face with 1–6).</p>
+    <div class="chips">${clash.slice(0, 12).map(([f, fs]) => `<button class="chip" data-tf="${f}" title="Frame ${f}: ${fs.join(', ')}">${f}: ${fs.filter(x => fs.includes(OPP[x])).join(' + ')}</button>`).join('')}</div></div>` : '';
+  $('#tab-faces').innerHTML = `${clashSec}
     <div class="sec"><h3>Face coverage <span class="mut sm">${covered.size}/6 labeled</span></h3>
       <div class="cover6">${FACES.split('').map(f => `<div class="${covered.has(f) ? 'on' : ''}"><i style="background:${COLORS[centerOf(f)].hex}"></i>${f}</div>`).join('')}</div>
       <div class="det-row"><button class="btn sm" data-act="detect" title="Find faces on this frame (S)">Detect faces <kbd>S</kbd></button>

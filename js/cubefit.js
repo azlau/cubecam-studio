@@ -282,7 +282,7 @@ export function detectAll(rgba, w, h, { state = null, refs, detect, focal, cente
 // of the cell next to them. The likelihood comes from per-pixel color maps (bilinear, so the score changes with
 // fractions of a pixel). The colors are learned on the video itself (each color's mean over the cell centers where
 // accepted poses put it), so the light, the camera and the cube's plastic do not matter much.
-export let ALIGN = { floor: -0.1, minFacing: 0.3, rampW: 0.4, base: 0.35, sigma: 14, other: 30, grid: 5, extent: 0.85, band: [0.2, 0.4], outW: 0.5, borderW: 0.3, border: [0.47, 0.5], learn: 0.3, levels: 5, ang: 0.04, px: 4, iters: 6, keep: 4, shifts: true };
+export let ALIGN = { lw: 0.4, floor: -0.1, minFacing: 0.3, rampW: 0.4, base: 0.35, sigma: 14, other: 30, grid: 5, extent: 0.85, band: [0.2, 0.4], outW: 0.5, borderW: 0.3, border: [0.47, 0.5], learn: 0.3, levels: 5, ang: 0.04, px: 4, iters: 6, keep: 4, shifts: true };
 export const setAlign = o => { ALIGN = { ...ALIGN, ...o }; };
 const NEIGH = Object.fromEntries(FACES.split('').map(f => {
   const F = FRAME[f], dirOf = v => { const n = Math.hypot(...v); return FACES.split('').find(g => dot(faceNormal(g), v) / n > 0.9); };
@@ -304,7 +304,7 @@ export function colorMaps(rgba, w, box, R) {
   const maps = new Float32Array(6 * n), s2 = 2 * ALIGN.sigma * ALIGN.sigma, eps = Math.exp(-ALIGN.other * ALIGN.other / s2), P = new Float64Array(6);
   for (let p = 0, o = 0; p < n; p++, o += 3) {
     let tot = eps;
-    for (let k = 0; k < 6; k++) { const a = lab[o] - R[k][0], b = lab[o + 1] - R[k][1], c = lab[o + 2] - R[k][2]; P[k] = Math.exp(-(a * a + b * b + c * c) / s2); tot += P[k]; }
+    for (let k = 0; k < 6; k++) { const a = ALIGN.lw * (lab[o] - R[k][0]), b = lab[o + 1] - R[k][1], c = lab[o + 2] - R[k][2]; P[k] = Math.exp(-(a * a + b * b + c * c) / s2); tot += P[k]; }
     for (let k = 0; k < 6; k++) maps[k * n + p] = P[k] / tot;
   }
   return { maps, x0, y0, bw, bh, n };
@@ -522,7 +522,7 @@ export function lockPose(pose, ev, state) {
   }
   return best;
 }
-export let TRACK = { minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true };
+export let TRACK = { minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true, recheck: 10, recheckBelow: 0.65, recheckTurns: [0.6, 1.0], recheckMargin: 0.3 };
 // R and R turned by each of TRACK.turns (radians) either way about each camera axis
 const turnsOf = (R, big = false) => [R, ...[0, 1, 2].flatMap(k => (big ? [...TRACK.turns, ...TRACK.bigTurns] : TRACK.turns).flatMap(a => [a, -a].map(sg => mm(rodrigues([0, 1, 2].map(j => j === k ? sg : 0)), R))))];
 export const setTrack = o => { TRACK = { ...TRACK, ...o }; };
@@ -557,8 +557,36 @@ function halfImage(rgba, w, h) {
 // region and turned a little about each axis, and keeps the best aligned pose (alignment above). Where the cube is
 // lost it is found again by a whole-cube fit (fitCube), locked to the state by the colors: of the cube's 24 rotations,
 // the one whose expected colors fit best. The colors are learned along the way.
+// Finding the cube by its colors alone (no tile gaps needed: stickerless cubes have none): the region of sticker
+// colors gives where the cube is and roughly how far; orientations on a grid (each face turned up to ~50° from facing
+// the camera, with the 24 ways the cube can sit) are scored against the colors the state says each cell has; the best
+// few, at a few distances, are aligned. Returns searchPose's result with M, or null.
+export let ACQ = { on: true, step: 15, maxAng: 52.5, rolls: [-30, -15, 0, 15, 30], z: [0.8, 1, 1.25], top: 8 };
+export const setAcq = o => { ACQ = { ...ACQ, ...o }; };
+export function colorAcquire(rgba, w, h, state, { focal, center = null, R = REFS0, refs = null } = {}) {
+  const [cx, cy] = center || [w / 2, h / 2], hf = halfImage(rgba, w, h);
+  const r2 = cubeRegion(evidence(hf.rgba, hf.w, hf.h, { refs: refs || REF_LAB, seams: null })); if (!r2) return null;
+  const reg = { x: 2 * r2.x + 0.5, y: 2 * r2.y + 0.5, area: 4 * r2.area };
+  // distance: a cube seen at an angle covers about 1.5 squares of its edge (1 unit); white stickers are not in the region
+  const z0 = focal * Math.sqrt(1.5 / (reg.area * 1.2)), at = z => [(reg.x - cx) / focal * z, (reg.y - cy) / focal * z, z];
+  const half = Math.sqrt(reg.area) * 1.1, box = [Math.max(0, Math.floor(reg.x - half)), Math.max(0, Math.floor(reg.y - half)), Math.min(w, Math.ceil(reg.x + half)), Math.min(h, Math.ceil(reg.y + half))];
+  if (box[2] - box[0] < 8 || box[3] - box[1] < 8) return null;
+  const M = colorMaps(rgba, w, box, R), d = Math.PI / 180, angs = [];
+  for (let a = -ACQ.maxAng; a <= ACQ.maxAng + 1e-9; a += ACQ.step) angs.push(a * d);
+  const cands = [];
+  for (const yaw of angs) for (const pitch of angs) for (const roll of ACQ.rolls) {
+    const V = mm(rodrigues([0, 0, roll * d]), mm(rodrigues([pitch, 0, 0]), rodrigues([0, yaw, 0])));
+    for (const G of SYM) { const p = { R: mm(V, G), t: at(z0), focal }; cands.push({ p, s: alignScore(p, M, state, cx, cy, { light: true }).score }); }
+  }
+  cands.sort((a, b) => b.s - a.s);
+  if (ACQ.debug) ACQ.debug({ reg, z0, box, best: cands.slice(0, 3).map(c => c.s), M });
+  const starts = cands.slice(0, ACQ.top).flatMap(c => ACQ.z.map(k => ({ ...c.p, t: at(z0 * k) })));
+  const box2 = cubeBox(starts, w, h, cx, cy, 0.3); if (!box2) return null;
+  const M2 = colorMaps(rgba, w, box2, R);
+  return { ...searchPose(starts, M2, state, cx, cy), M: M2 };
+}
 export function cubeTracker({ focal, center, refs, seams } = {}) {
-  let pose = null, prev = null, weak = 0, sinceTry = Infinity, R = refs ? [...KEYS].map(k => refs[k]) : REFS0;
+  let pose = null, prev = null, weak = 0, sinceTry = Infinity, sinceCheck = 0, R = refs ? [...KEYS].map(k => refs[k]) : REFS0;
   const predict = () => {
     if (!prev) return pose;
     const dR = mm(pose.R, tr3(prev.R));
@@ -595,6 +623,17 @@ export function cubeTracker({ focal, center, refs, seams } = {}) {
           const r2 = alignFrame(rgba, w, h, starts, st2, { center: [cx, cy], R });
           if (r2 && r2.match > (r?.match ?? -1)) { r = r2; state = st2; }
         }
+        // wrong locks: a pose can follow the cube one face or a big tilt off and still match a little. When the match
+        // weakens (or every so often), also try the cube turned onto its other orientations and by big turns, and
+        // move there if that clearly scores better
+        sinceCheck++;
+        if (r && TRACK.recheck && (r.match < TRACK.recheckBelow || sinceCheck >= TRACK.recheck)) {
+          sinceCheck = 0;
+          const alts = [...SYM.slice(1).map(G => ({ ...r.pose, R: mm(r.pose.R, G) })),
+            ...[0, 1, 2].flatMap(k => TRACK.recheckTurns.flatMap(a => [a, -a].map(sg => ({ ...r.pose, R: mm(rodrigues([0, 1, 2].map(j => j === k ? sg : 0)), r.pose.R) }))))];
+          const r2 = alignFrame(rgba, w, h, alts, state, { center: [cx, cy], R });
+          if (r2 && r2.score > r.score + TRACK.recheckMargin && r2.match > r.match) r = r2;
+        }
         if (r && r.match >= TRACK.minMatch) {
           prev = pose; pose = r.pose; weak = 0;
           return { status: 'tracked', score: r.score, match: r.match, faces: accept(r, rgba, w, h, state, cx, cy) };
@@ -610,17 +649,23 @@ export function cubeTracker({ focal, center, refs, seams } = {}) {
         fit = fitCube(hf.rgba, hf.w, hf.h, { state, focal: F / 2, center: [cx / 2, cy / 2], ...(refs ? { refs } : {}), ...(seams ? { seams } : {}) });
         if (fit) fit.pose = { ...fit.pose, focal: F };
       } else fit = fitCube(rgba, w, h, { state, ...(focal ? { focal } : {}), ...(center ? { center } : {}), ...(refs ? { refs } : {}), ...(seams ? { seams } : {}) });
-      if (!fit) return { status: pose ? 'weak' : 'lost', faces: [] };
-      const box = cubeBox([fit.pose], w, h, cx, cy, 0.3); if (!box) return { status: pose ? 'weak' : 'lost', faces: [] };
-      let M = colorMaps(rgba, w, box, R);
-      const locks = SYM.map(G => ({ ...fit.pose, R: mm(fit.pose.R, G) }));
-      const lockOf = n => locks.map(p => ({ p, s: alignScore(p, M, state, cx, cy, { light: true }).score })).sort((a, b) => b.s - a.s).slice(0, n).map(x => x.p);
-      const Rm = measureColors(rgba, w, h, lockOf(1)[0], state, cx, cy, R); // the colors at the best lock, then lock again with them
-      M = colorMaps(rgba, w, box, Rm);
       let r = null;
-      for (const p0 of lockOf(TRACK.locks)) { const r2 = searchPose([p0], M, state, cx, cy); if (!r || r2.match > r.match) r = r2; }
-      r = { ...r, M };
-      if (r.match < TRACK.lockMatch) return { status: pose ? 'weak' : 'lost', match: r.match, faces: [] };
+      const box = fit && cubeBox([fit.pose], w, h, cx, cy, 0.3);
+      if (box) {
+        let M = colorMaps(rgba, w, box, R);
+        const locks = SYM.map(G => ({ ...fit.pose, R: mm(fit.pose.R, G) }));
+        const lockOf = n => locks.map(p => ({ p, s: alignScore(p, M, state, cx, cy, { light: true }).score })).sort((a, b) => b.s - a.s).slice(0, n).map(x => x.p);
+        const Rm = measureColors(rgba, w, h, lockOf(1)[0], state, cx, cy, R); // the colors at the best lock, then lock again with them
+        M = colorMaps(rgba, w, box, Rm);
+        for (const p0 of lockOf(TRACK.locks)) { const r2 = searchPose([p0], M, state, cx, cy); if (!r || r2.match > r.match) r = r2; }
+        r = { ...r, M };
+      }
+      // no fit, or a weak one (a stickerless cube has no tile gaps for the fit to find): find it by its colors alone
+      if (ACQ.on && !(r?.match >= TRACK.lockMatch + 0.15)) {
+        const F = focal || 0.8 * Math.max(w, h), r2 = colorAcquire(rgba, w, h, state, { focal: F, center: [cx, cy], R, refs });
+        if (r2 && (!r || r2.match > r.match)) r = r2;
+      }
+      if (!r || r.match < TRACK.lockMatch) return { status: pose ? 'weak' : 'lost', match: r?.match, faces: [] };
       pose = r.pose; prev = null; weak = 0;
       return { status: 'acquired', score: r.score, match: r.match, faces: accept(r, rgba, w, h, state, cx, cy) };
     },

@@ -182,6 +182,7 @@ main { overflow: hidden; overflow: clip; position: relative; min-height: 0; } /*
 .infobar { display: flex; align-items: center; gap: 6px 8px; padding: 5px 12px; border-top: 1px solid var(--line); background: var(--surface); font-size: 13px; flex: none; flex-wrap: wrap; min-height: 34px; }
 .infobar[hidden] { display: none; }
 .sec.flash { outline: 2px solid var(--acc); outline-offset: 2px; border-radius: 8px; transition: outline-color .6s; }
+.warn-sec { border-left: 3px solid #f5b84a; padding-left: 10px; }
 .path-row { display: flex; align-items: center; gap: 8px; } .path-row code { flex: 1; min-width: 0; overflow-wrap: anywhere; background: var(--surface-3); padding: 3px 7px; border-radius: 6px; font-size: 12px; }
 .infobar .ib-pv { color: #3ecf8e; font-weight: 700; }
 .infobar .ib-ok { color: #3ecf8e; } .infobar .ib-warn { color: #f5b84a; } .infobar .ib-bad { color: #ff6b7a; }

@@ -85,9 +85,31 @@ else for await (const { i, rgba } of frames()) {
   const near = L.moves.filter(m => i >= m.f0 - NEAR && i < m.f1 + NEAR), alt = near.flatMap(m => [stateAt(m.f0 - 1), stateAt(m.f1)]);
   const r = tracker.step(rgba, W, H, { state: stateAt(i), moving: moving(i), alt });
   status[r.status] = (status[r.status] || 0) + 1;
-  if ((r.status === 'tracked' || r.status === 'acquired') && r.faces.length) { const p = tracker.pose; const pose = { R: p.R, t: p.t, focal: p.focal, W, H }, faces = Object.fromEntries(r.faces.map(q => [q.face, q.fixed.map(([x, y]) => [x / W, y / H])])); tpath.push({ f: i, pose, faces }); raw.set(i, { pose, faces }); }
-  if (VERBOSE) line.push(`${i}:${r.status[0]}${r.faces?.length ?? 0}`);
+  if ((r.status === 'tracked' || r.status === 'acquired') && r.faces.length) { const p = tracker.pose; const pose = { R: p.R, t: p.t, focal: p.focal, W, H }, faces = Object.fromEntries(r.faces.map(q => [q.face, q.fixed.map(([x, y]) => [x / W, y / H])])); tpath.push({ f: i, pose, faces, m: r.match }); raw.set(i, { pose, faces }); }
+  if (VERBOSE) line.push(`${i}:${r.status[0]}${r.faces?.length ?? 0}${r.faces?.map(q => q.face).join("") || ""}@${r.match?.toFixed(2) ?? "-"}`);
   if (i === DRAW) drawFrame(rgba, i, r);
+}
+// track backward too (as the app does; --one-way: forward only) (frames decoded in chunks, each run in reverse) and keep, per frame, the direction whose pose
+// matches the colors better
+if (!process.argv.includes('--one-way') && !(PATHF && fs.existsSync(PATHF))) {
+  const back = cubeTracker(focal ? { focal } : {}), fwd = new Map(tpath.map(p => [p.f, p])), CH = 120;
+  let nb = 0, took = 0;
+  for (let b = FB; b >= FA; b -= CH) {
+    const a = Math.max(FA, b - CH + 1), chunk = [];
+    const ff = spawn('ffmpeg', ['-loglevel', 'fatal', '-i', VIDEO, '-fps_mode', 'passthrough', '-vf', `select='between(n\\,${a}\\,${b})'${SC < 1 ? `,scale=${W}:${H}:flags=area` : ''}`, '-pix_fmt', 'rgba', '-f', 'rawvideo', '-'], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const FS = W * H * 4; let buf = Buffer.alloc(0), i = a;
+    for await (const c of ff.stdout) { buf = buf.length ? Buffer.concat([buf, c]) : c; while (buf.length >= FS) { chunk.push({ i: i++, rgba: new Uint8ClampedArray(buf.buffer.slice(buf.byteOffset, buf.byteOffset + FS)) }); buf = buf.subarray(FS); } }
+    for (const { i: f, rgba } of chunk.reverse()) {
+      if ((f - FA) % STEP && !truthFrames.has(f)) continue;
+      const r = back.step(rgba, W, H, { state: stateAt(f), moving: moving(f) });
+      if ((r.status === 'tracked' || r.status === 'acquired') && r.faces.length) {
+        nb++; const p = back.pose, e = { f, pose: { R: p.R, t: p.t, focal: p.focal, W, H }, faces: Object.fromEntries(r.faces.map(q => [q.face, q.fixed.map(([x, y]) => [x / W, y / H])])), m: r.match };
+        const o = fwd.get(f); if (!o || e.m > o.m + 0.02) { fwd.set(f, e); took++; }
+      }
+    }
+  }
+  tpath.length = 0; tpath.push(...[...fwd.values()].sort((x, y) => x.f - y.f)); raw.clear(); for (const x of tpath) raw.set(x.f, x);
+  console.log(`backward: followed ${nb} frames, used on ${took}`);
 }
 const secs = (performance.now() - t0) / 1000;
 if (PATHF && !fs.existsSync(PATHF)) fs.writeFileSync(PATHF, JSON.stringify({ tpath, status, processed }));

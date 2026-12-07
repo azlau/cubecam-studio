@@ -68,6 +68,13 @@ const URL0 = 'http://127.0.0.1:8765/';
   await p.click('.ann-side .tabs button[data-tab="faces"]'); await p.waitForTimeout(200);
   await p.click('#previewSec [data-act=previewDiscard]'); await p.waitForTimeout(300);
   check(await p.evaluate(() => !window.__ann.preview && !localStorage.getItem('cubecam.preview.demo.' + window.__ann.meta.demo)) && await p.isVisible('#previewSec [data-act=preview]'), 'Discard drops the preview (also from the browser)');
+  // two opposite faces labeled on one frame: flagged in the Faces tab, with a button to the frame
+  await p.evaluate(() => { const k = f => ({ f, corners: [[0.4, 0.4], [0.5, 0.4], [0.5, 0.5], [0.4, 0.5]], src: 'human', occluded: [] });
+    window.__ann.labels.tracks.push({ id: 'xa', face: 'R', rot: 0, keyframes: [k(100)] }, { id: 'xb', face: 'L', rot: 0, keyframes: [k(100)] }); });
+  await p.click('.ann-side .tabs button[data-tab="cube"]'); await p.click('.ann-side .tabs button[data-tab="faces"]'); await p.waitForTimeout(200);
+  check(/100: R \+ L/.test(await p.textContent('.warn-sec') || ''), 'opposite faces labeled on one frame are flagged');
+  await p.click('.warn-sec [data-tf="100"]'); await p.waitForTimeout(300);
+  check(await p.evaluate(() => window.__ann.cur) === 100, 'the flag goes to the frame');
   check(!errs.length, `no page errors ${JSON.stringify(errs)}`);
   console.log(fails ? `${fails} FAILURES` : 'ALL CHECKS PASSED');
   await b.close(); process.exit(fails ? 1 : 0);
