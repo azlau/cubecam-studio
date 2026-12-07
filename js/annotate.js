@@ -10,12 +10,12 @@ import { calibrate, faceEvidence, defaultModel, loadModel, saveModel, toLin, bes
 import { followFace, smoothPath } from './trackrun.js';
 import { followCube, smoothPoses, choosePoseKeys, trackedLabels, labelWobble } from './cuberun.js';
 import { anchorTilt, ANCHOR } from './anchors.js';
-import { cubePoints, latticeLinks, angleTo, LAYER_NAMES, LAYERS } from './points.js';
+import { labelGrid } from './grid.js';
 import { benchmark, stretches, summaryText, isTruth, outlineError, squash, STEEP } from './bench.js';
 import { fitPose, fitPoints, predictFaces, estimateFocal, rotvec, rodrigues, fovDeg, cubeEdges, interpPose, cornerPoints, faceFacing, CUBE_CORNERS } from './pose.js';
 import { drawCube3D, turn, mm, layerTurn, turnProgress, turnedStickers, turnedLayerEdges, poseStickers } from './cube3d.js';
 
-let poseOn = prefs.get('posePred', true), poseInterp = prefs.get('poseInterp', true), opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), quadZ = prefs.get('quadZoom', 1), quadInner = prefs.get('quadInner', true), quadOthers = prefs.get('quadOthers', true), newGrid = prefs.get('newGrid', true), partSize = 0, checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
+let poseOn = prefs.get('posePred', true), poseInterp = prefs.get('poseInterp', true), opts = {}, A = null, bound = false, raf = 0, loupeOn = prefs.get('loupe', true), quadZ = prefs.get('quadZoom', 1), quadInner = prefs.get('quadInner', true), quadOthers = prefs.get('quadOthers', true), newGrid = prefs.get('newGrid', true), partSize = Math.max(0, Math.min(5, prefs.get('partSize', 0) | 0)), checkOn = prefs.get('colorCheck', true), wacc = 0, frameSeq = 0, grabSeq = -1;
 const video = $('#annVideo'), cv = $('#annCanvas'), ctx = cv.getContext('2d'), stage = $('#annStage');
 const tl = $('#timeline'), tctx = tl.getContext('2d');
 const grab = document.createElement('canvas'), gctx = grab.getContext('2d', { willReadFrequently: true });
@@ -77,7 +77,7 @@ export async function openAnnotator({ id, dir }) {
   video.requestVideoFrameCallback(onVideoFrame);
   seek(0);
   updateTimer(); $('#annTimer').onclick = () => setTab('details');
-  window.__ann = A; window.__evidence = evidenceAt; window.__calibrate = calibrateColors; window.__colorModel = () => calibrated() ? cmodel() : null; window.__stateAt = f => stateAt(f); window.__stickers = stickersHere; window.__quadTiles = () => quadTiles(A.L.W, A.L.H); window.__trackAt = trackAt; window.__posePreds = posePreds; window.__annDebug = { framePoints }; window.__tlGeo = () => tlGeo; window.__twists = () => A.labels.tracks.flatMap(t => twists(t.keyframes).map(f => t.face + f)); // for automated tests
+  window.__ann = A; window.__evidence = evidenceAt; window.__calibrate = calibrateColors; window.__colorModel = () => calibrated() ? cmodel() : null; window.__stateAt = f => stateAt(f); window.__stickers = stickersHere; window.__quadTiles = () => quadTiles(A.L.W, A.L.H); window.__trackAt = trackAt; window.__posePreds = posePreds; window.__tlGeo = () => tlGeo; window.__twists = () => A.labels.tracks.flatMap(t => twists(t.keyframes).map(f => t.face + f)); // for automated tests
 }
 
 export async function closeAnnotator() {
@@ -97,15 +97,13 @@ function normalize(l, id) {
   const legacy = l.cube?.source === 'scramble' ? { top: 'W', front: 'G' } : DEFAULT_ORIENTATION;
   try { if (!out.cube.orientation) throw 0; solved(out.cube.orientation); } catch { out.cube.orientation = legacy; }
   if (!out.cube.state || out.cube.state.length !== 54) out.cube.state = centersOnly(out.cube.orientation);
-  const tracks = (l.tracks || []).map(t => ({ id: t.id || uid(), face: FACES.includes(t.face) ? t.face : 'F', rot: t.rot & 3, keyframes: (t.keyframes || []).map(k => ({ f: k.f, corners: k.corners, occluded: k.occluded || [], ...(k.gap ? { gap: true } : {}), ...provIn(k, t) })).sort((a, b) => a.f - b.f) }));
+  const tracks = (l.tracks || []).map(t => ({ id: t.id || uid(), face: FACES.includes(t.face) ? t.face : 'F', rot: t.rot & 3, keyframes: (t.keyframes || []).map(k => ({ f: k.f, corners: k.corners, occluded: k.occluded || [], ...(k.gap ? { gap: true } : {}), ...gridIn(k.grid), ...provIn(k, t) })).sort((a, b) => a.f - b.f) }));
   // one track per face: older files could hold several tracks for the same face
   out.tracks = [];
   for (const t of tracks) { const ex = out.tracks.find(x => x.face === t.face); if (ex) mergeInto(ex, t); else out.tracks.push(t); }
   sortTracks(out.tracks);
   out.pieces = (Array.isArray(l.pieces) ? l.pieces : []).filter(x => Number.isInteger(x?.f) && x.corners?.length === 4 && PART_SIZES.some(([r, c]) => r === x.rows && c === x.cols))
-    .map(x => ({ id: x.id || uid(), f: x.f, face: FACES.includes(x.face) ? x.face : null, rows: x.rows, cols: x.cols, corners: x.corners }));
-  out.points = (Array.isArray(l.points) ? l.points : []).filter(x => Number.isInteger(x?.f) && typeof x.id === 'string' && x.at?.length === 2).map(x => ({ f: x.f, id: x.id, at: x.at, src: x.src === 'confirmed' ? 'confirmed' : 'moved' }));
-  out.turns = (Array.isArray(l.turns) ? l.turns : []).filter(x => Number.isInteger(x?.f) && LAYER_NAMES.includes(x.layer)).map(x => ({ f: x.f, layer: x.layer, angle: +x.angle || 0 }));
+    .map(x => ({ id: x.id || uid(), f: x.f, face: FACES.includes(x.face) ? x.face : null, rows: x.rows, cols: x.cols, corners: x.corners, ...gridIn(x.grid) }));
   out.moves = (Array.isArray(l.moves) ? l.moves : []).filter(m => MOVE_RE.test(m?.move) && Number.isInteger(m.f0) && Number.isInteger(m.f1) && m.f1 > m.f0)
     .map(m => ({ id: m.id || uid(), move: m.move, f0: m.f0, f1: m.f1, src: m.src || 'human', ...(m.src && m.src !== 'human' ? { reviewed: m.reviewed !== false } : {}), ...(m.updated ? { updated: m.updated } : {}), ...(m.by ? { by: m.by } : {}) }))
     .sort((a, b) => a.f0 - b.f0);
@@ -185,11 +183,13 @@ function provOut(k, t) {
 
 /* ================= saving & undo ================= */
 function setSave(cls, txt) { if (store.memory && cls !== 'err' && /^Saved/.test(txt)) txt = 'Not saved (try mode)'; const s = $('#saveState'); s.className = 'save-state ' + cls; s.textContent = txt; }
+const gridIn = g => { const e = g && typeof g === 'object' ? Object.entries(g).filter(([k, q]) => /^\d,\d$/.test(k) && q?.length === 2 && q.every(Number.isFinite)) : []; return e.length ? { grid: Object.fromEntries(e) } : {}; };
+const gridOut = (g, r5) => g && Object.keys(g).length ? { grid: Object.fromEntries(Object.keys(g).sort().map(k => [k, [r5(g[k][0]), r5(g[k][1])]])) } : {};
 function serialize(a) {
   const st = a.labels.cube.state, r5 = v => Math.round(v * 1e5) / 1e5;
   const tracks = a.labels.tracks.filter(t => t.keyframes.length).map(t => ({
     id: t.id, face: t.face, rot: t.rot, colors: faceStickers(st, t.face, t.rot).join(''),
-    keyframes: t.keyframes.map(k => ({ f: k.f, t_us: a.frames[k.f], corners: k.corners.map(p => [r5(p[0]), r5(p[1])]), occluded: [...k.occluded].sort((x, y) => x - y), ...(k.gap ? { gap: true } : {}), ...provOut(k, t) })),
+    keyframes: t.keyframes.map(k => ({ f: k.f, t_us: a.frames[k.f], corners: k.corners.map(p => [r5(p[0]), r5(p[1])]), occluded: [...k.occluded].sort((x, y) => x - y), ...(k.gap ? { gap: true } : {}), ...gridOut(k.grid, r5), ...provOut(k, t) })),
   }));
   const v = validate(st);
   return {
@@ -202,9 +202,7 @@ function serialize(a) {
     ...(a.labels.test_frames?.length ? { test_frames: a.labels.test_frames } : {}),
     ...(a.labels.moves.length ? { moves: a.labels.moves.map(m => ({ move: m.move, f0: m.f0, f1: m.f1, t0_us: a.frames[m.f0], t1_us: a.frames[Math.min(m.f1, a.frames.length - 1)], src: m.src, ...(m.src !== 'human' ? { reviewed: m.reviewed !== false } : {}), ...(m.updated ? { updated: m.updated } : {}), ...(m.by ? { by: m.by } : {}) })) } : {}),
     tracks,
-    ...(a.labels.points?.length ? { points: [...a.labels.points].sort((x, y) => x.f - y.f || (x.id < y.id ? -1 : 1)).map(x => ({ f: x.f, t_us: a.frames[x.f], id: x.id, at: [r5(x.at[0]), r5(x.at[1])], src: x.src })) } : {}),
-    ...(a.labels.turns?.length ? { turns: [...a.labels.turns].sort((x, y) => x.f - y.f).map(x => ({ f: x.f, t_us: a.frames[x.f], layer: x.layer, angle: x.angle })) } : {}),
-    ...(a.labels.pieces?.length ? { pieces: a.labels.pieces.map(x => ({ id: x.id, f: x.f, t_us: a.frames[x.f], face: x.face, rows: x.rows, cols: x.cols, corners: x.corners.map(p => [r5(p[0]), r5(p[1])]) })) } : {}),
+    ...(a.labels.pieces?.length ? { pieces: a.labels.pieces.map(x => ({ id: x.id, f: x.f, t_us: a.frames[x.f], face: x.face, rows: x.rows, cols: x.cols, corners: x.corners.map(p => [r5(p[0]), r5(p[1])]), ...gridOut(x.grid, r5) })) } : {}),
   };
 }
 /* ================= moves ================= */
@@ -406,7 +404,7 @@ function poseAt(a, f) {
 const poseHere = () => A && poseAt(A, A.cur);
 const poseGood = p => p && (p.rms == null || p.rms <= POSE_MAX_RMS);
 function posePreds() { // predicted outlines of unlabeled faces on the current frame
-  if (!A || !poseOn || A.cube || A.trk || A.mode === 'new' || A.mode === 'points' || A.quad) return null;
+  if (!A || !poseOn || A.cube || A.trk || A.mode === 'new' || A.quad) return null;
   const p = poseHere(); if (!poseGood(p)) return null;
   const have = new Set(visibleTracks().map(x => x.t.face));
   return predictFaces(p).filter(q => !have.has(q.face));
@@ -680,7 +678,8 @@ function reexpress(key, fromRot, toRot) { // same stickers in the same places, w
     const Pm = SHIFT_PERM[s];
     if (!Pm.every((k, k2) => ltcK(k2, toRot) === ltcK(k, fromRot))) continue;
     const inv = new Map(Pm.map((k, k2) => [k, k2]));
-    return { ...key, corners: key.corners.map((_, i) => key.corners[(i + s) % 4].slice()), occluded: (key.occluded || []).map(k => inv.get(k)) };
+    const corners = key.corners.map((_, i) => key.corners[(i + s) % 4].slice());
+    return { ...key, corners, occluded: (key.occluded || []).map(k => inv.get(k)), ...(key.grid ? { grid: rekeyGrid(key.grid, key.corners, corners) } : {}) };
   }
   return key;
 }
@@ -923,9 +922,9 @@ function addPiece(corners, [rows, cols]) {
   const c = corners.reduce((m, q) => [m[0] + q[0] / 4, m[1] + q[1] / 4], [0, 0]);
   const under = visibleTracks().find(({ at }) => inPoly(c, at.corners));
   snap(`Label part of a face ${rows}×${cols}`);
-  const x = { id: uid(), f: A.cur, face: under ? under.t.face : null, rows, cols, corners: corners.map(q => q.slice()) };
+  const x = { id: uid(), f: A.cur, face: rows === 3 && cols === 3 && under ? under.t.face : null, rows, cols, corners: corners.map(q => q.slice()) };
   pieces().push(x); A.psel = x.id; A.sel = null;
-  toast(`Added a ${rows}×${cols} part${x.face ? ` of the ${FACE_NAMES[x.face]} face` : ''}. 1–6 sets its face; drag its corners to fit; Delete removes it.`);
+  toast(`Added a ${rows}×${cols} part${x.face ? ` of the ${FACE_NAMES[x.face]} face` : ''}. Drag its corners and grid points onto the grooves; if the face's centre is in it, 1–6 sets its face; Delete removes it.`);
   setTab('faces'); changed();
 }
 function delPiece() {
@@ -943,7 +942,7 @@ function pieceHit(p) { // the selected part's corner handle, else the smallest p
 function drawPieces() {
   for (const x of piecesAt()) {
     const S = x.corners.map(toScreen), sel = x.id === A.psel;
-    drawGuideGrid(S, x.rows, x.cols, sel ? '#3fd0ff' : 'rgba(63,208,255,.8)', sel ? 1.6 : 1.1);
+    drawLabelGrid(x.corners, x.rows, x.cols, x.grid, sel ? '#3fd0ff' : 'rgba(63,208,255,.8)', sel ? 1.6 : 1.1, sel && A.mode === 'select');
     ctx.setLineDash([]); ctx.strokeStyle = sel ? '#3fd0ff' : 'rgba(63,208,255,.8)'; ctx.lineWidth = sel ? 2.2 : 1.4; ctx.beginPath(); S.forEach((q, i) => i ? ctx.lineTo(...q) : ctx.moveTo(...q)); ctx.closePath(); ctx.stroke();
     if (sel) S.forEach((q, i) => { ctx.beginPath(); ctx.arc(q[0], q[1], i ? 5 : 6.5, 0, 7); ctx.fillStyle = i ? '#3fd0ff' : '#fff'; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.stroke(); });
     const label = `${x.face || '?'} ${sizeTxt([x.rows, x.cols])}`, top = S.reduce((m, q) => q[1] < m[1] ? q : m, S[0]);
@@ -959,93 +958,58 @@ function pieceSection() {
   const chips = frames.length ? `<div class="chips" id="pieceFrames">${frames.slice(0, 30).map(f => `<button class="chip" data-tf="${f}">${f}</button>`).join('')}${frames.length > 30 ? ` <span class="mut sm">…${frames.length - 30} more</span>` : ''}</div>` : '';
   if (!x) return `<div class="sec" id="pieceSec"><h3>Parts of faces <span class="mut sm">${all.length} on ${frames.length} frame${frames.length === 1 ? '' : 's'}</span></h3>${chips}</div>`;
   return `<div class="sec editor" id="pieceSec"><h3>Part of a face · ${sizeTxt([x.rows, x.cols])} <span class="mut sm">frame ${x.f}</span></h3>
-    <div class="face-pick" role="group" aria-label="Which face this part is on">${FACES.split('').map(f => { const c = COLORS[centerOf(f)]; return `<button data-pface="${f}" aria-pressed="${f === x.face}" style="background:${c.hex};color:${c.ink}" title="${esc(FACE_NAMES[f])} (${FACES.indexOf(f) + 1})">${f}</button>`; }).join('')}</div>
-    <p class="mut sm" style="margin:6px 0 8px">Drag its corners (Shift: finer); the white one is where you started, its first side runs along the ${x.cols} column${x.cols === 1 ? '' : 's'}. Parts are kept for measuring the tracker on turning or pulled-apart layers; they do not move other labels.</p>
+    <div class="face-pick" role="group" aria-label="Which face this part is on">${FACES.split('').map(f => { const c = COLORS[centerOf(f)]; return `<button data-pface="${f}" aria-pressed="${f === x.face}" style="background:${c.hex};color:${c.ink}" title="${esc(FACE_NAMES[f])} (${FACES.indexOf(f) + 1})">${f}</button>`; }).join('')}<button data-pface="" aria-pressed="${!x.face}" title="Not known: no centre in view (0)">?</button></div>
+    <p class="mut sm" style="margin:6px 0 8px">Drag its corners and grid points (Shift: finer); the white corner is where you started, its first side runs along the ${x.cols} column${x.cols === 1 ? '' : 's'}. Set its face only if the face's centre sticker is in this part; otherwise leave it at ? and just fit its corners and grid points. ${Object.keys(x.grid || {}).length ? `${Object.keys(x.grid).length} grid point${Object.keys(x.grid).length === 1 ? '' : 's'} moved. ` : ''}Parts do not move other labels.</p>
     <button class="btn sm" data-act="delPiece">Delete part</button>
     ${chips ? `<p class="mut sm" style="margin:10px 0 4px">Frames with parts:</p>${chips}` : ''}</div>`;
 }
 
-/* ================= points mode ================= */
-// Points (O): the cubies' corners on the cube's surface (cube corners, groove ends, groove crossings), drawn where the
-// cube pose puts them; a person drags the ones that are off onto the grooves and confirms the rest (Enter). Each point
-// knows which it is (js/points.js), so no face is named. During a turn, the layer that turns is picked in the bar and
-// one drag of one of its points turns it; then its points are fixed one by one like the others. Saved per frame:
-// labels.points [{ f, id, at, src: 'moved' | 'confirmed' }], labels.turns [{ f, layer, angle }].
-const ptsList = () => (A.labels.points ||= []);
-const turnsList = () => (A.labels.turns ||= []);
-const turnHere = (f = A.cur) => turnsList().find(x => x.f === f) || null;
-function ptsPose(f = A.cur) {
-  const p = poseAt(A, f); if (poseGood(p)) return p;
-  return A.preview?.labels.poseAt(f) || null;
+/* ================= grid points ================= */
+// Every grid point of a labelled face or part (corners, groove ends at the outline, groove crossings) is a label: where
+// the corners' perspective puts it unless a person moved it. Moved ones are kept on the keyframe (k.grid) or the part
+// (x.grid) as { "i,j": [x, y] }, in the image, so fixing a corner does not move them.
+function gridOf(sel = true) { // the selected face's grid on this frame (its keyframe, if there is one), else the selected part's
+  const t = selTrack(), at = t && trackAt(t, A.cur);
+  if (at) { const k = at.key ? t.keyframes.find(k => k.f === A.cur) : null; return { t, k, rows: 3, cols: 3, corners: at.corners, grid: k?.grid || null }; }
+  const x = pieceSel(); if (x && x.f === A.cur) return { x, rows: x.rows, cols: x.cols, corners: x.corners, grid: x.grid || null };
+  return null;
 }
-function framePoints(f = A.cur) {
-  const pose = ptsPose(f), { W, H } = vidSize(A), tr = turnHere(f);
-  const pred = pose ? cubePoints(pose, { W, H, turn: tr }) : [];
-  const saved = new Map(ptsList().filter(x => x.f === f).map(x => [x.id, x]));
-  const out = pred.map(q => { const sv = saved.get(q.id); saved.delete(q.id); return { ...q, pred: q.at, at: sv ? sv.at : q.at, src: sv?.src || null }; });
-  for (const sv of saved.values()) { const idx = sv.id.split('@')[0].split(',').map(Number), layer = sv.id.split('@')[1] || null; out.push({ id: sv.id, base: sv.id.split('@')[0], idx, body: layer ? 'layer' : 'rest', layer, at: sv.at, pred: null, src: sv.src, facing: 0 }); }
+function gridHit(p) { // a grid point of the selected face or part that is not a corner
+  const G = gridOf(); if (!G) return null;
+  const pts = labelGrid(G.corners, G.rows, G.cols, G.grid).filter(q => !q.corner);
+  let best = null, bd = 8; for (const q of pts) { const d = dist(toScreen(q.at), p); if (d < bd) { bd = d; best = q; } }
+  return best && { G, q: best };
+}
+function setGridPoint(G, key, at) { // on a face, the point belongs to this frame's keyframe (made here if needed)
+  let o = G.x;
+  if (G.t) { o = G.t.keyframes.find(k => k.f === A.cur); if (!o) { const at0 = trackAt(G.t, A.cur); o = setKey(G.t, A.cur, at0.corners.map(q => q.slice()), at0.occ.slice()); } else touch(o); }
+  (o.grid ||= {})[key] = at; return o;
+}
+function resetGridPoint(p) {
+  const h = A.mouse && gridHit(A.mouse); if (!h?.q.moved) return false;
+  const o = h.G.x || h.G.k; snap('Reset grid point'); delete o.grid[h.q.key]; if (!Object.keys(o.grid).length) delete o.grid; changed(); return true;
+}
+// A keyframe written for another corner order (R): its moved grid points get the names they have in the new order.
+function rekeyGrid(grid, from, to, rows = 3, cols = 3) {
+  if (!grid) return grid;
+  const a = labelGrid(from, rows, cols), b = labelGrid(to, rows, cols), out = {};
+  for (const [key, at] of Object.entries(grid)) { const q = a.find(q => q.key === key); if (!q) continue; const n = b.reduce((m, r) => dist(r.at, q.at) < dist(m.at, q.at) ? r : m, b[0]); out[n.key] = at; }
   return out;
 }
-function startPoints() {
-  if (!A) return;
-  if (A.mode === 'points') return leavePoints();
-  video.pause(); if (A.mode === 'new') cancelNew(); if (A.quad) toggleQuad(); if (A.cube) toggleCube(); A.props = null;
-  if (!ptsPose() && !ptsList().some(x => x.f === A.cur)) return toast('Points need the cube pose on this frame: run Preview tracking (W), or label a face here (N) with the cube state known.');
-  A.mode = 'points'; A.pdrag = 'dot'; A.sel = null; A.psel = null; renderSide(); drawTimeline(); requestRender();
-}
-function leavePoints() { if (A?.mode !== 'points') return; A.mode = 'select'; A.pdrag = 'dot'; requestRender(); renderSide(); }
-function confirmPoints() {
-  const todo = framePoints().filter(q => !q.src && q.pred); if (!todo.length) return toast('Every point here is already checked.');
-  snap('Confirm points'); for (const q of todo) ptsList().push({ f: A.cur, id: q.id, at: q.pred.slice(), src: 'confirmed' });
-  toast(`${todo.length} point${todo.length === 1 ? '' : 's'} confirmed where they are.`); changed();
-}
-function resetPoint(id) {
-  const i = ptsList().findIndex(x => x.f === A.cur && x.id === id); if (i < 0) return false;
-  snap('Reset point'); ptsList().splice(i, 1); changed(); return true;
-}
-function setLayer(layer) {
-  const tr = turnHere();
-  if ((tr?.layer || null) === layer) { if (layer) A.pdrag = 'layer'; requestRender(); return; }
-  snap(layer ? `Turning layer ${layer}` : 'No turn');
-  A.labels.turns = turnsList().filter(x => x.f !== A.cur);
-  A.labels.points = ptsList().filter(x => x.f !== A.cur || !x.id.includes('@')); // the old layer's own points go with it
-  if (layer) { A.labels.turns.push({ f: A.cur, layer, angle: 0 }); A.pdrag = 'layer'; } else A.pdrag = 'dot';
-  changed();
-}
-function pointHit(p, layerFirst = A.pdrag === 'layer') { // where a layer point sits on a point of the rest (at the turn's start), the layer's wins when turning
-  let best = null, bd = 11;
-  for (const q of framePoints()) { const d = dist(toScreen(q.at), p) - (layerFirst && q.body === 'layer' ? 3 : 0); if (d < bd) { bd = d; best = q; } }
-  return best;
-}
-function drawPoints() {
-  const on = A.mode === 'points', pts = framePoints(); if (!pts.length) return;
-  if (!on && !pts.some(q => q.src)) return;
-  const col = q => q.src === 'moved' ? '#ff9f1c' : q.src === 'confirmed' ? '#2ee59d' : 'rgba(200,205,215,.9)';
-  if (on) {
-    ctx.lineWidth = 1; for (const [a, b] of latticeLinks(pts)) { ctx.beginPath(); ctx.moveTo(...toScreen(a.at)); ctx.lineTo(...toScreen(b.at)); ctx.strokeStyle = a.body === 'layer' ? 'rgba(63,208,255,.55)' : 'rgba(255,255,255,.35)'; ctx.stroke(); }
-  }
-  const hov = on && A.mouse && !drag ? pointHit(A.mouse) : null;
-  for (const q of pts) {
-    if (!on && !q.src) continue;
-    const [x, y] = toScreen(q.at), r = on ? (q.facing < 0.3 && q.pred ? 3 : 4.2) : 2.6;
-    ctx.beginPath(); ctx.arc(x, y, r + (hov === q ? 2 : 0), 0, 7); ctx.fillStyle = col(q); ctx.fill();
-    ctx.lineWidth = q.body === 'layer' && on ? 2 : 1.2; ctx.strokeStyle = q.body === 'layer' && on ? '#3fd0ff' : 'rgba(0,0,0,.85)'; ctx.stroke();
-    if (q.src === 'moved' && q.pred && on) { ctx.beginPath(); ctx.moveTo(...toScreen(q.pred)); ctx.lineTo(x, y); ctx.strokeStyle = 'rgba(255,159,28,.6)'; ctx.lineWidth = 1; ctx.stroke(); }
-  }
-}
-function pointsPill() {
-  const pts = framePoints(), n = pts.filter(q => q.pred).length, done = pts.filter(q => q.src).length, tr = turnHere();
-  const txt = !n && !pts.length ? 'Points: no cube pose on this frame (W: Preview tracking, or label a face with N)'
-    : A.pdrag === 'layer' && tr ? `Turn: drag any point of the <b>${tr.layer}</b> layer (blue rings) to turn it; then fix points one by one`
-    : `<b>Points ${done}/${n}</b> · drag dots onto the groove crossings and corners<span class="pill-hint"> · Enter: the rest are right · Delete: reset a dot</span>`;
-  const lay = `<span class="part-sizes" role="group" aria-label="Turning layer">${['', ...LAYER_NAMES].map(l => `<button class="btn sm${(tr?.layer || '') === l ? ' on' : ''}" data-pact="layer${l}" aria-pressed="${(tr?.layer || '') === l}" title="${l ? `The ${l} layer is turning on this frame: one drag of its points turns it` : 'No layer turning on this frame'}">${l || 'No turn'}</button>`).join('')}</span>`;
-  return [txt, `${lay}<button class="btn sm" data-pact="ptsOk" title="Every point not moved is right (Enter)">All right</button><button class="btn sm" data-pact="ptsDone" title="Leave Points (Esc)">Done</button>`];
-}
-function nextTurnFrame() {
-  const ms = [...A.labels.moves].sort((a, b) => a.f0 - b.f0); if (!ms.length) return null;
-  const has = m => ptsList().some(x => x.f >= m.f0 && x.f <= m.f1);
-  const todo = ms.filter(m => !has(m)); if (!todo.length) return null;
-  const m = todo.find(m => m.f0 > A.cur) || todo[0]; return { f: Math.round((m.f0 + m.f1) / 2), move: m.move };
+const shiftGrid = (grid, dx, dy) => grid && Object.fromEntries(Object.entries(grid).map(([k, q]) => [k, [clampC(q[0] + dx), clampC(q[1] + dy)]]));
+// the grid lines through the grid points (bent where points were moved), and handles on the selected one
+function drawLabelGrid(corners, rows, cols, grid, color, lw, handles) {
+  const P = labelGrid(corners, rows, cols, grid), S = P.map(q => toScreen(q.at)), at = (i, j) => S[j * (cols + 1) + i];
+  ctx.beginPath();
+  for (let i = 1; i < cols; i++) for (let j = 0; j <= rows; j++) (j ? ctx.lineTo : ctx.moveTo).call(ctx, ...at(i, j));
+  for (let j = 1; j < rows; j++) for (let i = 0; i <= cols; i++) (i ? ctx.lineTo : ctx.moveTo).call(ctx, ...at(i, j));
+  ctx.lineWidth = lw + 1.5; ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.stroke(); ctx.lineWidth = lw; ctx.strokeStyle = color; ctx.stroke();
+  P.forEach((q, n) => {
+    if (q.corner || (!handles && !q.moved)) return;
+    const [x, y] = S[n], r = handles ? 4.5 : 2.6, hov = handles && A.mouse && !drag && dist(A.mouse, S[n]) < 8;
+    ctx.beginPath(); ctx.moveTo(x, y - r - (hov ? 2 : 0)); ctx.lineTo(x + r + (hov ? 2 : 0), y); ctx.lineTo(x, y + r + (hov ? 2 : 0)); ctx.lineTo(x - r - (hov ? 2 : 0), y); ctx.closePath();
+    ctx.fillStyle = q.moved ? '#ff9f1c' : '#fff'; ctx.fill(); ctx.lineWidth = 1.2; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.stroke();
+  });
 }
 
 /* ================= rendering ================= */
@@ -1088,9 +1052,8 @@ function render() {
     ctx.beginPath(); S.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath();
     ctx.fillStyle = sel ? 'rgba(91,140,255,.12)' : 'rgba(255,255,255,.04)'; ctx.fill();
     ctx.lineWidth = sel ? 2.2 : 1.4; ctx.strokeStyle = sel ? '#5b8cff' : 'rgba(255,255,255,.8)'; ctx.stroke();
-    ctx.lineWidth = 1; ctx.strokeStyle = sel ? 'rgba(91,140,255,.6)' : 'rgba(255,255,255,.35)'; ctx.beginPath();
-    for (let i = 1; i < 3; i++) { ctx.moveTo(...Hm(i / 3, 0)); ctx.lineTo(...Hm(i / 3, 1)); ctx.moveTo(...Hm(0, i / 3)); ctx.lineTo(...Hm(1, i / 3)); }
-    ctx.stroke();
+    const kg = at.key ? t.keyframes.find(k => k.f === A.cur)?.grid : null;
+    drawLabelGrid(at.corners, 3, 3, kg, sel ? 'rgba(91,140,255,.75)' : 'rgba(255,255,255,.4)', 1, sel && A.mode === 'select');
     const cols = faceStickers(st, t.face, t.rot), occ = new Set(at.occ), cell = Math.min(dist(S[0], S[1]), dist(S[0], S[3])) / 3, r = clamp(cell * 0.2, 3.5, 13);
     const chk = checkOn && (video.paused || sel) ? colorCheck(t, at) : null;
     cols.forEach((c, k) => {
@@ -1182,7 +1145,7 @@ function render() {
     ctx.fillStyle = '#ffb020'; roundRect(lx, ly, tw + 16, 22, 11); ctx.fill();
     ctx.fillStyle = '#1a1300'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(label, lx + 8, ly + 11.5);
   }
-  drawPieces(); drawPoints();
+  drawPieces();
   if (A.mode === 'new') {
     const P = A.pending.map(toScreen);
     if (A.mouse && P.length < 4) P.push(A.mouse);
@@ -1219,7 +1182,7 @@ function render() {
   else if (A.quad) drawQuad(W, H); else drawLoupe(W, H);
   const mp = $('#modePill');
   const np = props()?.length || 0;
-  mp.hidden = A.mode !== 'new' && A.mode !== 'points' && !np;
+  mp.hidden = A.mode !== 'new' && !np;
   mp.classList.remove('bottom');
   // each mode with a button to leave it (touch screens have no Esc); the keys are mentioned where there is a keyboard
   // (the text changes on every frame while tracking; the buttons stay the same elements, so a tap on them always lands)
@@ -1235,8 +1198,7 @@ function render() {
   }
   else if (A.trk) pill(`Tracking the ${FACE_NAMES[A.trk.t.face]} face ${A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur}`, `<button class="btn sm" data-pact="stop" title="Stop tracking (Esc)">Stop</button>${key('Esc')}`);
   else if (A.cube) pill(`Fit cube · drag a corner square onto the real corner, or inside the cube to move it`, `<button class="btn sm" data-pact="cubeDone" title="Finish fitting the cube (M or Esc)">Done</button>${key('M')}`);
-  else if (A.mode === 'points') pill(...pointsPill());
-  else if (A.mode === 'new') { const sz = PART_SIZES[partSize], part = partSize > 0; pill(part ? `Part of a face, ${sizeTxt(sz)}: tap its 4 corners, going around it, first along its ${sz[1]}-cell side (${A.pending.length}/4)` : `Tap or click the 4 corners of one face, going around it (${A.pending.length}/4)${A.pending.length === 3 ? `<span class="pill-hint"> · I ${newGrid ? 'hides' : 'shows'} the grid</span>` : ''}`, `<button class="btn sm" data-pact="cancelNew" title="Cancel (Esc)">Cancel</button>${key('Esc')}`); }
+  else if (A.mode === 'new') { const sz = PART_SIZES[partSize], part = partSize > 0; pill(part ? `Part of a face, ${sizeTxt(sz)}: tap its 4 corners, going around it, first along its ${sz[1]}-cell side (${A.pending.length}/4)` : `Tap or click the 4 corners of one face, going around it (${A.pending.length}/4)${A.pending.length === 3 ? `<span class="pill-hint"> · I ${newGrid ? 'hides' : 'shows'} the grid</span>` : ''}`, `<span class="part-sizes" role="group" aria-label="Size: a whole face or part of one">${PART_SIZES.map((z, i) => `<button class="btn sm${i === partSize ? ' on' : ''}" data-pact="size${i}" aria-pressed="${i === partSize}" title="${i ? `Part of a face: ${sizeTxt(z)} cells` : 'A whole face'} (G cycles)">${sizeTxt(z)}</button>`).join('')}</span><button class="btn sm" data-pact="cancelNew" title="Cancel (Esc)">Cancel</button>${key('Esc')}`); }
   else if (np) pill(`${np} face${np > 1 ? 's' : ''} found<span class="pill-hint"> · tap one to accept</span>`, `<button class="btn sm primary" data-pact="all">${np > 1 ? 'Accept all' : 'Accept'}</button> <button class="btn sm" data-pact="none">Dismiss</button>`);
   else { delete mp.dataset.btns; delete mp.dataset.txt; }
   renderInfoBar(pvOn); $('#ibMain').hidden = !mp.hidden; // (a mode's message takes the bar's place)
@@ -1385,7 +1347,7 @@ function bindStage() {
   cv.addEventListener('pointerdown', e => {
     if (!A) return;
     const p = stagePoint(e);
-    if (e.button === 1 || e.button === 2 || (e.button === 0 && e.altKey && !(A.mode === 'points' && pointHit(p)))) { drag = { kind: 'pan', p, tx: A.view.tx, ty: A.view.ty }; cv.setPointerCapture(e.pointerId); return; }
+    if (e.button === 1 || e.button === 2 || (e.button === 0 && e.altKey)) { drag = { kind: 'pan', p, tx: A.view.tx, ty: A.view.ty }; cv.setPointerCapture(e.pointerId); return; }
     if (e.button !== 0) return;
     video.pause();
     if (A.quad) {
@@ -1403,16 +1365,6 @@ function bindStage() {
       if (hit) { snap('Fit cube'); drag = { kind: 'cubecorner', i: hit.i }; cv.setPointerCapture(e.pointerId); return; }
       if (inPoly(p, hull(cs.map(c => toScreen(c.at))))) { snap('Move cube'); drag = { kind: 'cubemove', start: toNorm(...p), base: cs.map(c => ({ X: c.X, at: c.at })) }; cv.setPointerCapture(e.pointerId); return; }
     }
-    if (A.mode === 'points') {
-      const q = pointHit(p, A.pdrag === 'layer' || e.altKey);
-      if (q) {
-        const tr = turnHere();
-        if (tr && q.body === 'layer' && (A.pdrag === 'layer' || e.altKey)) { snap(`Turn the ${tr.layer} layer`); drag = { kind: 'ptturn', q, tr }; }
-        else { snap('Move point'); drag = { kind: 'ptdot', q, cur: toScreen(q.at), last: p }; }
-        cv.setPointerCapture(e.pointerId); requestRender(); return;
-      }
-      drag = { kind: 'pan', p, tx: A.view.tx, ty: A.view.ty, click: true, moved: false }; cv.setPointerCapture(e.pointerId); return;
-    }
     if (A.mode === 'new') {
       A.pending.push(toNorm(...p).map(clampC));
       if (A.pending.length === 4) finishNew(); else requestRender();
@@ -1423,11 +1375,14 @@ function bindStage() {
       const S = at.corners.map(toScreen), j = S.findIndex(q => dist(q, p) < 10);
       if (j >= 0) { snap('Move corner'); drag = { kind: 'corner', t, j, cur: S[j].slice(), last: p }; cv.setPointerCapture(e.pointerId); requestRender(); return; }
     }
+    const pc = pieceSel(), onPieceCorner = pc && pc.f === A.cur && pc.corners.some(q => dist(toScreen(q), p) < 10);
+    const gh = !onPieceCorner && gridHit(p);
+    if (gh) { snap('Move grid point'); drag = { kind: 'gpt', G: gh.G, key: gh.q.key, cur: toScreen(gh.q.at), last: p, moved: false }; cv.setPointerCapture(e.pointerId); requestRender(); return; }
     const ph = pieceHit(p);
     if (ph) {
       if (A.psel !== ph.x.id || A.sel) { A.psel = ph.x.id; A.sel = null; renderSide(); drawTimeline(); }
       if (ph.j >= 0) { snap('Move corner of a part'); drag = { kind: 'pcorner', x: ph.x, j: ph.j, cur: toScreen(ph.x.corners[ph.j]), last: p }; }
-      else { snap('Move part of a face'); drag = { kind: 'pmove', x: ph.x, start: toNorm(...p), base: ph.x.corners.map(c => c.slice()), moved: false }; }
+      else { snap('Move part of a face'); drag = { kind: 'pmove', x: ph.x, start: toNorm(...p), base: ph.x.corners.map(c => c.slice()), gbase: ph.x.grid || null, moved: false }; }
       cv.setPointerCapture(e.pointerId); requestRender(); return;
     }
     if (A.psel) { A.psel = null; renderSide(); }
@@ -1438,7 +1393,7 @@ function bindStage() {
     const hit = visibleTracks().reverse().find(({ at }) => inPoly(p, at.corners.map(toScreen)));
     if (hit) {
       if (A.sel !== hit.t.id) { A.sel = hit.t.id; A.psel = null; renderSide(); drawTimeline(); }
-      snap('Move face'); drag = { kind: 'move', t: hit.t, start: toNorm(...p), base: hit.at.corners.map(c => c.slice()), occ: hit.at.occ, moved: false };
+      snap('Move face'); drag = { kind: 'move', t: hit.t, start: toNorm(...p), base: hit.at.corners.map(c => c.slice()), occ: hit.at.occ, gbase: hit.at.key ? hit.t.keyframes.find(k => k.f === A.cur)?.grid : null, moved: false };
       cv.setPointerCapture(e.pointerId);
     } else { drag = { kind: 'pan', p, tx: A.view.tx, ty: A.view.ty, click: true, moved: false }; cv.setPointerCapture(e.pointerId); }
     requestRender();
@@ -1464,9 +1419,9 @@ function bindStage() {
     }
     if (A.quad && !drag) return;
     if (!drag) {
-      if (A.mode === 'new' || A.mode === 'points') { if (A.mode === 'points') cv.style.cursor = pointHit(p) ? 'grab' : 'crosshair'; return requestRender(); }
+      if (A.mode === 'new') return requestRender();
       const t = selTrack(), at = t && trackAt(t, A.cur);
-      const onHandle = !!at && at.corners.map(toScreen).some(q => dist(q, p) < 10);
+      const onHandle = (!!at && at.corners.map(toScreen).some(q => dist(q, p) < 10)) || !!gridHit(p);
       const preds = posePreds(), onProp = !onHandle && [...(props() || []), ...(preds || [])].some(q => inPoly(p, q.corners.map(toScreen)));
       if (props() || preds?.length) requestRender(); // hover highlight
       cv.style.cursor = onHandle ? 'grab' : onProp ? 'pointer' : visibleTracks().some(({ at }) => inPoly(p, at.corners.map(toScreen))) ? 'move' : A.view.z > 1 ? 'grab' : 'crosshair';
@@ -1479,16 +1434,10 @@ function bindStage() {
       A.view.tx = drag.tx + p[0] - drag.p[0]; A.view.ty = drag.ty + p[1] - drag.p[1]; applyView(); requestRender(); return;
     }
     const n = toNorm(...p).map(clampC);
-    if (drag.kind === 'ptdot') {
+    if (drag.kind === 'gpt') {
       const f = e.shiftKey ? 0.25 : 1;
       drag.cur = [drag.cur[0] + (p[0] - drag.last[0]) * f, drag.cur[1] + (p[1] - drag.last[1]) * f]; drag.last = p;
-      const at = toNorm(...drag.cur).map(clampC); let x = ptsList().find(y => y.f === A.cur && y.id === drag.q.id);
-      if (!x) { x = { f: A.cur, id: drag.q.id, at, src: 'moved' }; ptsList().push(x); }
-      x.at = at; x.src = 'moved'; drag.moved = true;
-    } else if (drag.kind === 'ptturn') {
-      const pose = ptsPose(); if (!pose) return;
-      const { W, H } = vidSize(A), a = angleTo(pose, { W, H, layer: drag.tr.layer, id: drag.q.id, at: n });
-      if (a != null) { drag.tr.angle = a; drag.moved = true; }
+      setGridPoint(drag.G, drag.key, toNorm(...drag.cur).map(clampC)); drag.moved = true;
     } else if (drag.kind === 'pcorner') {
       const f = e.shiftKey ? 0.25 : 1;
       drag.cur = [drag.cur[0] + (p[0] - drag.last[0]) * f, drag.cur[1] + (p[1] - drag.last[1]) * f]; drag.last = p;
@@ -1496,7 +1445,7 @@ function bindStage() {
     } else if (drag.kind === 'pmove') {
       const dx = n[0] - drag.start[0], dy = n[1] - drag.start[1];
       if (!drag.moved && Math.hypot(dx * A.L.dw, dy * A.L.dh) * A.view.z < 3) return;
-      drag.moved = true; drag.x.corners = drag.base.map(q => [clampC(q[0] + dx), clampC(q[1] + dy)]);
+      drag.moved = true; drag.x.corners = drag.base.map(q => [clampC(q[0] + dx), clampC(q[1] + dy)]); if (drag.gbase) drag.x.grid = shiftGrid(drag.gbase, dx, dy);
     } else if (drag.kind === 'corner') {
       const at = trackAt(drag.t, A.cur); if (!at) return;
       const f = e.shiftKey ? 0.25 : 1; // Shift: fine adjustment
@@ -1505,15 +1454,14 @@ function bindStage() {
     } else {
       const dx = n[0] - drag.start[0], dy = n[1] - drag.start[1];
       if (!drag.moved && Math.hypot(dx * A.L.dw, dy * A.L.dh) * A.view.z < 3) return;
-      drag.moved = true; setKey(drag.t, A.cur, drag.base.map(q => [clampC(q[0] + dx), clampC(q[1] + dy)]), drag.occ.slice());
+      drag.moved = true; const k = setKey(drag.t, A.cur, drag.base.map(q => [clampC(q[0] + dx), clampC(q[1] + dy)]), drag.occ.slice()); if (drag.gbase) k.grid = shiftGrid(drag.gbase, dx, dy);
     }
     A.dirty = true; setSave('busy', 'Unsaved'); requestRender();
   });
   const end = () => {
     if (!drag || !A) { drag = null; return; }
     const d = drag; drag = null;
-    if ((d.kind === 'move' || d.kind === 'pmove' || d.kind === 'ptdot' || d.kind === 'ptturn') && !d.moved) { A.undo.pop(); updateUndo(); return; }
-    if (d.kind === 'ptturn') { A.pdrag = 'dot'; toast(`The ${d.tr.layer} layer is turned ${Math.round(d.tr.angle)}°. Now drag single points where they are off (Alt+drag turns the layer again).`); }
+    if ((d.kind === 'move' || d.kind === 'pmove' || d.kind === 'gpt') && !d.moved) { A.undo.pop(); updateUndo(); return; }
     if (d.kind === 'cubecorner' || d.kind === 'cubemove') {
       if (!d.moved) { A.undo.pop(); updateUndo(); return; }
       if (d.kind === 'cubemove') A.cube.pins = new Map();
@@ -1570,7 +1518,7 @@ function toggleLoupe() {
 function fit() { A.view = { z: 1, tx: 0, ty: 0 }; applyView(); requestRender(); }
 
 /* ================= actions ================= */
-function startNew() { if (!A) return; leavePoints(); video.pause(); A.mode = 'new'; A.pending = []; requestRender(); }
+function startNew() { if (!A) return; video.pause(); A.mode = 'new'; A.pending = []; requestRender(); }
 function cancelNew() { A.mode = 'select'; A.pending = []; requestRender(); }
 function finishNew() {
   if (partSize > 0) { const c = A.pending.slice(); A.mode = 'select'; A.pending = []; return addPiece(c, PART_SIZES[partSize]); }
@@ -2271,7 +2219,7 @@ $('#infoBar').addEventListener('click', e => {
 $('#infoBar').addEventListener('change', e => { if (e.target.dataset.ib === 'mine') previewMine(); });
 $('#modePill').addEventListener('click', e => {
   const b = e.target.closest('[data-pact]'); if (!b || !A) return; const k = b.dataset.pact;
-  if (k.startsWith('layer')) setLayer(k.slice(5) || null); else if (k === 'ptsOk') confirmPoints(); else if (k === 'ptsDone') leavePoints(); else if (/^size\d$/.test(k)) setPartSize(+k.slice(4)); else if (k === 'stop') stopTrack(); else if (k === 'cubeDone') toggleCube(); else if (k === 'cancelNew') cancelNew(); else if (k === 'all') accept(props()); else dismissProps(); });
+  if (/^size\d$/.test(k)) setPartSize(+k.slice(4)); else if (k === 'stop') stopTrack(); else if (k === 'cubeDone') toggleCube(); else if (k === 'cancelNew') cancelNew(); else if (k === 'all') accept(props()); else dismissProps(); });
 function toggleAuto(on = !autoAccept) {
   autoAccept = on; prefs.set('autoAccept', on);
   toast(on ? 'Confident detections will be added without a click (marked not reviewed).' : 'Detected faces wait for your click.'); renderSide();
@@ -2445,7 +2393,7 @@ function bindTransport() {
   $('#tFrame').onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') { if (e.key === 'Enter') seek(+$('#tFrame').value); e.target.blur(); } };
   $('#tRate').onchange = () => { video.playbackRate = +$('#tRate').value; };
   $('#tFit').onclick = fit; $('#tZoomFace').onclick = zoomToFace; $('#tLoupe').onclick = toggleLoupe; $('#tQuad').onclick = toggleQuad;
-  $('#tNew').onclick = startNew; $('#tPoints').onclick = startPoints; $('#tDetect').onclick = detect; $('#tTrack').onclick = e => A?.trk ? stopTrack() : runTrack(e.shiftKey ? -1 : 1);
+  $('#tNew').onclick = startNew; $('#tDetect').onclick = detect; $('#tTrack').onclick = e => A?.trk ? stopTrack() : runTrack(e.shiftKey ? -1 : 1);
 }
 
 /* ================= timeline ================= */
@@ -2643,14 +2591,6 @@ function bindKeys() {
     if (!A || $('#v-annotate').hidden || typing(e) || $('#dlg').open) return;
     const k = e.key, mod = e.ctrlKey || e.metaKey;
     if (A.trk) { e.preventDefault(); if (k === 'Escape' || k === 't' || k === 'T' || k === 'b' || k === 'B' || k === 'w' || k === 'W' || k === ' ') stopTrack(); return; } // nothing else while tracking
-    if (A.mode === 'points') {
-      const pk = { Enter: confirmPoints, Escape: leavePoints, o: leavePoints, O: leavePoints,
-        Delete: () => { const q = A.mouse && pointHit(A.mouse); if (!q || !resetPoint(q.id)) toast('Point at a moved or confirmed dot to reset it.'); },
-        j: () => { const t = nextTurnFrame(); if (!t) return toast('No move left without points: add moves on the timeline (X), or label still frames with faces.'); seek(t.f); toast(`Frame ${t.f}: in the middle of ${t.move}. Pick the turning layer in the bar, drag one of its points to turn it, then fix the points.`); } };
-      pk.Backspace = pk.Delete; pk.J = pk.j;
-      if (pk[k] && !mod) { e.preventDefault(); return pk[k](); }
-      if (/^[1-6rRtTnNsSgGkKuUcC]$/.test(k) && !mod) { e.preventDefault(); return; } // (face tools are off while placing points)
-    }
     const act = {
       ' ': () => video.paused ? video.play() : video.pause(),
       ArrowLeft: () => seek(A.cur - (e.shiftKey ? 10 : 1)), ArrowRight: () => seek(A.cur + (e.shiftKey ? 10 : 1)),
@@ -2659,10 +2599,10 @@ function bindKeys() {
       '+': () => zoomKey(1.4), '=': () => zoomKey(1.4), '-': () => zoomKey(1 / 1.4), '_': () => zoomKey(1 / 1.4),
       z: zoomToFace, Z: zoomToFace, l: toggleLoupe, L: toggleLoupe, v: toggleCheck, V: toggleCheck, e: toggleEvidence, E: toggleEvidence,
       n: startNew, N: startNew, s: detect, S: detect, Enter: () => props()?.length && accept(props().slice()),
-      q: toggleQuad, Q: toggleQuad, i: () => A.mode === 'new' ? toggleNewGrid() : toggleInner(), I: () => A.mode === 'new' ? toggleNewGrid() : toggleInner(), o: () => A.quad ? toggleOthers() : startPoints(), O: () => A.quad ? toggleOthers() : startPoints(),
+      q: toggleQuad, Q: toggleQuad, i: () => A.mode === 'new' ? toggleNewGrid() : toggleInner(), I: () => A.mode === 'new' ? toggleNewGrid() : toggleInner(), o: toggleOthers, O: toggleOthers,
       Escape: () => A.psel && A.mode !== 'new' ? (A.psel = null, renderSide(), requestRender()) : A.cube ? toggleCube() : A.ghost ? (A.ghost = null, requestRender()) : A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.msel ? (A.msel = null, drawTimeline(), renderSide()) : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
-      r: () => rotate(1), R: () => rotate(-1), t: () => runTrack(1), T: () => runTrack(-1), h: gotoHint, H: gotoHint, k: addKey, K: addKey, g: toggleGap, G: toggleGap, j: nextToLabel, J: nextToLabel, u: usePreviewHere, U: usePreviewHere,
-      Delete: () => e.shiftKey ? delTrack() : delPiece() || delMove() || delKey(), Backspace: () => e.shiftKey ? delTrack() : delPiece() || delMove() || delKey(),
+      r: () => rotate(1), R: () => rotate(-1), t: () => runTrack(1), T: () => runTrack(-1), h: gotoHint, H: gotoHint, k: addKey, K: addKey, g: () => A.mode === 'new' ? setPartSize(partSize + 1) : toggleGap(), G: () => A.mode === 'new' ? setPartSize(partSize - 1) : toggleGap(), j: nextToLabel, J: nextToLabel, u: usePreviewHere, U: usePreviewHere,
+      Delete: () => e.shiftKey ? delTrack() : resetGridPoint() || delPiece() || delMove() || delKey(), Backspace: () => e.shiftKey ? delTrack() : resetGridPoint() || delPiece() || delMove() || delKey(),
       '[': () => jumpKey(-1), ']': () => jumpKey(1), x: movePicker, X: movePicker, ',': () => jumpMove(-1), '.': () => jumpMove(1), Tab: cycleTrack, f: fit, F: fit, p: togglePose, P: togglePose, m: toggleCube, M: toggleCube, b: () => runCube(1), B: () => runCube(-1), w: togglePreview, W: togglePreview, c: fillFromImage, '?': showHelp,
     };
     if (mod && (k === 'z' || k === 'Z')) { e.preventDefault(); return undo(e.shiftKey); }
@@ -2670,12 +2610,13 @@ function bindKeys() {
     if (mod && k === 's') { e.preventDefault(); return saveNow.flush(); }
     if (mod || e.altKey) return;
     if (/^[1-6]$/.test(k)) { e.preventDefault(); return setPieceFace(FACES[+k - 1]) || setFace(FACES[+k - 1]); }
+    if (k === '0' && pieceSel()) { e.preventDefault(); return setPieceFace(null); }
     if (act[k]) { e.preventDefault(); act[k](); }
   });
 }
 function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
-  const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners, going around it; at the 4th the 3×3 grid follows the pointer (I hides / shows it)'], ['O', 'Points: the cube\'s corners and groove crossings where the pose puts them; drag the ones that are off, Enter confirms the rest. During a turn pick the layer in the bar and drag one of its points to turn it. J: the next move without points. Esc leaves'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
+  const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners, going around it; at the 4th the 3×3 grid follows the pointer (I hides / shows it)'], ['N, then G', 'Part of a face (2×3, 1×3, 2×2, 1×2, 1×1): for a layer turned part of the way, pulled apart or partly hidden; click its corners starting along its long side. 1–6 sets its face only if its centre sticker is in it, 0 clears it'], ['Drag a grid point', 'On the selected face or part: every groove crossing and groove end is a label; drag the ones that are off (a keyframe is made here). Delete with the pointer on a moved one puts it back'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
     ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['B / Shift B', 'Track the whole cube forward / back from the last cube pose on a keyframe to the next one (or the end) and add unreviewed keyframes for every face where needed (Esc stops, keeping what was tracked). With no cube pose labeled yet but the cube state (and moves) known, the cube is found by its colors instead'], ['W', 'Preview tracking: track the cube by its colors over the whole video and show the result (green dashed) next to your labels, without changing them; then W hides / shows it. The bar under the video compares it with your faces; apply or discard it in the Faces tab'], ['M', 'Fit cube: place the whole cube by dragging its corners (or inside it to move it); writes keyframes for every face facing the camera'], ['P', '3D pose: show / hide the cube outline and the faces it predicts (with 2 or more faces labeled); click a predicted face to add it'], ['X', 'Add a move (layer turn) starting on this frame, or change the selected move'], [', / .', 'Previous / next move'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['U', 'Use the preview here: its faces on this frame become keyframes (not reviewed) to correct'], ['J', 'Next to label: the frame where a label helps the tracker most (where the preview, W, loses the cube or is unsure; away from frames you labeled)'], ['Delete', 'Delete the selected move, or the keyframe here (Shift: whole track)'],
     ['G', 'Hide / show the selected face between the two keyframes around this frame (on a keyframe: the stretch before it)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
@@ -2885,7 +2826,7 @@ $('.ann-side').addEventListener('click', e => {
   const b = e.target.closest('[data-sel],[data-face],[data-pface],[data-occ],[data-act],[data-paint],[data-bg],[data-mv],[data-tf]'); if (!b) return;
   if (b.dataset.mv) { const m = A.labels.moves.find(x => x.id === b.dataset.mv); if (m) { A.msel = m.id; video.pause(); seek(m.f0); renderSide(); } }
   else if (b.dataset.sel) { A.psel = null; A.sel = b.dataset.sel; const t = selTrack(); if (!trackAt(t, A.cur)) seek(nearestKey(t, A.cur).f); renderSide(); drawTimeline(); requestRender(); }
-  else if (b.dataset.pface) setPieceFace(b.dataset.pface);
+  else if (b.dataset.pface !== undefined) setPieceFace(b.dataset.pface || null);
   else if (b.dataset.face) setFace(b.dataset.face);
   else if (b.dataset.occ) toggleOcc(+b.dataset.occ);
   else if (b.dataset.paint) { A.paint = b.dataset.paint; renderCube(); mountOrient(); }

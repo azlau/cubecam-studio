@@ -3,6 +3,11 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 60, date: '2026-12-08', title: 'Grid points you can move; parts of faces are back', items: [
+    'Every grid point of a face you label (its corners, where the grooves meet its edge, and the groove crossings) counts as a label. Select a face and drag any of them onto the groove; moved ones turn orange, and Delete with the pointer on one puts it back. Moving a corner leaves them where you put them.',
+    'Parts of faces are back in New face (N, then G or the size buttons): 3×3 down to 1×1, for a face partly hidden or a layer turned part of the way. Their grid points move the same way. A part has no face unless its centre sticker is in it and you set one (1–6; 0 clears).',
+    'Points mode is gone: label what you see as faces or parts instead.',
+  ] },
   { id: 59, date: '2026-12-08', title: 'Points: the cube\'s corners and groove crossings, also mid-turn', items: [
     '<b>Points</b> (O, or the button next to New face): where the cube pose is known on the frame, a dot sits on each corner of the cube and each groove crossing and groove end you can see. Drag the ones that are off; <b>Enter</b> says the rest are right. No face to name: each dot knows where on the cube it is.',
     'During a turn, pick the layer that turns in the bar (U D L R F B M E S) and drag one of its points: the layer turns with it. Then fix single points. J goes to the middle of the next move without points.',

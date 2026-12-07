@@ -1,6 +1,8 @@
-// Parts of faces (labels.pieces): no longer made from New face (Points mode replaced them), but parts saved earlier
-// load, are drawn and selectable, take 1–6, their corners drag, Delete removes one, undo brings it back, they are
-// saved and come back after a reload; whole faces are not touched.
+// Parts of faces: N, then G picks a size (2×3, 1×3, …); 4 clicks place a part with its own corners on this frame; it
+// is drawn with its grid, has no face until one is set (1–6, 0 clears), its corners drag, Delete removes it, undo brings
+// it back, it is saved in labels.json (pieces) and comes back after a reload; whole faces are not touched.
+// Grid points: on the selected face or part every grid point drags on its own (saved as grid on the keyframe / part),
+// Delete with the pointer on a moved one puts it back, and they are saved and come back.
 const { chromium } = require('playwright');
 const fs = require('fs');
 const SP = require('path').join(__dirname, 'fixtures');
@@ -15,9 +17,7 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   await p.goto('http://127.0.0.1:8765/?storage=opfs'); await p.waitForSelector('#v-library:not([hidden])');
   const face = Object.keys(truth[60]).find(k => truth[60][k]?.nz > 0.6);
   const T = truth[60][face].corners;
-  const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-  const P = [T[0], T[1], lerp(T[1], T[2], 1 / 3), lerp(T[0], T[3], 1 / 3)], P2 = [lerp(T[0], T[3], 2 / 3), lerp(T[1], T[2], 2 / 3), T[2], T[3]];
-  await p.evaluate(async ([st, face, T, P, P2]) => {
+  await p.evaluate(async ([st, face, T]) => {
     localStorage.removeItem('cubecam.partSize');
     const recs = await (await navigator.storage.getDirectory()).getDirectoryHandle('recordings', { create: true });
     const d = await recs.getDirectoryHandle('parts', { create: true });
@@ -25,33 +25,82 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
     await w('video.webm', await (await fetch('/__test/t.webm')).blob());
     await w('frames.json', JSON.stringify({ count: 180, timestamps_us: Array.from({ length: 180 }, (_, i) => Math.round(i * 1e6 / 30)) }));
     await w('meta.json', JSON.stringify({ id: 'parts', name: 'Parts test', created: '2026-12-08T12:00:00Z', video: { width: 640, height: 360, fps_nominal: 30 }, conditions: {} }));
-    await w('labels.json', JSON.stringify({ cube: { state: st, source: 'scramble' }, tracks: [{ id: 'a', face, rot: 0, keyframes: [{ f: 60, corners: T, occluded: [] }] }], pieces: [{ id: 'p1', f: 60, face, rows: 1, cols: 3, corners: P }, { id: 'p2', f: 60, face, rows: 1, cols: 3, corners: P2 }] }));
-  }, [STATE, face, T, P, P2]);
+    await w('labels.json', JSON.stringify({ cube: { state: st, source: 'scramble' }, tracks: [{ id: 'a', face, rot: 0, keyframes: [{ f: 60, corners: T, occluded: [] }] }] }));
+  }, [STATE, face, T]);
   await p.reload(); await p.waitForSelector('.rcard');
   await p.click('[data-open="parts"]');
   await p.waitForFunction(() => window.__ann?.id === 'parts' && document.querySelector('#annVideo').readyState >= 2);
   const A = (fn, arg) => p.evaluate(fn, arg);
   const go = async f => { await p.fill('#tFrame', String(f)); await p.press('#tFrame', 'Enter'); await p.waitForTimeout(350); };
   const scr = ([x, y]) => A(([x, y]) => { const A = window.__ann, r = document.querySelector('#annCanvas').getBoundingClientRect(); return [r.left + A.view.tx + A.view.z * (A.L.ox + x * A.L.dw), r.top + A.view.ty + A.view.z * (A.L.oy + y * A.L.dh)]; }, [x, y]);
+  const homog = q => { const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q; const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3; let g = 0, h = 0; const den = dx1 * dy2 - dx2 * dy1; if (Math.abs(den) > 1e-12) { g = (dx3 * dy2 - dx2 * dy3) / den; h = (dx1 * dy3 - dx3 * dy1) / den; } const a = x1 - x0 + g * x1, b = x3 - x0 + h * x3, d = y1 - y0 + g * y1, e = y3 - y0 + h * y3; return (u, v) => { const w = g * u + h * v + 1; return [(a * u + b * v + x0) / w, (d * u + e * v + y0) / w]; }; };
+  const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   const pieces = () => A(() => (window.__ann.labels.pieces || []).map(x => ({ ...x })));
 
   await go(60);
   await p.keyboard.press('n'); await p.waitForTimeout(100);
-  check(await p.locator('#modePill [data-pact^=size]').count() === 0, 'New face no longer offers part sizes (Points mode does turns)');
-  await p.keyboard.press('Escape');
+  check(await p.locator('#modePill [data-pact^=size]').count() === 6, 'New face shows the sizes: a whole face or part of one');
+  check(/Tap or click the 4 corners of one face/.test(await p.textContent('#modePill')), 'starts as a whole face (3×3)');
+  await p.keyboard.press('g'); await p.keyboard.press('g'); await p.waitForTimeout(100);
+  check(/Part of a face, 1×3/.test(await p.textContent('#modePill')) && await p.getAttribute('#modePill [data-pact=size2]', 'aria-pressed') === 'true', 'G cycles to 1×3');
+  await p.click('#modePill [data-pact=size1]'); await p.waitForTimeout(100);
+  check(/Part of a face, 2×3/.test(await p.textContent('#modePill')), 'a size button picks 2×3');
+  await p.click('#modePill [data-pact=size2]'); await p.waitForTimeout(100);
+  // the top row of the face: corners 0 → 1 along the 3-cell side, then down a third
+  const P = [T[0], T[1], lerp(T[1], T[2], 1 / 3), lerp(T[0], T[3], 1 / 3)];
+  for (const q of P) { const s = await scr(q); await p.mouse.click(s[0], s[1]); await p.waitForTimeout(60); }
+  await p.waitForTimeout(200);
   let pc = await pieces();
-  check(pc.length === 2 && pc.every(x => x.rows === 1 && x.cols === 3 && x.f === 60), `parts saved earlier load (${pc.length})`);
-  // select the first part by clicking inside it
-  const mid = await scr(pc[0].corners.reduce((s, c) => [s[0] + c[0] / 4, s[1] + c[1] / 4], [0, 0]));
-  await p.mouse.click(mid[0], mid[1]); await p.waitForTimeout(150);
-  check(/Part of a face · 1×3/.test(await p.textContent('#pieceSec')), 'clicking a part selects it; the side panel shows it');
+  check(pc.length === 1 && pc[0].rows === 1 && pc[0].cols === 3 && pc[0].f === 60, `4 clicks place a 1×3 part on frame 60 (${JSON.stringify(pc.map(x => [x.rows, x.cols, x.f]))})`);
+  check(pc[0]?.face === null, `a part has no face until one is set (${pc[0]?.face})`);
+  check(pc[0] && Math.max(...pc[0].corners.map((c, i) => Math.hypot((c[0] - P[i][0]) * 640, (c[1] - P[i][1]) * 360))) < 2, 'its corners are where they were clicked, in click order');
+  check(await A(() => window.__ann.mode) === 'select' && await A(() => window.__ann.labels.tracks.length) === 1 && await A(() => window.__ann.labels.tracks[0].keyframes.length) === 1, 'back to selecting; whole faces untouched');
+  check(/Part of a face · 1×3/.test(await p.textContent('#pieceSec')), 'the side panel shows the part');
   await p.keyboard.press('3'); await p.waitForTimeout(100);
   check((await pieces())[0].face === 'F', '3 sets its face (F)');
+  await p.keyboard.press('0'); await p.waitForTimeout(100);
+  check((await pieces())[0].face === null, '0 clears it');
+  await p.click('#pieceSec [data-pface="R"]'); await p.waitForTimeout(100);
+  check((await pieces())[0].face === 'R', 'the face buttons set it');
+  await p.click('#pieceSec [data-pface=""]'); await p.waitForTimeout(100);
+  check((await pieces())[0].face === null, '? clears it');
+  // drag a corner
   const c0 = await scr(pc[0].corners[2]);
   await p.mouse.move(c0[0], c0[1]); await p.mouse.down(); await p.mouse.move(c0[0] + 12, c0[1] + 8, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(150);
   pc = await pieces();
   check(Math.hypot((pc[0].corners[2][0] - P[2][0]) * 640, (pc[0].corners[2][1] - P[2][1]) * 360) > 3, 'its corner drags');
-  check(await A(() => window.__ann.labels.tracks[0].keyframes.length) === 1, 'whole faces untouched');
+  // a second part, 1×3 again (the size is remembered)
+  await p.keyboard.press('n'); await p.waitForTimeout(80);
+  check(/1×3/.test(await p.textContent('#modePill')), 'the size is remembered');
+  const P2 = [lerp(T[0], T[3], 2 / 3), lerp(T[1], T[2], 2 / 3), T[2], T[3]];
+  for (const q of P2) { const s = await scr(q); await p.mouse.click(s[0], s[1]); await p.waitForTimeout(60); }
+  await p.waitForTimeout(200);
+  check((await pieces()).length === 2, 'two parts on one frame (layers pulled apart)');
+  // grid points of the selected part (the second one): (1,0) is a third of the way along its first side
+  const gp = lerp(P2[0], P2[1], 1 / 3), g0 = await scr(gp);
+  await p.mouse.move(g0[0], g0[1]); await p.mouse.down(); await p.mouse.move(g0[0] + 8, g0[1] + 5, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(150);
+  pc = await pieces();
+  const mg = pc[1]?.grid?.['1,0'];
+  check(mg && Math.hypot((mg[0] - gp[0]) * 640, (mg[1] - gp[1]) * 360) > 3 && pc.length === 2, `a part's grid point drags on its own (${JSON.stringify(pc[1]?.grid)})`);
+  check(Math.max(...pc[1].corners.map((c, i) => Math.hypot((c[0] - P2[i][0]) * 640, (c[1] - P2[i][1]) * 360))) < 0.5, 'its corners stay');
+  const g1 = await scr(mg); await p.mouse.move(g1[0], g1[1]); await p.keyboard.press('Delete'); await p.waitForTimeout(150);
+  pc = await pieces();
+  check(pc.length === 2 && !pc[1].grid, 'Delete on a moved grid point puts it back (the part stays)');
+  await p.mouse.move(g0[0], g0[1]); await p.mouse.down(); await p.mouse.move(g0[0] + 8, g0[1] + 5, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(150);
+  // a whole face: select it in its middle row (between the two parts), then drag its inner crossing (1,1)
+  const H = homog(T), cm = await scr(H(0.5, 0.5));
+  await p.mouse.click(cm[0], cm[1]); await p.waitForTimeout(150);
+  check(await A(() => !!window.__ann.sel && !window.__ann.psel), 'clicking the face selects it');
+  const fx = H(1 / 3, 1 / 3), f0 = await scr(fx);
+  await p.mouse.move(f0[0], f0[1]); await p.mouse.down(); await p.mouse.move(f0[0] - 6, f0[1] + 7, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(150);
+  const kf = await A(() => window.__ann.labels.tracks[0].keyframes.map(k => ({ ...k })));
+  const fg = kf[0]?.grid?.['1,1'];
+  check(kf.length === 1 && fg && Math.hypot((fg[0] - fx[0]) * 640, (fg[1] - fx[1]) * 360) > 3, `a face's grid crossing drags on its own, kept on its keyframe (${JSON.stringify(kf[0]?.grid)})`);
+  check(Math.max(...kf[0].corners.map((c, i) => Math.hypot((c[0] - T[i][0]) * 640, (c[1] - T[i][1]) * 360))) < 0.5, "the face's corners stay");
+  await go(60);
+  const c2 = await scr(P2.reduce((m, q) => [m[0] + q[0] / 4, m[1] + q[1] / 4], [0, 0])); await p.mouse.click(c2[0], c2[1]); await p.waitForTimeout(150);
+  await p.mouse.move(5, 5);
+  if (process.env.SHOT) { await p.screenshot({ path: process.env.SHOT + '_parts.png' }); await p.keyboard.press('n'); await p.waitForTimeout(100); await p.screenshot({ path: process.env.SHOT + '_pill.png', clip: { x: 0, y: 500, width: 1440, height: 400 } }); await p.keyboard.press('Escape'); }
   await p.keyboard.press('Delete'); await p.waitForTimeout(150);
   check((await pieces()).length === 1, 'Delete removes the selected part');
   await p.keyboard.press('Control+z'); await p.waitForTimeout(150);
@@ -65,8 +114,12 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   await p.reload(); await p.waitForSelector('.rcard'); await p.click('[data-open="parts"]');
   await p.waitForFunction(() => window.__ann?.id === 'parts' && document.querySelector('#annVideo').readyState >= 2);
   check((await pieces()).length === 2, 'parts come back after a reload');
+  check(saved.pieces.some(x => x.grid?.['1,0']) && saved.tracks[0].keyframes[0].grid?.['1,1']?.length === 2, 'labels.json holds the moved grid points (part and face)');
+  check((await pieces()).some(x => x.grid?.['1,0']) && await A(() => !!window.__ann.labels.tracks[0].keyframes[0].grid?.['1,1']), 'moved grid points come back after a reload');
   await go(60);
   check(await p.locator('#pieceFrames [data-tf="60"]').count() === 1, 'the Faces tab lists the frames with parts');
+  await p.keyboard.press('n'); await p.keyboard.press('Escape'); await p.waitForTimeout(80);
+  check(await A(() => window.__ann.mode) === 'select', 'Esc leaves New face');
   check(errs.length === 0, 'no page errors: ' + errs.join(' | '));
   await b.close();
   console.log(fails ? `${fails} FAILED` : 'ALL CHECKS PASSED');

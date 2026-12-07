@@ -21,6 +21,17 @@ export const UNIT = [[0, 0], [1, 0], [1, 1], [0, 1]];
 // outline, and the 4 inner crossings (the last 4)
 export const GRID16 = [0, 1 / 3, 2 / 3, 1].flatMap(v => [0, 1 / 3, 2 / 3, 1].map(u => [u, v]));
 export const INNER = [[1 / 3, 1 / 3], [2 / 3, 1 / 3], [2 / 3, 2 / 3], [1 / 3, 2 / 3]];
+// The grid points of a labelled face or part of one (rows × cols cells; i runs along its first side, 0 … cols, j along
+// the second, 0 … rows): every point is a label. Where the corners' perspective puts it, unless a person moved it:
+// grid = { "i,j": [x, y] } (same coordinates as the corners). Row by row, j then i.
+export function labelGrid(corners, rows = 3, cols = 3, grid = null) {
+  const H = homography(UNIT, corners), out = [];
+  for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
+    const m = grid?.[`${i},${j}`], c = (i === 0 || i === cols) && (j === 0 || j === rows);
+    out.push({ i, j, key: `${i},${j}`, corner: c, moved: !!m && !c, at: m && !c ? m : H ? hApply(H, [i / cols, j / rows]) : corners[0] });
+  }
+  return out;
+}
 
 // luminance (0 … 255), bilinear
 function lumAt(rgba, w, h, x, y) {
