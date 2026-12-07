@@ -3,6 +3,10 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 63, date: '2026-12-08', title: 'Instructions under the video fit', items: [
+    'The bar under the video is a little taller and its text takes two lines where needed, so the instructions are not cut off with “…”; hover over it to see all of it.',
+    'In a narrow window, New face shows only the current shape: click it (or press G) for the next one.',
+  ] },
   { id: 62, date: '2026-12-08', title: 'Grid points on request; shapes as pictures', items: [
     'Grid points are no longer draggable all the time: only the corners are, so a drag inside a face moves the whole face. Press <b>Y</b> (or <b>Edit grid points</b> in the panel) to drag the selected face\'s grid points; Y or Esc stops.',
     'While editing grid points, <b>Delete</b> puts back the one under the pointer, or with the pointer elsewhere all of them on that face here (Ctrl+Z undoes). <b>Put grid back</b> in the panel does the same.',

@@ -1250,7 +1250,7 @@ function render() {
   const pill = (txt, btns = '') => {
     mp.hidden = false;
     if (mp.dataset.btns !== btns || !mp.firstElementChild) { mp.innerHTML = `<span class="ib-txt"></span>${btns}`; mp.dataset.btns = btns; mp.dataset.txt = ''; }
-    if (mp.dataset.txt !== txt) { mp.firstElementChild.innerHTML = txt; mp.dataset.txt = txt; }
+    if (mp.dataset.txt !== txt) { const e = mp.firstElementChild; e.innerHTML = txt; e.title = e.textContent; mp.dataset.txt = txt; }
   };
   const key = k => `<span class="pill-hint"> (${k})</span>`;
   if (A.trk?.kind === 'cube') {
@@ -1259,7 +1259,7 @@ function render() {
   }
   else if (A.trk) pill(`Tracking the ${FACE_NAMES[A.trk.t.face]} face ${A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur}`, `<button class="btn sm" data-pact="stop" title="Stop tracking (Esc)">Stop</button>${key('Esc')}`);
   else if (A.cube) pill(`Fit cube · drag a corner square onto the real corner, or inside the cube to move it`, `<button class="btn sm" data-pact="cubeDone" title="Finish fitting the cube (M or Esc)">Done</button>${key('M')}`);
-  else if (A.mode === 'new') { const sz = PART_SIZES[partSize], part = partSize > 0; pill(part ? `Part: tap its 4 corners, from the dot, first along the side with ${sz[1]} cell${sz[1] === 1 ? '' : 's'} (${A.pending.length}/4)${A.pending.length === 3 ? '<span class="pill-hint"> · G or a picture changes the shape</span>' : ''}` : `Tap or click the 4 corners of one face, going around it (${A.pending.length}/4)${A.pending.length === 3 ? `<span class="pill-hint"> · I ${newGrid ? 'hides' : 'shows'} the grid</span>` : ''}`, `<span class="part-sizes" role="group" aria-label="Size: a whole face or part of one">${PART_SIZES.map((z, i) => `<button class="btn sm${i === partSize ? ' on' : ''}" data-pact="size${i}" aria-pressed="${i === partSize}" aria-label="${sizeTxt(z)}" title="${sizeTitle(z)} (G cycles)">${sizeIcon(z)}</button>`).join('')}</span><button class="btn sm" data-pact="cancelNew" title="Cancel (Esc)">Cancel</button>${key('Esc')}`); }
+  else if (A.mode === 'new') { const sz = PART_SIZES[partSize], part = partSize > 0; pill(part ? `<b>${A.pending.length}/4</b> Part: 4 corners from the dot, first side ${sz[1]} cell${sz[1] === 1 ? '' : 's'}${A.pending.length === 3 ? '<span class="pill-hint"> · G: shape</span>' : ''}` : `<b>${A.pending.length}/4</b> Click the 4 corners of a face, going around it${A.pending.length === 3 ? `<span class="pill-hint"> · I ${newGrid ? 'hides' : 'shows'} the grid</span>` : ''}`, `<span class="part-sizes" role="group" aria-label="Size: a whole face or part of one">${PART_SIZES.map((z, i) => `<button class="btn sm${i === partSize ? ' on' : ''}" data-pact="size${i}" aria-pressed="${i === partSize}" aria-label="${sizeTxt(z)}" title="${sizeTitle(z)}${i === partSize ? '. Click again (or G) for the next shape' : ' (G cycles)'}">${sizeIcon(z)}</button>`).join('')}</span><button class="btn sm" data-pact="cancelNew" title="Cancel (Esc)">Cancel</button>`); }
   else if (A.gridEdit && gridOf()) pill(`<b>Grid points</b> · drag the diamonds onto the grooves (Shift: finer)<span class="pill-hint"> · Delete: put back the one under the pointer, or all of them here</span>`, `<button class="btn sm" data-pact="gridDone" title="Stop editing grid points (Y or Esc)">Done</button>${key('Y')}`);
   else if (np) pill(`${np} face${np > 1 ? 's' : ''} found<span class="pill-hint"> · tap one to accept</span>`, `<button class="btn sm primary" data-pact="all">${np > 1 ? 'Accept all' : 'Accept'}</button> <button class="btn sm" data-pact="none">Dismiss</button>`);
   else { delete mp.dataset.btns; delete mp.dataset.txt; }
@@ -2281,7 +2281,7 @@ $('#infoBar').addEventListener('click', e => {
 $('#infoBar').addEventListener('change', e => { if (e.target.dataset.ib === 'mine') previewMine(); });
 $('#modePill').addEventListener('click', e => {
   const b = e.target.closest('[data-pact]'); if (!b || !A) return; const k = b.dataset.pact;
-  if (/^size\d$/.test(k)) setPartSize(+k.slice(4)); else if (k === 'gridDone') toggleGridEdit(false); else if (k === 'stop') stopTrack(); else if (k === 'cubeDone') toggleCube(); else if (k === 'cancelNew') cancelNew(); else if (k === 'all') accept(props()); else dismissProps(); });
+  if (/^size\d$/.test(k)) setPartSize(+k.slice(4) === partSize ? partSize + 1 : +k.slice(4)); else if (k === 'gridDone') toggleGridEdit(false); else if (k === 'stop') stopTrack(); else if (k === 'cubeDone') toggleCube(); else if (k === 'cancelNew') cancelNew(); else if (k === 'all') accept(props()); else dismissProps(); });
 function toggleAuto(on = !autoAccept) {
   autoAccept = on; prefs.set('autoAccept', on);
   toast(on ? 'Confident detections will be added without a click (marked not reviewed).' : 'Detected faces wait for your click.'); renderSide();

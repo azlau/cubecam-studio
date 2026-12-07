@@ -40,11 +40,11 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   await go(60);
   await p.keyboard.press('n'); await p.waitForTimeout(100);
   check(await p.locator('#modePill [data-pact^=size]').count() === 9 && await p.locator('#modePill [data-pact^=size] svg').count() === 9, 'New face shows 9 shapes as pictures (both orientations)');
-  check(/Tap or click the 4 corners of one face/.test(await p.textContent('#modePill')), 'starts as a whole face (3×3)');
+  check(/Click the 4 corners of a face/.test(await p.textContent('#modePill')), 'starts as a whole face (3×3)');
   await p.keyboard.press('g'); await p.keyboard.press('g'); await p.keyboard.press('g'); await p.waitForTimeout(100);
-  check(/side with 3 cells/.test(await p.textContent('#modePill')) && await p.getAttribute('#modePill [data-pact=size3]', 'aria-pressed') === 'true', 'G cycles to 1×3 (after 2×3 and 3×2)');
+  check(/first side 3 cells/.test(await p.textContent('#modePill')) && await p.getAttribute('#modePill [data-pact=size3]', 'aria-pressed') === 'true', 'G cycles to 1×3 (after 2×3 and 3×2)');
   await p.click('#modePill [data-pact=size4]'); await p.waitForTimeout(100);
-  check(/side with 1 cell /.test(await p.textContent('#modePill')), 'the picture for 3×1: first side has 1 cell');
+  check(/first side 1 cell(?!s)/.test(await p.textContent('#modePill')), 'the picture for 3×1: first side has 1 cell');
   await p.click('#modePill [data-pact=size3]'); await p.waitForTimeout(100);
   // the top row of the face: corners 0 → 1 along the 3-cell side, then down a third
   const P = [T[0], T[1], lerp(T[1], T[2], 1 / 3), lerp(T[0], T[3], 1 / 3)];
