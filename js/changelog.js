@@ -3,6 +3,10 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 50, date: '2026-12-07', title: 'Where the files are', items: [
+    'Fixed: clicking a switch low in the side panel (for example Show under Preview tracking) could push the whole annotator up, hiding the header and the tabs. The side panel now scrolls on its own, as it should have (long panels could be cut off before).',
+    'The folder button at the top of the annotator (and <b>Details → Files</b>) shows where the recording is in your dataset folder (<code>recordings/&lt;name&gt;</code>, with a Copy button), its files, and how to upload the folder or just its labels to a data repository on GitHub. In browser storage, <b>Download the files</b> saves them instead.',
+  ] },
   { id: 49, date: '2026-12-06', title: 'Label next to the preview', items: [
     'The corner view\'s instructions and the preview\'s status moved to a bar under the video, so they no longer cover the picture or the corner tiles.',
     'Preview tracking (W) now shows your labels too, with the preview lighter (dashed green), so you can keep labeling and compare as you go. The bar gives its error against the faces labeled on this frame (green ≤ 0.3 sticker, amber, red over 0.5) and steps to the <b>next frame it does not follow</b> or the <b>next labeled face it misses</b>. Apply and Discard are only in the Faces tab now (Apply asks first). The preview is kept in this browser, so it is still there after a reload (hidden until W).',

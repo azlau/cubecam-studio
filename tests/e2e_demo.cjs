@@ -123,7 +123,7 @@ const FACE = { W: 'U', R: 'R', G: 'F', Y: 'D', O: 'L', B: 'B' };
   await p.click('.ann-side .tabs button[data-tab="details"]'); await p.waitForTimeout(200);
   const [dlf] = await Promise.all([p.waitForEvent('download'), p.click('#tab-details [data-act=dlLabels]')]);
   const lab = JSON.parse(fs.readFileSync(await dlf.path(), 'utf8'));
-  check(/recordings\/.+\/labels\.json/.test(await p.textContent('#tab-details')) && lab.format && lab.cube?.state?.length === 54, `in a folder, Details says where the labels are saved and Download labels gives them (${dlf.suggestedFilename()})`);
+  check(/recordings\/\S+/.test(await p.textContent("#filesSec")) && /labels\.json/.test(await p.textContent("#filesSec")) && lab.format && lab.cube?.state?.length === 54, `in a folder, Details says where the labels are saved and Download labels gives them (${dlf.suggestedFilename()})`);
   await p.goto(URL0 + '?storage=opfs'); await p.waitForSelector('#v-library:not([hidden])');
   await p.waitForFunction(() => document.querySelectorAll('.rcard').length >= 1, null, { timeout: 5000 }).catch(() => {});
   const nrec = (await p.$$('.rcard')).length;

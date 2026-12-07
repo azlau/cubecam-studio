@@ -88,6 +88,15 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   await p.keyboard.press('o'); await p.waitForTimeout(80);
   await p.keyboard.press('Escape'); await p.waitForTimeout(80);
   check(!(await A(() => window.__ann.quad)) && await A(() => !!window.__ann.sel), 'Esc leaves the corner view, the face stays selected');
+  // Files: where the recording is, to upload it
+  await p.click('#annFiles'); await p.waitForTimeout(300);
+  const ft = await p.textContent('#filesSec'), id = await A(() => window.__ann.id);
+  check(await p.isVisible('#filesSec') && ft.includes('recordings/' + id) && /labels\.json/.test(ft) && await p.isVisible('#filesSec [data-act=dlFiles]'), 'the folder button shows where the recording\'s files are (browser storage: a button downloads them)');
+  // a switch low in a long side panel never scrolls the page (that hid the header and the tabs)
+  await p.click('.ann-side .tabs button[data-tab="faces"]'); await p.waitForTimeout(200);
+  await p.$eval('#tab-faces', e => { e.scrollTop = 100000; });
+  const sw = '#poseSec label.switch:has(input[data-act=poseInterp])'; await p.click(sw); await p.waitForTimeout(150); await p.click(sw); await p.waitForTimeout(300);
+  check(await A(() => document.documentElement.scrollTop === 0 && document.querySelector('main').scrollTop === 0 && document.querySelector('.ann-side .tabs').getBoundingClientRect().top >= 0), 'clicking a switch in the side panel keeps the header and tabs in place');
 
   // ---- G hides the stretch around the playhead ----
   await go(45);

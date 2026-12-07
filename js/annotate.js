@@ -39,6 +39,7 @@ export function initAnnotator(o) {
   }, { capture: true }));
   $('#annBack').onclick = () => opts.onClose?.();
   $('#annHelp').onclick = showHelp;
+  $('#annFiles').onclick = () => { if (!A) return; setTab('details'); const el = $('#filesSec'); if (el) { el.scrollIntoView({ block: 'nearest' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1200); } else toast('Try mode keeps nothing in a folder: download the labels and video in Details.'); };
   $('#annUndo').onclick = () => undo(false); $('#annRedo').onclick = () => undo(true);
   $$('.ann-side .tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
   new ResizeObserver(() => { if (A) { A.L = layout(); applyView(); requestRender(); } }).observe(stage);
@@ -2608,6 +2609,30 @@ function sourceSection(s) { // where an added clip came from (tools/add_video.py
     <dt>Video</dt><dd>${link}</dd>${s.channel ? `<dt>Channel</dt><dd>${esc(s.channel)}</dd>` : ''}<dt>Part</dt><dd>${range}</dd>
     <dt>Licence</dt><dd>${esc(s.license || 'not recorded')}</dd>${s.original?.width ? `<dt>Original</dt><dd>${s.original.width}×${s.original.height}${s.original.fps ? ` @ ${s.original.fps} fps` : ''}</dd>` : ''}</dl></div>`;
 }
+// Where this recording's files are: the folder in the dataset folder, its files, and how to put them in a data
+// repository on GitHub (the folder as it is, under recordings/). Browser storage cannot be opened from a file manager:
+// there the files are downloaded instead.
+const REC_FILES = ['video.webm', 'frames.json', 'meta.json', 'labels.json'];
+function filesSection() {
+  if (store.memory) return '';
+  const inBrowser = store.name === 'Browser storage (test)', rel = `recordings/${A.id}`;
+  return `<div class="sec" id="filesSec"><h3>Files</h3>
+    <p class="sm" style="margin:0 0 6px">${inBrowser ? 'In this browser\'s own storage (not a folder you can open): download the files to upload them.' : `In your dataset folder <b>${esc(store.name)}</b>:`}</p>
+    <div class="path-row"><code id="recPath">${esc(inBrowser ? rel : `${store.name}/${rel}/`)}</code><button class="btn sm" data-act="copyPath" title="Copy the folder's path in the dataset (recordings/…)">Copy</button></div>
+    <p class="mut sm" style="margin:6px 0 8px">${REC_FILES.map(f => `<code>${f}</code>`).join(' ')}${A.ref ? ' and the folder <code>reference/</code> (true moves)' : ''}. Labels are saved there as you work (${esc(saveState())}).
+      To add the recording to a data repository on GitHub: open its <code>recordings</code> folder, <b>Add file → Upload files</b>, and drag the folder <code>${esc(A.id)}</code> onto the page (it keeps the folder's name). To update only the labels, upload <code>labels.json</code> inside <code>${esc(rel)}</code>.</p>
+    <div class="row">${inBrowser ? '<button class="btn sm" data-act="dlFiles">Download the files</button>' : ''}<button class="btn sm" data-act="dlLabels">Download labels</button></div></div>`;
+}
+const saveState = () => $('#saveState')?.textContent?.trim() || 'saved';
+async function downloadFiles() {
+  saveNow.flush?.();
+  for (const f of REC_FILES) {
+    const blob = f === 'labels.json' ? new Blob([JSON.stringify(serialize(A), null, 1)], { type: 'application/json' }) : f === 'video.webm' ? A.file : await store.file(A.dir, f).catch(() => null);
+    if (blob) download(blob, `${A.id}_${f}`);
+    await new Promise(r => setTimeout(r, 400)); // browsers drop downloads started together
+  }
+  toast(`Downloaded as ${A.id}_<name>: rename each to its name (video.webm, …) in a folder named ${A.id}.`, 'ok');
+}
 const fmtActive = s => s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min`;
 function renderDetails() {
   const m = A.meta, v = m.video || {}, c = m.conditions || {}, L = opts.lists || {};
@@ -2616,11 +2641,12 @@ function renderDetails() {
     <div class="sec keep"><h3>Keep your work</h3>
       <p class="mut sm" style="margin:0 0 8px">${A.meta.demo ? 'Labels on this demo are kept in this browser: they come back when you open the demo again (not if you clear the browser’s data). Download them to keep a copy or to send them.' : 'Try mode saves nothing: the labels are gone when you close or reload the page. Download them to keep them; Import recordings in a dataset folder takes the video and labels together.'}</p>
       <div class="row"><button class="btn sm primary" data-act="dlLabels">Download labels</button><button class="btn sm" data-act="dlVideo">Download video</button>${A.meta.demo ? '<button class="btn sm" data-act="forgetDemo">Forget them</button>' : ''}</div></div>` : ''}
+    ${filesSection()}
     <div class="sec"><h3>Recording</h3><dl class="kv">
       <dt>${m.source ? 'Added' : 'Recorded'}</dt><dd>${m.created ? fmtDate(m.created) : '–'}</dd><dt>Duration</dt><dd>${fmtDur(v.duration_s)}</dd><dt>Frames</dt><dd>${A.frames.length}${A.approx ? ' (estimated)' : ''}</dd>
       <dt>Resolution</dt><dd>${v.width || '–'}×${v.height || '–'} @ ${v.fps_nominal || '–'} fps</dd><dt>Codec</dt><dd>${esc(v.encoder?.codec || '–')}</dd><dt>Bitrate</dt><dd>${v.encoder ? Math.round(v.encoder.bitrate / 1000) + ' kbps' : '–'}</dd>
       <dt>Size</dt><dd>${fmtBytes(v.size_bytes)}</dd><dt>Dropped frames</dt><dd>${v.dropped_frames ?? '–'}</dd><dt>Audio</dt><dd>${v.encoder?.audio ? 'Opus' : 'None'}</dd>
-      <dt>Camera</dt><dd>${esc(m.camera?.label || '–')}</dd><dt>Auto adjust</dt><dd>${esc(m.camera?.auto_adjust || '–')}</dd><dt>Folder</dt><dd>${esc(A.id)}</dd></dl>${store.memory ? '' : `<p class="mut sm" style="margin:4px 0 8px">The labels are saved in your dataset folder as <code>recordings/${esc(A.id)}/labels.json</code>. Download a copy to send or share them.</p><div class="row"><button class="btn sm" data-act="dlLabels">Download labels</button></div>`}</div>
+      <dt>Camera</dt><dd>${esc(m.camera?.label || '–')}</dd><dt>Auto adjust</dt><dd>${esc(m.camera?.auto_adjust || '–')}</dd><dt>Folder</dt><dd>${esc(A.id)}</dd></dl></div>
     ${m.source ? sourceSection(m.source) : ''}
     <div class="sec"><h3>Labeling time</h3><p id="annTime">${fmtActive(A.time.active_s)}</p>
       <p class="mut sm" style="margin:-4px 0 0">Active time spent labeling this recording, all sessions together. Pauses longer than ${IDLE_CAP} seconds count as ${IDLE_CAP} seconds, so breaks barely count.${Object.keys(A.time.by).length > 1 ? ` By person: ${Object.entries(A.time.by).map(([k, s]) => `${esc(k)} ${fmtActive(s)}`).join(', ')}.` : ''}</p></div>
@@ -2659,6 +2685,8 @@ $('.ann-side').addEventListener('click', e => {
     if (a === 'help') { e.preventDefault(); showHelp(); }
     if (a === 'rotL') rotate(-1); if (a === 'rotR') rotate(1); if (a === 'fill') fillFromImage();
     if (a === 'clearCovers') clearTrackerCovers();
+    if (a === 'copyPath') { const t = `recordings/${A.id}`; navigator.clipboard.writeText(t).then(() => toast(`Copied: ${t}`, 'ok'), () => toast('Could not copy: select the path and copy it.', 'error')); }
+    if (a === 'dlFiles') downloadFiles();
     if (a === 'dlLabels') download(new Blob([JSON.stringify(serialize(A), null, 1)], { type: 'application/json' }), `${A.id}_labels.json`);
     if (a === 'dlVideo') download(A.file, `${A.id}.${/mp4|quicktime/.test(A.file.type) ? (A.file.type.includes('quicktime') ? 'mov' : 'mp4') : 'webm'}`);
     if (a === 'cubeMode') toggleCube();

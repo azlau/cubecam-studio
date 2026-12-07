@@ -11,7 +11,7 @@
 //   node tests/label_test.mjs [--labels path/labels.json] [--video path/video.webm] [--step N] [--json out.json]
 //        [--verbose] [--frames f0-f1]
 // Defaults: the demo clip (demo/gtd1s/video.webm) with ../cubecam-data/demo/gtd1s-clip/labels.json.
-import { spawn } from 'child_process';
+import { spawn, execFileSync } from 'child_process';
 import fs from 'fs'; import path from 'path'; import { fileURLToPath } from 'url';
 import { cubeTracker, setTrack, TRACK, setAlign, ALIGN, setRefine } from '../js/cubefit.js';
 if (process.env.AL) setAlign(JSON.parse(process.env.AL));
@@ -61,6 +61,19 @@ async function* frames() {
   }
 }
 
+// --draw F out.png: frame F with the hand labels (white), the tracker's pose (red: every face it predicts) and its
+// refined faces (green)
+const DRAW = +opt('--draw', -1), DRAWOUT = process.argv[process.argv.indexOf('--draw') + 2];
+function drawFrame(rgba, f, r) {
+  const img = Buffer.from(rgba), put = (x, y, c) => { x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= W || y >= H) return; const o = (y * W + x) * 4; img[o] = c[0]; img[o + 1] = c[1]; img[o + 2] = c[2]; };
+  const line = (p, q, c) => { const n = Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1])) || 1; for (let k = 0; k <= n; k++) { const x = p[0] + (q[0] - p[0]) * k / n, y = p[1] + (q[1] - p[1]) * k / n; put(x, y, c); put(x + 1, y, c); } };
+  const quad = (q, c) => q.forEach((v, k) => line(v, q[(k + 1) % 4], c));
+  if (tracker.pose) for (const q of predictFaces({ ...tracker.pose, W, H }, { minFacing: 0.05 })) quad(q.corners.map(([x, y]) => [x * W, y * H]), [255, 60, 60]);
+  for (const q of r.faces || []) quad(q.fixed, [60, 255, 120]);
+  for (const t of truth.filter(x => x.f === f)) quad(t.corners, [255, 255, 255]);
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-i', '-', DRAWOUT], { input: img });
+  console.log(`drew frame ${f} (${r.status}, match ${r.match?.toFixed?.(2)}, faces ${(r.faces || []).map(q => q.face).join('')}) to ${DRAWOUT}`);
+}
 const t0 = performance.now(), tracker = cubeTracker(focal ? { focal } : {}), tpath = [], status = {}, raw = new Map(), line = [];
 let processed = 0;
 const PATHF = opt('--path', null); // cache of the tracked path (--path file: reused if it exists, else written)
@@ -74,6 +87,7 @@ else for await (const { i, rgba } of frames()) {
   status[r.status] = (status[r.status] || 0) + 1;
   if ((r.status === 'tracked' || r.status === 'acquired') && r.faces.length) { const p = tracker.pose; const pose = { R: p.R, t: p.t, focal: p.focal, W, H }, faces = Object.fromEntries(r.faces.map(q => [q.face, q.fixed.map(([x, y]) => [x / W, y / H])])); tpath.push({ f: i, pose, faces }); raw.set(i, { pose, faces }); }
   if (VERBOSE) line.push(`${i}:${r.status[0]}${r.faces?.length ?? 0}`);
+  if (i === DRAW) drawFrame(rgba, i, r);
 }
 const secs = (performance.now() - t0) / 1000;
 if (PATHF && !fs.existsSync(PATHF)) fs.writeFileSync(PATHF, JSON.stringify({ tpath, status, processed }));
