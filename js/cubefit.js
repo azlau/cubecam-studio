@@ -13,7 +13,7 @@
 import { classify, seamMask, DEFAULT_SEAMS, labImage, labAt } from './detect.js';
 import { REF_LAB, FACES, faceNormal, facePos, dE } from './cube.js';
 import { project, rodrigues, fitPoints } from './pose.js';
-import { findGrid, GRID16, homography as gridH, hApply, UNIT } from './grid.js';
+import { findGrid, GRID, GRID16, homography as gridH, hApply, UNIT } from './grid.js';
 
 const KEYS = 'WYROGB';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -27,10 +27,10 @@ const FRAME = Object.fromEntries(FACES.split('').map(f => {
   const p0 = facePos(f, 1, 1), c = p0.map(x => x * 0.5), u = facePos(f, 1, 2).map((x, k) => (x - p0[k]) / 3), v = facePos(f, 2, 1).map((x, k) => (x - p0[k]) / 3);
   return [f, { c, u, v }];
 }));
-const facePt = (f, a, b) => { const F = FRAME[f]; return [F.c[0] + a * F.u[0] + b * F.v[0], F.c[1] + a * F.u[1] + b * F.v[1], F.c[2] + a * F.u[2] + b * F.v[2]]; };
+export const facePt = (f, a, b) => { const F = FRAME[f]; return [F.c[0] + a * F.u[0] + b * F.v[0], F.c[1] + a * F.u[1] + b * F.v[1], F.c[2] + a * F.u[2] + b * F.v[2]]; };
 // face cell (row r, column c) center: a = c − 1, b = r − 1
 
-function facing(pose, f) {
+export function facing(pose, f) {
   const n = mv(pose.R, faceNormal(f)), c = mv(pose.R, faceNormal(f).map(x => x * 0.5)), v = [c[0] + pose.t[0], c[1] + pose.t[1], c[2] + pose.t[2]];
   return -dot(n, v) / Math.hypot(...v);
 }
@@ -553,10 +553,38 @@ export function lockPose(pose, ev, state) {
   }
   return best;
 }
-export let TRACK = { minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true, recheck: 10, recheckBelow: 0.65, recheckTurns: [0.6, 1.0], recheckMargin: 0.3, gridPose: true, gridFacing: 0.1 };
+export let TRACK = { minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true, recheck: 10, recheckBelow: 0.65, recheckTurns: [0.6, 1.0], recheckMargin: 0.3, gridPose: true, gridFacing: 0.1, reacq: true, reacqEvery: 30, reacqMargin: 0.03 };
 // R and R turned by each of TRACK.turns (radians) either way about each camera axis
 const turnsOf = (R, big = false) => [R, ...[0, 1, 2].flatMap(k => (big ? [...TRACK.turns, ...TRACK.bigTurns] : TRACK.turns).flatMap(a => [a, -a].map(sg => mm(rodrigues([0, 1, 2].map(j => j === k ? sg : 0)), R))))];
 export const setTrack = o => { TRACK = { ...TRACK, ...o }; };
+// How well a pose's faces sit on the grooves in the image (js/grid.js): every face it shows (facing ≥ gridFacing) has
+// its grid looked for near where the pose draws it. err: how far the crossings had to move (cells), the faces weighted
+// by how directly they face the camera, a face whose grid is not found counting as the most (GRID.maxMove); pts: the
+// 16 grid points of each face found, with their places on the cube (for fitPoints).
+export function gridCheck(pose, rgba, w, h, cx, cy) {
+  const pts = []; let es = 0, ws = 0;
+  for (const f of FACES) {
+    const fa = facing(pose, f); if (fa < TRACK.gridFacing) continue;
+    const cs = [[-1.5, -1.5], [1.5, -1.5], [1.5, 1.5], [-1.5, 1.5]].map(([a, b]) => project(pose, facePt(f, a, b), cx, cy)); if (cs.some(q => !q)) continue;
+    const g = findGrid(rgba, w, h, cs), ok = g?.corners && (g.moved ?? 0) <= GRID.maxMove;
+    es += fa * (ok ? g.moved : GRID.maxMove); ws += fa;
+    if (!ok) continue;
+    const Hg = gridH(UNIT, g.corners); if (!Hg) continue;
+    for (const [u, v] of GRID16) { const q = hApply(Hg, [u, v]); pts.push({ X: facePt(f, 3 * u - 1.5, 3 * v - 1.5), at: [q[0] / w, q[1] / h] }); }
+  }
+  return { pts, err: ws ? es / ws : GRID.maxMove };
+}
+// an aligned result (alignFrame's) moved onto the grooves: the pose fitted to the grid points found, kept where its
+// colors still match. Returns it with its grid error (gridErr)
+function onGrooves(r, rgba, w, h, state, cx, cy) {
+  const g = gridCheck(r.pose, rgba, w, h, cx, cy);
+  if (g.pts.length < 16) return { ...r, gridErr: g.err };
+  const fp = fitPoints(g.pts, { W: w, H: h, focal: r.pose.focal, init: r.pose });
+  if (!fp?.R) return { ...r, gridErr: g.err };
+  const p2 = { R: fp.R, t: fp.t, focal: r.pose.focal }, m = alignScore(p2, r.M, state, cx, cy, { read: true });
+  if (!(m.match >= TRACK.minMatch)) return { ...r, gridErr: g.err };
+  return { ...r, ...m, pose: p2, gridErr: gridCheck(p2, rgba, w, h, cx, cy).err };
+}
 // faces in detectFaces form from an aligned pose (alignScore's faces): a face is given where it faces the camera and
 // its cells show their colors on average; its cells are the state's colors where they show, else null
 function alignedFaces(pose, faces, state, cx, cy, M, img = null) {
@@ -624,7 +652,7 @@ export function trackerOpts({ plateFrom, ...o }) {
   catch { return o; } // (frames already handed to a worker that then failed: no picture)
 }
 export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
-  let pose = null, prev = null, weak = 0, sinceTry = Infinity, sinceCheck = 0, R = refs ? [...KEYS].map(k => refs[k]) : REFS0;
+  let pose = null, prev = null, weak = 0, sinceTry = Infinity, sinceCheck = 0, sinceAcq = 0, R = refs ? [...KEYS].map(k => refs[k]) : REFS0;
   const predict = () => {
     if (!prev) return pose;
     const dR = mm(pose.R, tr3(prev.R));
@@ -640,6 +668,32 @@ export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
     get colors() { return Object.fromEntries([...KEYS].map((k, i) => [k, R[i]])); },
     reset() { pose = prev = null; weak = 0; sinceTry = Infinity; },
     step(rgba, w, h, opts = {}) { PLATE.cur = plate; try { return this.step0(rgba, w, h, opts); } finally { PLATE.cur = null; } }, // (colorMaps reads the plate while this frame is fitted)
+    // the cube found from scratch on this frame: a whole-cube fit, locked to the state by the colors, then aligned
+    acquire(rgba, w, h, state, cx, cy) {
+      let fit;
+      if (TRACK.half) { // at half size (same pose with half the focal length and center), then aligned at full size
+        const hf = halfImage(rgba, w, h), F = focal || 0.8 * Math.max(w, h);
+        fit = fitCube(hf.rgba, hf.w, hf.h, { state, focal: F / 2, center: [cx / 2, cy / 2], ...(refs ? { refs } : {}), ...(seams ? { seams } : {}) });
+        if (fit) fit.pose = { ...fit.pose, focal: F };
+      } else fit = fitCube(rgba, w, h, { state, ...(focal ? { focal } : {}), ...(center ? { center } : {}), ...(refs ? { refs } : {}), ...(seams ? { seams } : {}) });
+      let r = null;
+      const box = fit && cubeBox([fit.pose], w, h, cx, cy, 0.3);
+      if (box) {
+        let M = colorMaps(rgba, w, box, R);
+        const locks = SYM.map(G => ({ ...fit.pose, R: mm(fit.pose.R, G) }));
+        const lockOf = n => locks.map(p => ({ p, s: alignScore(p, M, state, cx, cy, { light: true }).score })).sort((a, b) => b.s - a.s).slice(0, n).map(x => x.p);
+        const Rm = measureColors(rgba, w, h, lockOf(1)[0], state, cx, cy, R); // the colors at the best lock, then lock again with them
+        M = colorMaps(rgba, w, box, Rm);
+        for (const p0 of lockOf(TRACK.locks)) { const r2 = searchPose([p0], M, state, cx, cy); if (!r || r2.match > r.match) r = r2; }
+        r = { ...r, M };
+      }
+      // no fit, or a weak one (a stickerless cube has no tile gaps for the fit to find): find it by its colors alone
+      if (ACQ.on && !(r?.match >= TRACK.lockMatch + 0.15)) {
+        const F = focal || 0.8 * Math.max(w, h), r2 = colorAcquire(rgba, w, h, state, { focal: F, center: [cx, cy], R, refs });
+        if (r2 && (!r || r2.match > r.match)) r = r2;
+      }
+      return r;
+    },
     step0(rgba, w, h, { state, moving = false, alt = [] } = {}) {
       if (!state || /\?/.test(state)) return { status: 'no-state', faces: [] };
       if (moving) { prev = null; return { status: 'move', faces: [] }; }
@@ -675,21 +729,17 @@ export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
         }
         // the pose fitted to the faces' grids found in the image (grooves and outlines; js/grid.js), thin faces
         // included: a face seen steeply still shows where its grooves are, which fixes the cube's tilt
-        if (r && r.M && TRACK.gridPose && !center) {
-          const pts = [];
-          for (const f of FACES) {
-            if (facing(r.pose, f) < TRACK.gridFacing) continue;
-            const cs = [[-1.5, -1.5], [1.5, -1.5], [1.5, 1.5], [-1.5, 1.5]].map(([a, b]) => project(r.pose, facePt(f, a, b), cx, cy)); if (cs.some(q => !q)) continue;
-            const g = findGrid(rgba, w, h, cs); if (!g?.corners) continue;
-            const Hg = gridH(UNIT, g.corners); if (!Hg) continue;
-            for (const [u, v] of GRID16) { const q = hApply(Hg, [u, v]); pts.push({ X: facePt(f, 3 * u - 1.5, 3 * v - 1.5), at: [q[0] / w, q[1] / h] }); }
-          }
-          if (pts.length >= 16) {
-            const fp = fitPoints(pts, { W: w, H: h, focal: r.pose.focal, init: r.pose });
-            if (fp?.R) {
-              const p2 = { R: fp.R, t: fp.t, focal: r.pose.focal }, m = alignScore(p2, r.M, state, cx, cy, { read: true });
-              if (m.match >= TRACK.minMatch) r = { ...r, ...m, pose: p2 }; // (its color score is usually a little lower: the grid is the better judge of where the cube is)
-            }
+        if (r && r.M && TRACK.gridPose && !center) r = onGrooves(r, rgba, w, h, state, cx, cy);
+        // a wrong tilt can follow the cube for a long time and still match its colors (one big face matches well, the
+        // thin faces it hides cost little). Right after a weak frame, and every so often, the cube is also found from
+        // scratch; the grooves decide: the new pose is kept where its faces sit clearly better on them
+        sinceAcq++;
+        if (r && r.match >= TRACK.minMatch && TRACK.reacq && r.gridErr != null && (weak > 0 || sinceAcq >= TRACK.reacqEvery)) {
+          sinceAcq = 0;
+          let a = this.acquire(rgba, w, h, state, cx, cy);
+          if (a && a.match >= TRACK.lockMatch) {
+            a = onGrooves(a, rgba, w, h, state, cx, cy);
+            if (a.gridErr != null && a.gridErr < r.gridErr - TRACK.reacqMargin && a.match >= TRACK.minMatch) r = { ...a, reacquired: true };
           }
         }
         if (r && r.match >= TRACK.minMatch) {
@@ -700,29 +750,8 @@ export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
         if (weak < TRACK.lostAfter || sinceTry < TRACK.retryEvery) return { status: 'weak', match: r?.match, faces: [] };
       } else if (sinceTry < TRACK.retryEvery) return { status: 'lost', faces: [] };
       // (re)acquire: a whole-cube fit, locked to the state by the colors, then aligned
-      sinceTry = 0;
-      let fit;
-      if (TRACK.half) { // at half size (same pose with half the focal length and center), then aligned at full size
-        const hf = halfImage(rgba, w, h), F = focal || 0.8 * Math.max(w, h);
-        fit = fitCube(hf.rgba, hf.w, hf.h, { state, focal: F / 2, center: [cx / 2, cy / 2], ...(refs ? { refs } : {}), ...(seams ? { seams } : {}) });
-        if (fit) fit.pose = { ...fit.pose, focal: F };
-      } else fit = fitCube(rgba, w, h, { state, ...(focal ? { focal } : {}), ...(center ? { center } : {}), ...(refs ? { refs } : {}), ...(seams ? { seams } : {}) });
-      let r = null;
-      const box = fit && cubeBox([fit.pose], w, h, cx, cy, 0.3);
-      if (box) {
-        let M = colorMaps(rgba, w, box, R);
-        const locks = SYM.map(G => ({ ...fit.pose, R: mm(fit.pose.R, G) }));
-        const lockOf = n => locks.map(p => ({ p, s: alignScore(p, M, state, cx, cy, { light: true }).score })).sort((a, b) => b.s - a.s).slice(0, n).map(x => x.p);
-        const Rm = measureColors(rgba, w, h, lockOf(1)[0], state, cx, cy, R); // the colors at the best lock, then lock again with them
-        M = colorMaps(rgba, w, box, Rm);
-        for (const p0 of lockOf(TRACK.locks)) { const r2 = searchPose([p0], M, state, cx, cy); if (!r || r2.match > r.match) r = r2; }
-        r = { ...r, M };
-      }
-      // no fit, or a weak one (a stickerless cube has no tile gaps for the fit to find): find it by its colors alone
-      if (ACQ.on && !(r?.match >= TRACK.lockMatch + 0.15)) {
-        const F = focal || 0.8 * Math.max(w, h), r2 = colorAcquire(rgba, w, h, state, { focal: F, center: [cx, cy], R, refs });
-        if (r2 && (!r || r2.match > r.match)) r = r2;
-      }
+      sinceTry = 0; sinceAcq = 0;
+      const r = this.acquire(rgba, w, h, state, cx, cy);
       if (!r || r.match < TRACK.lockMatch) return { status: pose ? 'weak' : 'lost', match: r?.match, faces: [] };
       pose = r.pose; prev = null; weak = 0;
       return { status: 'acquired', score: r.score, match: r.match, faces: accept(r, rgba, w, h, state, cx, cy) };
