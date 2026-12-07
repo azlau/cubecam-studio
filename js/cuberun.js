@@ -110,7 +110,7 @@ export function smoothPoses(path, h = 4) {
   return out;
 }
 
-// Labels from color tracking (js/cubefit.js cubeTracker run over frames, as B and the cube tracking test run it):
+// Labels from color tracking (js/cubefit.js cubeTracker run over frames, as B and Preview tracking run it):
 // path [{ f, pose: { R, t, focal } (video px), faces: { face: corners (normalized, the face's own order) } }] →
 // stretches where the cube was followed (split where it was not for more than `gap` frames), each with the keyframes the
 // annotator adds: the fewest whose 3D interpolation stays within tol px of the tracked poses, plus where a face comes

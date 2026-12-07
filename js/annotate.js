@@ -56,7 +56,6 @@ export async function openAnnotator({ id, dir }) {
     cur: 0, sel: null, mode: 'select', pending: [], mouse: null, undo: [], redo: [], view: { z: 1, tx: 0, ty: 0 }, ksel: null, tlv: { z: 1, v0: 0 }, hoverHandle: false, paint: 'W', tab: A?.tab || 'faces', dirty: false,
   };
   try { A.ref = await store.readJSON(await dir.getDirectoryHandle('reference'), 'moves.json'); } catch { A.ref = null; }
-  try { A.cubeTestRep = JSON.parse(localStorage.getItem(cubeTestKey(A)) || 'null'); } catch { A.cubeTestRep = null; } // the last cube tracking test here
   A.time = { active_s: +labels?.annotation_time?.active_s || 0, by: { ...(labels?.annotation_time?.by || {}) } }; A.timeSaved = A.time.active_s;
   video.src = A.url;
   await new Promise((res, rej) => { video.onloadedmetadata = res; video.onerror = () => rej(new Error('This browser cannot play the video file.')); });
@@ -75,7 +74,7 @@ export async function openAnnotator({ id, dir }) {
   video.requestVideoFrameCallback(onVideoFrame);
   seek(0);
   updateTimer(); $('#annTimer').onclick = () => setTab('details');
-  window.__ann = A; window.__evidence = evidenceAt; window.__calibrate = calibrateColors; window.__colorModel = () => calibrated() ? cmodel() : null; window.__stateAt = f => stateAt(f); window.__stickers = stickersHere; window.__quadTiles = () => quadTiles(A.L.W, A.L.H); window.__trackAt = trackAt; window.__posePreds = posePreds; window.__twists = () => A.labels.tracks.flatMap(t => twists(t.keyframes).map(f => t.face + f)); // for automated tests
+  window.__ann = A; window.__evidence = evidenceAt; window.__calibrate = calibrateColors; window.__colorModel = () => calibrated() ? cmodel() : null; window.__stateAt = f => stateAt(f); window.__stickers = stickersHere; window.__quadTiles = () => quadTiles(A.L.W, A.L.H); window.__trackAt = trackAt; window.__posePreds = posePreds; window.__tlGeo = () => tlGeo; window.__twists = () => A.labels.tracks.flatMap(t => twists(t.keyframes).map(f => t.face + f)); // for automated tests
 }
 
 export async function closeAnnotator() {
@@ -503,8 +502,6 @@ function poseExport(a) {
   return { model: 'rigid cube, edge 1, centered; x right, y up, z front (cube.js)', camera: { model: 'pinhole, principal point at the image center, x right, y down, z forward', width: W, height: H, focal_px: rf ? Math.round(rf.focal * 10) / 10 : null, focal_frames: rf?.n || 0 },
     interpolation: poseInterp ? 'pose' : 'linear', frames };
 }
-// the last cube tracking test of a recording (or demo), kept in this browser so Last result and Download report survive a reload
-const cubeTestKey = a => 'cubecam.cubeTest.' + (a.meta.demo ? 'demo.' + a.meta.demo : a.id);
 const DEMO_LABELS = 'cubecam.demoLabels.'; // labels on a demo, kept in this browser (see js/app.js)
 const saveNow = debounce(async () => {
   if (!A?.dirty) return;
@@ -527,7 +524,7 @@ function updateUndo() {
   $('#annUndo').disabled = !u; $('#annUndo').title = u ? `Undo: ${u.label} (${m}Z)` : 'Nothing to undo';
   $('#annRedo').disabled = !r; $('#annRedo').title = r ? `Redo: ${r.label} (${m}Shift+Z)` : 'Nothing to redo';
 }
-function changed(side = true) { A.ver = (A.ver || 0) + 1; A.dirty = true; setSave('busy', 'Unsaved'); saveNow(); requestRender(); drawTimeline(); renderTestBar(); if (side) renderSide(); }
+function changed(side = true) { A.ver = (A.ver || 0) + 1; A.dirty = true; setSave('busy', 'Unsaved'); saveNow(); requestRender(); drawTimeline(); if (side) renderSide(); }
 function undo(redo) {
   if (!A || drag || A.trk) return;
   const from = redo ? A.redo : A.undo, to = redo ? A.undo : A.redo;
@@ -823,9 +820,9 @@ function drawEvidence() {
 function colorSection() {
   const m = A.labels.color_model, nk = new Set(A.labels.tracks.flatMap(t => t.keyframes.filter(k => !k.gap && k.reviewed !== false).map(k => k.f))).size;
   const text = calibrating ? `Reading frame ${calibrating.done} of ${calibrating.n}…`
-    : m ? `Calibrated on ${m.n} stickers from ${m.keyframes} frame${m.keyframes === 1 ? '' : 's'}${m.updated ? ` (${fmtDate(m.updated)})` : ''}. The color check, C, face suggestions and detection use this recording's own colors, with the light on each face allowed for.`
-    : `Using typical webcam colors. Calibrate to learn this recording's colors from the ${nk || 'labeled'} keyframe${nk === 1 ? '' : 's'} (the cube state says which color each sticker is); more labeled faces in different light give better colors.`;
-  return `<div class="sec" id="colorSec"><h3>Colors <span class="mut sm">${m ? 'calibrated' : 'not calibrated'}</span></h3>
+    : m ? `Calibrated on ${m.n} stickers from ${m.keyframes} frame${m.keyframes === 1 ? '' : 's'}${m.updated ? ` (${fmtDate(m.updated)})` : ''}: the color check, C and detection use this recording's colors.`
+    : `Typical webcam colors. Calibrate learns this recording's colors from your ${nk || ''} keyframe${nk === 1 ? '' : 's'}.`;
+  return `<div class="sec" id="colorSec" title="The cube state says which color each sticker is, so labeled faces teach the app this recording's colors; more labeled faces in different light give better colors"><h3>Colors <span class="mut sm">${m ? 'calibrated' : 'not calibrated'}</span></h3>
     <p class="mut sm" style="margin:0 0 8px" id="colorStatus">${esc(text)}</p>
     <div class="det-row"><button class="btn sm" data-act="calibrate" ${calibrating || !nk ? 'disabled' : ''}>${m ? 'Recalibrate' : 'Calibrate colors'}</button>
     <label class="switch" title="A dot on every sticker the labels or the 3D pose show, in the color it most likely is (E)"><input type="checkbox" data-act="evidence" ${evOn ? 'checked' : ''}><span></span>Evidence <kbd>E</kbd></label></div></div>`;
@@ -1063,7 +1060,6 @@ function render() {
   const np = props()?.length || 0;
   mp.hidden = A.mode !== 'new' && !np;
   mp.classList.remove('bottom');
-  renderInfoBar(pvOn);
   if (A.cube && !A.trk) { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `Fit cube · drag a corner square onto the real corner, or inside the cube to move it · frame ${A.cur} · M or Esc ends`; }
   if (A.trk?.kind === 'cube') { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `${A.trk.preview ? 'Preview: tracking' : 'Tracking'} the cube ${A.trk.pass ? 'back again (to check)' : A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur} · ${Math.max(0, A.trk.path.length - 1)} frames · ${A.trk.path.at(-1)?.faces?.join(', ') || ''} · Esc stops (keeps what was tracked)`; }
   else if (A.trk) { mp.hidden = false; mp.classList.remove('bottom'); mp.textContent = `Tracking ${FACE_NAMES[A.trk.t.face]} face ${A.trk.dir > 0 ? 'forward' : 'backward'} · frame ${A.cur} · ${Math.max(0, A.trk.path.length - 1)} frames · Esc stops`; }
@@ -1073,6 +1069,7 @@ function render() {
     if (mp.dataset.html !== html) { mp.innerHTML = html; mp.dataset.html = html; }
   }
   if (!np || A.mode === 'new' || A.trk || A.cube) delete mp.dataset.html;
+  renderInfoBar(pvOn); $('#ibMain').hidden = !mp.hidden; // (a mode's message takes the bar's place)
   draw3D();
 }
 // Magnifier: shows the video around the corner being placed or dragged, drawn from the full-resolution frame.
@@ -1545,7 +1542,7 @@ async function runCube(dir) {
 // cubeTracker: a whole-cube fit locked to the cube state, then followed frame to frame, found again where it is lost)
 // from this frame to the next cube keyframe or the end, at about 30 frames per second, skipping frames during moves.
 // Stretches where the cube was followed get keyframes as after B; between them the faces get a gap (not interpolated).
-// The tracking itself, shared with the cube tracking test: frames f0 → end, plus the frames in `force`. Resolves with
+// The tracking itself, shared by B and Preview tracking: frames f0 → end, plus the frames in `force`. Resolves with
 // { path: [{ f, pose, faces }] (in tracking order, video-pixel poses where the cube was followed; faces: refined outlines), labels (trackedLabels), reason }.
 // The color cube tracker in a worker (js/cubeworker.js), or on the page where workers cannot load modules; step()
 // resolves with { r: { status, faces }, pose }. The frame's pixels are handed over to the worker (not copied).
@@ -1704,12 +1701,15 @@ function previewVsMine(f = A.cur) {
 function previewSection() {
   const pv = A.preview, st = !/\?/.test(stateAt(A.cur));
   if (!pv) return `<div class="sec" id="previewSec"><h3>Preview tracking</h3>
-    <p class="mut sm" style="margin:0 0 8px">Runs Track cube by colors over the whole video and shows the result on its own, without changing your labels: step or play through it, compare it with your faces, then apply it or discard it.${st ? '' : ' Needs the cube state (and its moves).'}</p>
+    <p class="mut sm" style="margin:0 0 8px">Tracks the cube by its colors over the whole video and shows the result next to your labels, without changing them, with its error against the faces you labeled.${st ? '' : ' Needs the cube state (and its moves).'}</p>
     <div class="det-row"><button class="btn sm" data-act="preview" ${st ? '' : 'disabled'} title="Track the cube by its colors over the whole video, as a preview (W)">Preview tracking <kbd>W</kbd></button></div></div>`;
   const lab = pv.labels, n = lab.keyframes ?? lab.segments.reduce((m, sg) => m + sg.keys.length, 0);
   return `<div class="sec" id="previewSec"><h3>Preview tracking <label class="switch" style="float:right" title="Show the preview (W)"><input type="checkbox" data-act="previewShow" ${pv.show ? 'checked' : ''}><span></span>Show</label></h3>
-    <p class="sm" style="margin:0 0 6px">Followed on <b>${pv.followed}</b> of ${A.frames.length} frames in ${lab.stretches.length} stretch${lab.stretches.length === 1 ? '' : 'es'} (green on the timeline).${pv.reason === 'stopped' ? ' Stopped early.' : ''} Made ${fmtDate(pv.created)}, kept in this browser.${pv.tv !== TRACKER_VERSION ? ' <b class="ib-warn">Made by an older version of the tracker: Run again to see the current one.</b>' : ''} Keep labeling as usual: the bar under the video compares it with your faces and steps to the frames where it is lost or off. Applying it adds ${n} keyframes.</p>
-    <div class="det-row" style="margin-top:6px"><button class="btn sm" data-act="previewApply" title="Add the preview as unreviewed keyframes, as B does (existing keyframes stay; Ctrl+Z removes them)">Apply to labels</button><button class="btn sm" data-act="preview" title="Run the preview again (W runs it when there is none)">Run again</button><button class="btn sm" data-act="previewDiscard" title="Drop the preview (your labels are not changed)">Discard</button></div></div>`;
+    <p class="sm" style="margin:0 0 6px">Followed on <b>${pv.followed}</b> of ${A.frames.length} frames in ${lab.stretches.length} stretch${lab.stretches.length === 1 ? '' : 'es'} (green on the timeline).${pv.reason === 'stopped' ? ' Stopped early.' : ''} Made ${fmtDate(pv.created)}, kept in this browser.${pv.tv !== TRACKER_VERSION ? ' <b class="ib-warn">Made by an older version of the tracker: Run again to see the current one.</b>' : ''}</p>
+    ${(() => { const r = previewReport(), s = r?.summary; if (!s?.truth_faces) return '<p class="mut sm" style="margin:0 0 6px">Label faces by hand (J suggests where) to see its error against them here.</p>';
+      const pct = x => x == null ? '–' : Math.round(x * 100) + '%', st = v => v == null ? '–' : v.toFixed(2);
+      return `<p class="sm" id="pvSummary" style="margin:0 0 6px">Against your <b>${s.truth_faces}</b> labeled face${s.truth_faces === 1 ? '' : 's'}: shown on <b>${pct(s.found_share)}</b>, error median <b>${st(s.median_st)}</b> sticker, 90% within ${st(s.p90_st)}, readable (within half a sticker) <b>${pct(s.readable)}</b>. <button class="btn sm" data-act="previewReport" title="Each face, its error, and a report to download (numbers only, no images)">Details</button></p>`; })()}
+    <div class="det-row" style="margin-top:6px"><button class="btn sm" data-act="previewApply" title="Add the preview as ${n} unreviewed keyframes, as B does (existing keyframes stay; Ctrl+Z removes them)">Apply to labels</button><button class="btn sm" data-act="preview" title="Run the preview again (W runs it when there is none)">Run again</button><button class="btn sm" data-act="previewDiscard" title="Drop the preview (your labels are not changed)">Discard</button></div></div>`;
 }
 // The frames that get keyframes in one tracked stretch (sorted by frame): where the 3D interpolation needs them to stay
 // within CUBE_TOL px of the tracked poses, and where a face comes into or leaves view
@@ -1819,70 +1819,15 @@ function showBench() {
   if (!d.open) d.showModal();
 }
 
-/* ================= cube tracking test ================= */
-// Measures B's color tracking against faces labeled by hand. Suggested test frames (labels.test_frames) are spread over
-// the video, off the moves; any face labeled by hand (or a tool's proposal a person corrected) counts as truth. The test
-// runs the color tracking over the whole video on its own (labels are not changed and not used), turns the tracked
-// poses into keyframes the way B does, and compares the outline B's labels would show on each truth frame (3D
-// interpolation between those keyframes) with the hand-labeled one; also the tracker's own pose on that frame.
+/* ================= the preview against your labels ================= */
+// The preview (W) is the color tracker run over the whole video, turned into keyframes as B would add them: on every face
+// labeled by hand (or a tool's proposal a person corrected) it is compared with the outline B's labels would show there.
 // The report holds numbers only (corner positions and errors), no images, so it can be sent without the video.
-const CUBE_TEST_FORMAT = 'cubecam-cube-tracking-test', TEST_FRAMES = 24;
+const CUBE_TEST_FORMAT = 'cubecam-cube-tracking-test';
 const truthAt = f => A.labels.tracks.flatMap(t => t.keyframes.filter(k => k.f === f && isTruth(k)).map(k => ({ t, k })));
 const truthKeys = () => A.labels.tracks.flatMap(t => t.keyframes.filter(isTruth).map(k => ({ t, k }))).sort((x, y) => x.k.f - y.k.f);
-function cubeTestSection() {
-  const tf = A.labels.test_frames || [], done = tf.filter(f => truthAt(f).length).length, nTruth = truthKeys().length;
-  return `<div class="sec" id="cubeTestSec"><h3>Cube tracking test</h3>
-    <p class="mut sm" style="margin:0 0 8px">Measures Track cube by colors (B) against faces you label by hand. Label every face you can see at least half of on the frames below (N, then its 4 corners), then press Test. Where a layer is turning, label only the faces not cut by the turn, or skip the frame. The bar under the video steps through the test frames (J: the next one to label), whatever tab is open. Your labels are not changed. Needs the cube state and its moves.</p>
-    ${tf.length ? `<p class="sm" style="margin:0 0 6px">${done} of ${tf.length} test frames labeled${nTruth ? ` · ${nTruth} hand-labeled face${nTruth === 1 ? '' : 's'} in all` : ''}</p>
-      <div class="chips tf-chips">${tf.map(f => `<button class="chip" data-tf="${f}" aria-pressed="${truthAt(f).length > 0}" title="Frame ${f}${truthAt(f).length ? ': ' + truthAt(f).map(x => FACE_NAMES[x.t.face]).join(', ') : ': not labeled yet'}">${f}</button>`).join('')}</div>` : ''}
-    <div class="row"><button class="btn sm" data-act="testFrames">${tf.length ? 'Suggest again' : 'Suggest frames to label'}</button>${tf.length ? '<button class="btn sm" data-act="testNext">Next to label</button>' : ''}<button class="btn sm primary" data-act="cubeTest" ${nTruth ? '' : 'disabled'}>Test cube tracking</button>${A.cubeTestRep ? '<button class="btn sm" data-act="cubeTestShow">Last result</button>' : ''}</div></div>`;
-}
-function suggestTestFrames() {
-  const n = A.frames.length, inMove = f => A.labels.moves.some(m => f >= m.f0 - 2 && f <= m.f1 + 2), out = new Set();
-  for (let i = 0; i < TEST_FRAMES; i++) {
-    const c = Math.round((i + 0.5) * n / TEST_FRAMES);
-    for (let d = 0; d < n / TEST_FRAMES / 2; d++) { const f = [c + d, c - d].find(x => x >= 0 && x < n && !inMove(x)); if (f != null) { out.add(f); break; } }
-  }
-  snap('Suggest test frames'); A.labels.test_frames = [...out].sort((x, y) => x - y); changed();
-  toast(`${out.size} frames to label, spread over the video and off the moves. The bar under the video steps through them; J goes to the next one not labeled yet.`, 'ok');
-}
-// The test frames bar under the video (whatever side tab is open): progress, this frame, previous / next test frame,
-// next to label (J) and the test itself
-function renderTestBar() {
-  const el = $('#testBar'), tf = A?.labels.test_frames || [];
-  if (!tf.length) { if (!el.hidden) el.hidden = true; return; }
-  const done = tf.filter(f => truthAt(f).length).length, i = tf.indexOf(A.cur), here = i >= 0 ? truthAt(A.cur) : null;
-  const html = `<span>Test frames: <b>${done} of ${tf.length}</b> labeled</span>
-    ${i >= 0 ? `<span class="tb-at ${here.length ? 'tb-done' : ''}">· Test frame ${i + 1}: ${here.length ? `${here.map(x => FACE_NAMES[x.t.face]).join(', ')} labeled` : 'label every face you can see (N)'}</span>` : ''}
-    <div class="spacer"></div>
-    <button class="icon-btn" data-tb="prev" title="Previous test frame"><svg><use href="#i-prev"/></svg></button>
-    <button class="icon-btn" data-tb="next" title="Next test frame"><svg><use href="#i-next"/></svg></button>
-    ${i >= 0 && !here.length ? '<button class="btn sm" data-tb="skip" title="Leave this frame out of the test (a layer is turning, or the cube is hidden or blurred)">Skip this frame</button>' : ''}
-    ${A.suggested?.f === A.cur && !here?.length && i < 0 ? '<button class="btn sm" data-tb="skipSg" title="Do not suggest this frame again">Skip</button>' : ''}
-    <button class="btn sm" data-tb="todo" title="${done < tf.length ? 'Next test frame not labeled yet' : 'The frame where a label helps the tracker most'} (J)">Next to label <kbd>J</kbd></button>
-    <button class="btn sm ${done === tf.length ? 'primary' : ''}" data-tb="test" ${truthKeys().length ? '' : 'disabled'}>Test cube tracking</button>`;
-  if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
-  el.hidden = false;
-}
-$('#testBar').addEventListener('click', e => {
-  const b = e.target.closest('[data-tb]'); if (!b || !A) return;
-  const tf = A.labels.test_frames || [], a = b.dataset.tb;
-  if (a === 'prev' || a === 'next') { const f = a === 'next' ? tf.find(x => x > A.cur) : tf.filter(x => x < A.cur).at(-1); if (f != null) { video.pause(); seek(f); } }
-  if (a === 'todo') nextToLabel();
-  if (a === 'skipSg') skipSuggested();
-  if (a === 'skip') { const f = A.cur; snap(`Skip test frame ${f}`); A.labels.test_frames = tf.filter(x => x !== f); changed(); toast(`Frame ${f} left out of the test (Ctrl+Z brings it back).`); nextTestFrame(); }
-  if (a === 'test') runCubeTest();
-});
-function nextTestFrame() {
-  const tf = A.labels.test_frames || [], f = tf.find(x => x > A.cur && !truthAt(x).length) ?? tf.find(x => !truthAt(x).length);
-  if (f == null) return nextToLabel();
-  video.pause(); seek(f);
-}
-// J / Next frame to label: the test frames not labeled yet first (an even spread, chosen without looking at the
-// tracker, so the test's numbers stay fair), then the frame where a label teaches the tracker most (suggestFrame).
+// J / Next to label: the frame where a label teaches the tracker most (suggestFrame).
 function nextToLabel() {
-  const tf = A.labels.test_frames || [];
-  if (tf.some(x => !truthAt(x).length)) return nextTestFrame();
   const sg = suggestFrame();
   if (!sg) return toast('No frame to suggest: every frame off the moves is labeled or skipped.');
   A.suggested = sg; video.pause(); seek(sg.f); renderSide();
@@ -1935,77 +1880,59 @@ function outlineErr(pred, truth, W, H) {
 const quadSize = (q, W, H) => { let a = 0; for (let i = 0; i < 4; i++) { const p = q[i], r = q[(i + 1) % 4]; a += p[0] * W * r[1] * H - r[0] * W * p[1] * H; } return Math.sqrt(Math.abs(a) / 2); };
 const median = xs => { if (!xs.length) return null; const v = xs.slice().sort((x, y) => x - y), m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
 const quantile = (xs, q) => { if (!xs.length) return null; const v = xs.slice().sort((x, y) => x - y); return v[Math.min(v.length - 1, Math.floor(q * v.length))]; };
-async function runCubeTest() {
-  if (!A || A.trk || A.bench) return;
-  const truth = truthKeys();
-  if (!truth.length) return toast('Label some faces by hand first (the suggested test frames are a good start).');
-  if (/\?/.test(A.labels.cube.state)) return toast('The test needs the cube state: enter the start state (and its moves) in the Cube state tab.');
-  video.pause(); if (A.mode === 'new') cancelNew();
-  const d = $('#dlg'), a = A, b = A.bench = { stop: false }, n = A.frames.length, { W, H } = vidSize(A), t0 = performance.now();
-  d.className = ''; d.innerHTML = `<form method="dialog"><h3>Testing cube tracking…</h3><p class="mut sm" id="ctProg">Starting…</p><progress id="ctBar" max="1" value="0" style="width:100%"></progress>
-    <p class="mut sm">Runs the color tracking over the whole video, like B from the first frame, without changing your labels.</p>
-    <div class="dlg-actions"><button class="btn" value="cancel">Stop</button></div></form>`;
-  d.onclose = () => { b.stop = true; }; d.showModal();
-  try {
-    const frames = new Set(truth.map(x => x.k.f)); let processed = 0, last = 0;
-    const res = await colorTrack(a, { f0: 0, end: n - 1, force: frames, stop: () => b.stop || A !== a, onFrame: async (fr, _p, pass) => {
-      fr.bmp.close(); processed++;
-      if (performance.now() - last > 200 && $('#ctProg')) { $('#ctProg').textContent = pass ? `Back again (to check): frame ${fr.i}` : `Frame ${fr.i} of ${n - 1}`; $('#ctBar').value = pass ? 0.5 + 0.5 * (1 - fr.i / (n - 1)) : 0.5 * fr.i / (n - 1); await yieldNow(); last = performance.now(); }
-    } });
-    if (A !== a) return;
-    if (res.reason === 'stopped') { d.onclose = null; d.close(); return toast('Stopped: no result.'); }
-    // B's labels on every frame of its stretches: on a keyframe the face outlines B adds (refined in the image), between
-    // keyframes 3D interpolation of the cube pose
-    const lab = res.labels, raw = new Map(res.path.map(p => [p.f, p]));
-    const moving = f => a.labels.moves.some(m => m.f0 <= f && f < m.f1), r1 = v => v == null ? null : Math.round(v * 10) / 10, r3 = v => v == null ? null : Math.round(v * 1000) / 1000;
-    const px = c => c.map(([x, y]) => [x * W, y * H]);
-    const outline = (pose, faces, face) => { // normalized corners of `face`: the refined outline if given, else the pose's
-      if (faces?.[face]) return faces[face];
-      return pose ? predictFaces({ ...pose, W, H }, { minFacing: 0.15 }).find(x => x.face === face)?.corners || null : null;
-    };
-    const rows = truth.map(({ t, k }) => {
-      const T = px(k.corners), sq = squash(T), steep = sq < STEEP, p = lab.poseAt(k.f);
-      const q = p ? lab.facesAt(k.f)?.[t.face] || null : null, rp = raw.get(k.f), rq = rp ? outline(rp.pose, rp.faces, t.face) : null;
-      const faces = p ? predictFaces({ ...p, W, H }, { minFacing: 0.15 }) : [], c = centroid(k.corners), other = !q && faces.find(x => inPoly(c, x.corners));
-      const status = q ? 'found' : other ? 'wrong face' : !p ? (moving(k.f) ? 'during a move' : 'cube not followed') : 'face not shown';
-      const e = q && outlineError(px(q), T), re = rq && outlineError(px(rq), T);
-      return { f: k.f, face: t.face, status, err_st: e ? r3(e.st) : null, err_px: e ? r1(e.px) : null, raw_err_st: re ? r3(re.st) : null, raw_err_px: re ? r1(re.px) : null,
-        face_px: r1(quadSize(k.corners, W, H)), squash: Math.round(sq * 100) / 100, steep, ...(other ? { shown_as: other.face } : {}), truth: T.map(v => v.map(r1)), pred: q ? px(q).map(v => v.map(r1)) : null, pred_n: q };
-    });
-    const acc = rows.filter(r => !r.steep), found = rows.filter(r => r.status === 'found'), accF = acc.filter(r => r.status === 'found');
-    const est = accF.map(r => r.err_st), rawSt = acc.filter(r => r.raw_err_st != null).map(r => r.raw_err_st);
-    const by = {}; for (const r of rows) by[r.status] = (by[r.status] || 0) + 1;
-    const wob = labelWobble(lab, W, H);
-    a.cubeTestRep = {
-      format: CUBE_TEST_FORMAT, version: 2, created: new Date().toISOString(), app_version: APP_VERSION,
-      recording: { frames: n, width: W, height: H, fps: a.meta.video?.fps_nominal || null, source: a.meta.source ? { kind: a.meta.source.kind, dataset: a.meta.source.dataset || null, capture_id: a.meta.source.capture_id || null } : null, demo: a.meta.demo || null, moves: a.labels.moves.length },
-      timing: { s: Math.round((performance.now() - t0) / 100) / 10, frames_processed: processed },
-      tracking: { stretches: lab.stretches, frames_followed: res.path.length, keyframes: lab.keyframes },
-      summary: { truth_faces: rows.length, truth_frames: new Set(rows.map(r => r.f)).size, steep_faces: rows.length - acc.length, found: found.length, ...Object.fromEntries(Object.entries(by).map(([k, v]) => [k.replace(/ /g, '_'), v])),
-        found_share: r3(found.length / (rows.length || 1)), median_st: r3(median(est)), p90_st: r3(quantile(est, 0.9)),
-        readable: r3(accF.filter(r => r.err_st <= 0.5).length / (acc.length || 1)), within_0_3_st: r3(accF.filter(r => r.err_st <= 0.3).length / (acc.length || 1)),
-        median_px: accF.length ? r1(median(accF.map(r => r.err_px))) : null, tracker_median_st: r3(median(rawSt)), tracker_faces: rawSt.length,
-        wobble_st: r3(median(wob)), wobble_p90_st: r3(quantile(wob, 0.9)) },
-      rows: rows.map(({ pred_n, ...r }) => r), _pred: rows.map(r => r.pred_n),
-    };
-    try { localStorage.setItem(cubeTestKey(a), JSON.stringify(a.cubeTestRep)); } catch { /* storage full or off */ }
-    d.onclose = null; showCubeTest(); renderSide();
-  } catch (e) { d.onclose = null; d.close(); toast('Cube tracking test failed: ' + e.message, 'error'); }
-  finally { if (A === a) a.bench = null; }
+function previewReport() {
+  const pv = A?.preview; if (!pv) return null;
+  if (pv.rep && pv.repVer === A.ver) return pv.rep;
+  const truth = truthKeys(), n = A.frames.length, { W, H } = vidSize(A);
+  // B's labels on every frame of its stretches: on a keyframe the face outlines B adds (refined in the image), between
+  // keyframes 3D interpolation of the cube pose
+  const lab = pv.labels, raw = new Map(pv.path.map(p => [p.f, p]));
+  const moving = f => A.labels.moves.some(m => m.f0 <= f && f < m.f1), r1 = v => v == null ? null : Math.round(v * 10) / 10, r3 = v => v == null ? null : Math.round(v * 1000) / 1000;
+  const px = c => c.map(([x, y]) => [x * W, y * H]);
+  const outline = (pose, faces, face) => { // normalized corners of `face`: the refined outline if given, else the pose's
+    if (faces?.[face]) return faces[face];
+    return pose ? predictFaces({ ...pose, W, H }, { minFacing: 0.15 }).find(x => x.face === face)?.corners || null : null;
+  };
+  const rows = truth.map(({ t, k }) => {
+    const T = px(k.corners), sq = squash(T), steep = sq < STEEP, p = lab.poseAt(k.f);
+    const q = p ? lab.facesAt(k.f)?.[t.face] || null : null, rp = raw.get(k.f), rq = rp ? outline(rp.pose, rp.faces, t.face) : null;
+    const faces = p ? predictFaces({ ...p, W, H }, { minFacing: 0.15 }) : [], c = centroid(k.corners), other = !q && faces.find(x => inPoly(c, x.corners));
+    const status = q ? 'found' : other ? 'wrong face' : !p ? (moving(k.f) ? 'during a move' : 'cube not followed') : 'face not shown';
+    const e = q && outlineError(px(q), T), re = rq && outlineError(px(rq), T);
+    return { f: k.f, face: t.face, status, err_st: e ? r3(e.st) : null, err_px: e ? r1(e.px) : null, raw_err_st: re ? r3(re.st) : null, raw_err_px: re ? r1(re.px) : null,
+      face_px: r1(quadSize(k.corners, W, H)), squash: Math.round(sq * 100) / 100, steep, ...(other ? { shown_as: other.face } : {}), truth: T.map(v => v.map(r1)), pred: q ? px(q).map(v => v.map(r1)) : null, pred_n: q };
+  });
+  const acc = rows.filter(r => !r.steep), found = rows.filter(r => r.status === 'found'), accF = acc.filter(r => r.status === 'found');
+  const est = accF.map(r => r.err_st), rawSt = acc.filter(r => r.raw_err_st != null).map(r => r.raw_err_st);
+  const by = {}; for (const r of rows) by[r.status] = (by[r.status] || 0) + 1;
+  const wob = labelWobble(lab, W, H);
+  pv.rep = {
+    format: CUBE_TEST_FORMAT, version: 2, created: new Date().toISOString(), app_version: APP_VERSION,
+    recording: { frames: n, width: W, height: H, fps: A.meta.video?.fps_nominal || null, source: A.meta.source ? { kind: A.meta.source.kind, dataset: A.meta.source.dataset || null, capture_id: A.meta.source.capture_id || null } : null, demo: A.meta.demo || null, moves: A.labels.moves.length },
+    tracking: { stretches: lab.stretches, frames_followed: pv.path.length, keyframes: lab.keyframes },
+    summary: { truth_faces: rows.length, truth_frames: new Set(rows.map(r => r.f)).size, steep_faces: rows.length - acc.length, found: found.length, ...Object.fromEntries(Object.entries(by).map(([k, v]) => [k.replace(/ /g, '_'), v])),
+      found_share: r3(found.length / (rows.length || 1)), median_st: r3(median(est)), p90_st: r3(quantile(est, 0.9)),
+      readable: r3(accF.filter(r => r.err_st <= 0.5).length / (acc.length || 1)), within_0_3_st: r3(accF.filter(r => r.err_st <= 0.3).length / (acc.length || 1)),
+      median_px: accF.length ? r1(median(accF.map(r => r.err_px))) : null, tracker_median_st: r3(median(rawSt)), tracker_faces: rawSt.length,
+      wobble_st: r3(median(wob)), wobble_p90_st: r3(quantile(wob, 0.9)) },
+    rows: rows.map(({ pred_n, ...r }) => r), _pred: rows.map(r => r.pred_n),
+  };
+  pv.repVer = A.ver; pv.rep.created = new Date(pv.created).toISOString();
+  return pv.rep;
 }
 function showCubeTest() {
-  const rep = A?.cubeTestRep; if (!rep) return;
+  const rep = previewReport(); if (!rep) return;
   const s = rep.summary, d = $('#dlg'), pct = x => x == null ? '–' : Math.round(x * 100) + '%', stk = v => v == null ? '–' : `${v.toFixed(2)} st`;
   const st = r => r.status === 'found' ? `${stk(r.err_st)} (${r.err_px} px)` : r.status + (r.shown_as ? ` (${FACE_NAMES[r.shown_as]})` : '');
   const ok = (v, t) => v != null && v <= t ? 'ct-ok' : 'ct-bad';
   d.className = 'wide';
-  d.innerHTML = `<form method="dialog" class="bench"><h3>Cube tracking test</h3>
-    <p class="sm">${s.truth_faces} faces labeled by hand on ${s.truth_frames} frames. B's labels show <b>${s.found}</b> of them (<b>${pct(s.found_share)}</b>; target 95%).
+  d.innerHTML = `<form method="dialog" class="bench"><h3>The preview against your labels</h3>
+    <p class="sm">${s.truth_faces} faces labeled by hand on ${s.truth_frames} frames. The preview shows <b>${s.found}</b> of them (<b>${pct(s.found_share)}</b>; target 95%).
       Errors are in <b>stickers</b> on your labeled face (a face is 3 stickers wide), on the ${s.truth_faces - s.steep_faces} faces not seen at a steep angle:
       median <b class="${ok(s.median_st, 0.15)}">${stk(s.median_st)}</b> (target 0.15), 90% <b class="${ok(s.p90_st, 0.3)}">${stk(s.p90_st)}</b> (target 0.3).
       Readable (within half a sticker, so colors are read from the right sticker): <b>${pct(s.readable)}</b>; within 0.3 sticker: ${pct(s.within_0_3_st)}.</p>
-    <p class="sm">Not shown: ${['wrong_face', 'cube_not_followed', 'during_a_move', 'face_not_shown'].filter(k => s[k]).map(k => `${k.replace(/_/g, ' ')} ${s[k]}`).join(', ') || 'none'}. The tracker on the frames it followed: median ${stk(s.tracker_median_st)} (${s.tracker_faces} faces). Followed on ${rep.tracking.frames_followed} frames in ${rep.tracking.stretches.length} stretch${rep.tracking.stretches.length === 1 ? '' : 'es'}, ${rep.tracking.keyframes} keyframes, ${rep.timing.s} s.${s.wobble_st != null ? ` Wobble (how much an outline's corners jitter from one frame to the next): median ${stk(s.wobble_st)}, 90% ${stk(s.wobble_p90_st)}.` : ''}</p>
-    <table class="bench-t"><thead><tr><th>Frame</th><th>Face</th><th>B's label</th><th>Tracker</th><th></th></tr></thead><tbody>
+    <p class="sm">Not shown: ${['wrong_face', 'cube_not_followed', 'during_a_move', 'face_not_shown'].filter(k => s[k]).map(k => `${k.replace(/_/g, ' ')} ${s[k]}`).join(', ') || 'none'}. The tracker on the frames it followed: median ${stk(s.tracker_median_st)} (${s.tracker_faces} faces). Followed on ${rep.tracking.frames_followed} frames in ${rep.tracking.stretches.length} stretch${rep.tracking.stretches.length === 1 ? '' : 'es'}, ${rep.tracking.keyframes} keyframes.${s.wobble_st != null ? ` Wobble (how much an outline's corners jitter from one frame to the next): median ${stk(s.wobble_st)}, 90% ${stk(s.wobble_p90_st)}.` : ''}</p>
+    <table class="bench-t"><thead><tr><th>Frame</th><th>Face</th><th>Preview</th><th>Tracker</th><th></th></tr></thead><tbody>
       ${rep.rows.map((r, i) => `<tr${r.steep ? ' class="mut" title="Seen at a steep angle: counts for found, not for accuracy"' : ''}><td>${r.f}</td><td>${FACE_NAMES[r.face]}${r.steep ? ' (steep)' : ''}</td><td>${esc(st(r))}</td><td>${stk(r.raw_err_st)}</td><td><button class="btn sm" data-ct="${i}">Show</button></td></tr>`).join('')}</tbody></table>
     <div class="dlg-actions"><button class="btn" id="ctDl" value="">Download report</button><button class="btn primary" value="ok">Close</button></div></form>`;
   $('#ctDl').onclick = e => {
@@ -2015,7 +1942,7 @@ function showCubeTest() {
   d.querySelectorAll('[data-ct]').forEach(btn => btn.onclick = e => {
     e.preventDefault(); const i = +btn.dataset.ct, r = rep.rows[i]; d.close();
     const t = A.labels.tracks.find(x => x.face === r.face); if (t) A.sel = t.id;
-    A.ghost = rep._pred[i] ? { f: r.f, corners: rep._pred[i], label: `B's label: ${r.err_st != null ? r.err_st.toFixed(2) + ' sticker' : r.err_px + ' px'} off` } : null;
+    A.ghost = rep._pred[i] ? { f: r.f, corners: rep._pred[i], label: `preview: ${r.err_st != null ? r.err_st.toFixed(2) + ' sticker' : r.err_px + ' px'} off` } : null;
     if (!rep._pred[i]) toast(`Frame ${r.f}, ${FACE_NAMES[r.face]} face: ${st(r)}.`);
     seek(r.f); renderSide();
   });
@@ -2079,31 +2006,36 @@ function download(blob, name) { const url = URL.createObjectURL(blob), l = docum
 function dismissProps() { A.props = null; requestRender(); }
 // The bar between the video and the transport: the corner view's instructions, or where the preview stands on this
 // frame (faces it shows, its error against the faces labeled here) with steps to the frames worth labeling
+// The bar under the video: one line, always there (so the video never changes size). Corner view: how to use it.
+// Preview on: its faces here and their error against yours, steps to where it is lost or off. Else: this frame's labels,
+// or why it was suggested (J), or what to do.
 function renderInfoBar(pvOn) {
-  const el = $('#infoBar'); let html = '';
+  const el = $('#ibMain'); let html;
+  const sg = A.suggested?.f === A.cur && !truthAt(A.cur).length;
+  const skip = sg ? '<button class="btn sm" data-ib="skipSg" title="Do not suggest this frame again (a layer is turning, or the cube is hidden or blurred)">Skip</button>' : '';
+  const nav = (k, label, tip) => `<span class="ib-grp" title="${tip}"><button class="icon-btn" data-ib="${k}" data-dir="-1" aria-label="Previous: ${tip}"><svg><use href="#i-prev"/></svg></button>${label}<button class="icon-btn" data-ib="${k}" data-dir="1" aria-label="Next: ${tip}"><svg><use href="#i-next"/></svg></button></span>`;
   if (A.quad && !A.trk) { const t = selTrack(), at = t && trackAt(t, A.cur);
-    html = `<b>Corner view</b>${at ? ` · ${FACE_NAMES[t.face]} face · ${at.key ? 'keyframe' : 'interpolated'}` : ''} · click or drag in a corner tile to place it · <kbd>I</kbd> ${quadInner ? 'hides' : 'shows'} grid crossings · <kbd>O</kbd> ${quadOthers ? 'hides' : 'shows'} other faces · <kbd>Q</kbd> returns`; }
+    html = `<span class="ib-txt"><b>Corner view</b>${at ? ` · ${FACE_NAMES[t.face]} face · ${at.key ? 'keyframe' : 'interpolated'}` : ''} · click or drag in a corner tile to place it · <kbd>I</kbd> ${quadInner ? 'hides' : 'shows'} grid crossings · <kbd>O</kbd> ${quadOthers ? 'hides' : 'shows'} other faces · <kbd>Q</kbd> returns</span>`; }
   else if (pvOn) {
     const pf = previewFaces(), vs = previewVsMine(), cls = v => v == null || v > 0.5 ? 'ib-bad' : v > 0.3 ? 'ib-warn' : 'ib-ok';
-    html = `<span class="ib-pv">Preview</span>${A.preview.tv !== TRACKER_VERSION ? ' <button class="btn sm" data-ib="rerun" title="This preview was made by an older version of the tracker: track again with the current one">Old tracker: run again</button>' : ''} ${pf.length ? `${pf.map(q => q.face).join(' ')}${pf[0].key ? ' ◆' : ''}` : '<span class="ib-bad">cube not followed here</span>'}
-      ${vs.length ? ` · vs your labels: ${vs.map(v => `<b class="${cls(v.st)}">${v.face} ${v.st == null ? 'not shown' : v.st.toFixed(2) + ' st'}</b>`).join(', ')}` : ''}
-      <div class="spacer"></div>
-      ${A.suggested?.f === A.cur && !truthAt(A.cur).length ? '<button class="btn sm" data-ib="skipSg" title="Do not suggest this frame again">Skip</button>' : ''}
-      <button class="btn sm" data-ib="next" title="The frame where a label helps the tracker most (J)">Next to label <kbd>J</kbd></button>
-      <button class="btn sm" data-ib="lost" title="Next frame where the preview does not follow the cube (Shift: previous)">Next not followed</button>
-      <button class="btn sm" data-ib="err" title="Next frame with a face you labeled that the preview misses by more than 0.3 sticker (Shift: previous)">Next large error</button>
-      <label class="switch sm" title="Show your own labels with the preview"><input type="checkbox" data-ib="mine" ${A.preview.mine ? 'checked' : ''}><span></span>My labels</label>
-      <span class="mut">W hides</span>`;
+    html = `<span class="ib-txt" title="The preview (W hides it): the faces it shows here (◆ a keyframe it would add) and how far each is from yours, in stickers"><span class="ib-pv">Preview</span>${A.preview.tv !== TRACKER_VERSION ? ' <button class="btn sm" data-ib="rerun" title="This preview was made by an older version of the tracker: track again with the current one">Old tracker: run again</button>' : ''} ${pf.length ? `${pf.map(q => q.face).join(' ')}${pf[0].key ? ' ◆' : ''}` : '<span class="ib-bad">cube not followed here</span>'}${vs.length ? ` · vs yours: ${vs.map(v => `<b class="${cls(v.st)}">${v.face} ${v.st == null ? 'not shown' : v.st.toFixed(2)}</b>`).join(' ')}` : ''}</span>
+      ${skip}${nav('lost', 'Lost', 'frames where the preview does not follow the cube')}${nav('err', 'Off', 'frames with a face you labeled that the preview misses by more than 0.3 sticker')}
+      <label class="switch sm" title="Show your own labels with the preview"><input type="checkbox" data-ib="mine" ${A.preview.mine ? 'checked' : ''}><span></span>Mine</label>`;
+  } else {
+    const here = visibleTracks().filter(x => x.at), keys = here.filter(x => x.at.key);
+    const txt = A.trk ? 'Tracking… Esc stops' : sg ? `<b>Suggested:</b> ${esc(A.suggested.why)}. Label every face you can see at least half of (N), or Skip`
+      : here.length ? `Frame ${A.cur} · ${here.map(x => `<b>${x.t.face}</b>${x.at.key ? ' ◆' : ''}`).join(' ')}${keys.length < here.length ? ' <span class="mut">(◆ keyframe, others interpolated)</span>' : ''}`
+      : `<span class="mut">No faces here. <kbd>N</kbd> labels one, <kbd>S</kbd> detects, <kbd>J</kbd> goes to the frame worth labeling next${A.preview ? ', <kbd>W</kbd> shows the preview' : ''}.</span>`;
+    html = `<span class="ib-txt">${txt}</span>${skip}`;
   }
   if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
-  if (el.hidden !== !html) el.hidden = !html;
 }
 $('#infoBar').addEventListener('click', e => {
-  const b = e.target.closest('button[data-ib]'); if (!b || !A?.preview) return;
-  if (b.dataset.ib === 'next') return nextToLabel();
-  if (b.dataset.ib === 'rerun') return runPreview();
+  const b = e.target.closest('button[data-ib]'); if (!b || !A) return;
   if (b.dataset.ib === 'skipSg') return skipSuggested();
-  const dir = e.shiftKey ? -1 : 1, f = previewNext(b.dataset.ib, dir);
+  if (!A.preview) return;
+  if (b.dataset.ib === 'rerun') return runPreview();
+  const dir = +b.dataset.dir || 1, f = previewNext(b.dataset.ib, dir);
   if (f == null) return toast(b.dataset.ib === 'lost' ? 'The preview follows the cube on every frame that way.' : 'No labeled face that way with an error over 0.3 sticker (or not shown).');
   video.pause(); seek(f);
 });
@@ -2273,13 +2205,12 @@ function updateTransport() {
   $('#tPlay').innerHTML = `<svg><use href="#i-${video.paused ? 'play' : 'pause'}"/></svg>`;
   if (document.activeElement !== $('#tFrame')) $('#tFrame').value = A.cur;
   const s = A.frames[A.cur] / 1e6; $('#tTime').textContent = `${Math.floor(s / 60)}:${(s % 60).toFixed(3).padStart(6, '0')}`;
-  renderTestBar();
 }
 function bindTransport() {
   $('#tPlay').onclick = () => { if (!A) return; video.paused ? video.play() : video.pause(); };
   $('#tPrev').onclick = e => seek(A.cur - (e.shiftKey ? 10 : 1));
   $('#tNext').onclick = e => seek(A.cur + (e.shiftKey ? 10 : 1));
-  $('#tKPrev').onclick = () => jumpKey(-1); $('#tKNext').onclick = () => jumpKey(1);
+  $('#tTodo').onclick = () => A && nextToLabel();
   $('#tFrame').onchange = () => seek(+$('#tFrame').value);
   $('#tFrame').onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') { if (e.key === 'Enter') seek(+$('#tFrame').value); e.target.blur(); } };
   $('#tRate').onchange = () => { video.playbackRate = +$('#tRate').value; };
@@ -2288,7 +2219,7 @@ function bindTransport() {
 }
 
 /* ================= timeline ================= */
-let tlGeo = null, tlDrag = null;
+let tlGeo = null, tlDrag = null, tlHover = null; // tlHover: the face whose row label the pointer is on (its bin shows)
 function drawTimeline() {
   if (!A) return;
   const dpr = devicePixelRatio || 1, W = tl.clientWidth, H = tl.clientHeight;
@@ -2314,6 +2245,8 @@ function drawTimeline() {
     c.fillStyle = col; c.fillRect(12, y + rowH / 2 - 5, 10, 10);
     if (rowH >= 14) { c.fillStyle = sel ? '#e8eaef' : '#98a1b0'; c.font = `${sel ? 600 : 500} 11.5px system-ui`; c.fillText(`${face} · ${COLORS[st[FACES.indexOf(face) * 9 + 4]].name}`, 28, y + rowH / 2); }
     c.globalAlpha = 1;
+    if (t && tlHover === face) drawBin(c, LBL - 21, y + rowH / 2); // delete this track
+    else if (t && rowH >= 14) { c.fillStyle = '#6b7383'; c.font = '500 10.5px system-ui'; c.textAlign = 'right'; c.fillText(String(t.keyframes.length), LBL - 10, y + rowH / 2); c.textAlign = 'left'; }
     rows.push({ id: t?.id, t, face, y0: y - 1, y1: y + rowH - 1, y, col });
   });
   { // moves lane
@@ -2326,11 +2259,6 @@ function drawTimeline() {
   c.save(); c.beginPath(); c.rect(x0 - 7, 0, x1 - x0 + 14, H); c.clip();
   c.font = '11px ui-monospace, Menlo, monospace'; c.fillStyle = '#6b7383'; c.strokeStyle = '#2a303b'; c.lineWidth = 1;
   const f0 = Math.max(0, Math.floor(tv.v0)), f1 = Math.min(N - 1, Math.ceil(tv.v0 + span));
-  for (const f of A.labels.test_frames || []) { // test frames: small triangles under the header, green once labeled
-    if (f < f0 - 1 || f > f1 + 1) continue;
-    const x = X(f); c.fillStyle = truthAt(f).length ? '#3ecf8e' : '#f5b84a';
-    c.beginPath(); c.moveTo(x - 4, 22); c.lineTo(x + 4, 22); c.lineTo(x, 16); c.closePath(); c.fill();
-  }
   if (A.preview?.show) { c.fillStyle = '#3ecf8e'; for (const [a0, a1] of A.preview.labels.stretches) if (a1 >= f0 && a0 <= f1) c.fillRect(X(a0), 23, Math.max(2, X(a1) - X(a0)), 3); }
   if (ppf >= 4) { // zoomed in: one tick per frame, labeled with frame numbers
     const fs = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find(s => s * ppf >= 44) || 1200;
@@ -2380,6 +2308,13 @@ function drawTimeline() {
   c.restore();
   tlGeo = { LBL, x0, x1, rows, span, rowH, X, inv: x => tv.v0 + (x - x0) / (x1 - x0) * span };
 }
+// a bin (12 px), centered at x, y
+function drawBin(c, x, y) {
+  c.save(); c.strokeStyle = '#ff6b7a'; c.lineWidth = 1.4; c.lineCap = 'round'; c.lineJoin = 'round';
+  c.beginPath(); c.moveTo(x - 6, y - 4); c.lineTo(x + 6, y - 4); c.moveTo(x - 2, y - 4); c.lineTo(x - 1.5, y - 6); c.lineTo(x + 1.5, y - 6); c.lineTo(x + 2, y - 4);
+  c.moveTo(x - 4.5, y - 4); c.lineTo(x - 3.5, y + 6); c.lineTo(x + 3.5, y + 6); c.lineTo(x + 4.5, y - 4); c.moveTo(x - 1, y - 1); c.lineTo(x - 1, y + 3.5); c.moveTo(x + 1.5, y - 1); c.lineTo(x + 1.5, y + 3.5); c.stroke();
+  c.restore();
+}
 function bindTimeline() {
   const at = e => { const r = tl.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   const rowAt = y => tlGeo.rows.find(r => y >= r.y0 && y < r.y1);
@@ -2401,6 +2336,7 @@ function bindTimeline() {
   tl.addEventListener('pointerdown', e => {
     if (!A || !tlGeo) return;
     const [x, y] = at(e), h = hit(x, y);
+    if (h.row?.t && tlHover === h.row.face && x >= tlGeo.LBL - 32 && x < tlGeo.LBL - 8) { A.sel = h.row.id; renderSide(); return delTrack(); } // its bin
     if (h.row?.id && A.sel !== h.row.id) { A.sel = h.row.id; renderSide(); requestRender(); }
     if (x < tlGeo.LBL - 4) return drawTimeline();
     video.pause(); tl.setPointerCapture(e.pointerId);
@@ -2422,7 +2358,12 @@ function bindTimeline() {
   tl.addEventListener('pointermove', e => {
     if (!A || !tlGeo) return;
     const [x, y] = at(e);
-    if (!tlDrag) { const h = hit(x, y); tl.style.cursor = h.edge ? 'ew-resize' : h.key || h.seg || h.mv ? 'grab' : ''; return; }
+    if (!tlDrag) {
+      const h = hit(x, y), hv = x < tlGeo.LBL - 4 && h.row?.t ? h.row.face : null;
+      if (hv !== tlHover) { tlHover = hv; drawTimeline(); }
+      tl.title = hv ? (x >= tlGeo.LBL - 32 && x < tlGeo.LBL - 8 ? `Delete the ${FACE_NAMES[hv]} face track (Shift+Delete)` : `${FACE_NAMES[hv]} face: ${h.row.t.keyframes.length} keyframes; click to select it`) : '';
+      tl.style.cursor = h.edge ? 'ew-resize' : h.key || h.seg || h.mv || hv ? (hv ? 'pointer' : 'grab') : ''; return;
+    }
     if (tlDrag.kind === 'mvpick' && Math.abs(x - tlDrag.x) > 3) { snap(tlDrag.edge ? `Change the timing of ${tlDrag.mv.move}` : `Move ${tlDrag.mv.move}`); tlDrag.kind = 'mvdrag'; }
     if (tlDrag.kind === 'mvdrag') { // keep moves in order, not overlapping, at least one frame long
       const d = tlDrag, m = d.mv, ms = A.labels.moves, i = ms.indexOf(m), lo = i > 0 ? ms[i - 1].f1 : 0, hi = i + 1 < ms.length ? ms[i + 1].f0 : A.frames.length - 1;
@@ -2452,6 +2393,7 @@ function bindTimeline() {
     drawTimeline();
   };
   tl.addEventListener('pointerup', tlEnd); tl.addEventListener('pointercancel', tlEnd);
+  tl.addEventListener('pointerleave', () => { if (tlHover) { tlHover = null; drawTimeline(); } });
   tl.addEventListener('wheel', e => {
     if (!A || !tlGeo) return; e.preventDefault();
     if (e.ctrlKey || e.metaKey) { // zoom the timeline around the pointer
@@ -2496,7 +2438,7 @@ function bindKeys() {
 function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
   const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners, going around it; at the 4th the 3×3 grid follows the pointer (I hides / shows it)'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
-    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['B / Shift B', 'Track the whole cube forward / back from the last cube pose on a keyframe to the next one (or the end) and add unreviewed keyframes for every face where needed (Esc stops, keeping what was tracked). With no cube pose labeled yet but the cube state (and moves) known, the cube is found by its colors instead'], ['W', 'Preview tracking: track the cube by its colors over the whole video and show the result (green dashed) next to your labels, without changing them; then W hides / shows it. The bar under the video compares it with your faces; apply or discard it in the Faces tab'], ['M', 'Fit cube: place the whole cube by dragging its corners (or inside it to move it); writes keyframes for every face facing the camera'], ['P', '3D pose: show / hide the cube outline and the faces it predicts (with 2 or more faces labeled); click a predicted face to add it'], ['X', 'Add a move (layer turn) starting on this frame, or change the selected move'], [', / .', 'Previous / next move'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['J', 'Next frame to label: the test frames not labeled yet first, then the frame where a label helps the tracker most (where the preview, W, loses the cube or is unsure; away from frames you labeled)'], ['Delete', 'Delete the selected move, or the keyframe here (Shift: whole track)'],
+    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['B / Shift B', 'Track the whole cube forward / back from the last cube pose on a keyframe to the next one (or the end) and add unreviewed keyframes for every face where needed (Esc stops, keeping what was tracked). With no cube pose labeled yet but the cube state (and moves) known, the cube is found by its colors instead'], ['W', 'Preview tracking: track the cube by its colors over the whole video and show the result (green dashed) next to your labels, without changing them; then W hides / shows it. The bar under the video compares it with your faces; apply or discard it in the Faces tab'], ['M', 'Fit cube: place the whole cube by dragging its corners (or inside it to move it); writes keyframes for every face facing the camera'], ['P', '3D pose: show / hide the cube outline and the faces it predicts (with 2 or more faces labeled); click a predicted face to add it'], ['X', 'Add a move (layer turn) starting on this frame, or change the selected move'], [', / .', 'Previous / next move'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['J', 'Next to label: the frame where a label helps the tracker most (where the preview, W, loses the cube or is unsure; away from frames you labeled)'], ['Delete', 'Delete the selected move, or the keyframe here (Shift: whole track)'],
     ['G', 'Hide / show the selected face between the two keyframes around this frame (on a keyframe: the stretch before it)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],
@@ -2522,7 +2464,7 @@ function renderSide() {
 }
 const centerOf = f => A.labels.cube.state[FACES.indexOf(f) * 9 + 4];
 function renderFaces() {
-  const st = stateAt(A.cur), tracks = A.labels.tracks, covered = new Set(tracks.map(t => t.face)), vis = new Set(visibleTracks().map(x => x.t.id));
+  const st = stateAt(A.cur), tracks = A.labels.tracks;
   const t = selTrack(), at = t && trackAt(t, A.cur);
   const used = new Set(visibleTracks().filter(x => x.t !== t).map(x => x.t.face));
   let ed = '';
@@ -2542,13 +2484,12 @@ function renderFaces() {
           <button class="btn sm" data-act="fill" title="Turn this appearance to match the known colors and fill unknown stickers from the image (C)" ${at ? '' : 'disabled'}>Read colors <kbd>C</kbd></button>
           ${at?.key ? `<button class="btn sm" data-act="delKey">Delete keyframe</button>` : `<button class="btn sm" data-act="addKey"><svg><use href="#i-key"/></svg>Add keyframe</button>`}
           ${at?.key && ks[0].f !== A.cur ? `<label class="switch"><input type="checkbox" data-act="gap" ${ks.find(k => k.f === A.cur)?.gap ? 'checked' : ''}><span></span>Hidden before this key</label>` : ''}
-          <button class="btn sm danger" data-act="delTrack"><svg><use href="#i-trash"/></svg>Delete track</button>
         </div>
       </div>
       ${(() => { const n = trackerCovers().length; return n ? `<p class="ccheck warn" id="coverWarn"><b>Covers from the tracker</b> · ${n} tracked keyframe${n > 1 ? 's have' : ' has'} stickers marked covered by an earlier version of the tracker, often wrongly (a cover also holds until the next keyframe). <button class="btn sm" data-act="clearCovers">Clear them</button></p>` : ''; })()}
       ${(() => { const tw = twists(segmentKeys(t, A.cur)); return tw.length ? `<p class="ccheck bad" id="twistWarn"><b>Corners turned</b> · ${tw.length === 1 ? `The keyframes before and at frame ${tw[0]} list` : `${tw.length} pairs of keyframes (at frames ${tw.join(', ')}) list`} their corners from different corners of the face, so the stickers of one are drawn turned (red on the timeline). <button class="btn sm" data-act="lineup">Line up corners</button></p>` : ''; })()}
       ${sum ? `<p class="ccheck ${sum.cls}" id="colorCheck"><b>Color check</b> · ${esc(sum.text)}</p>` : ''}
-      <p class="mut sm" style="margin:10px 0 0">${status}. Click a sticker to mark it covered by a finger.${checkOn ? ' Outer rings show the color the camera sees (V hides them).' : ''}</p>
+      <p class="mut sm" style="margin:10px 0 0">${status}. Click a sticker to mark it covered by a finger.${checkOn ? ' Outer rings show the color the camera sees (V hides them).' : ''} To delete the whole track, use the bin by its row on the timeline (or Shift+Delete).</p>
     </div>`;
   }
   // two opposite faces (U and D, R and L, F and B) can never both be in view: one of them is the wrong face
@@ -2558,19 +2499,14 @@ function renderFaces() {
   const clashSec = clash.length ? `<div class="sec warn-sec"><h3>Check these frames</h3><p class="sm" style="margin:0 0 6px">Opposite faces are both labeled here, which cannot happen: one of them is the wrong face (move its keyframe to the right face with 1–6).</p>
     <div class="chips">${clash.slice(0, 12).map(([f, fs]) => `<button class="chip" data-tf="${f}" title="Frame ${f}: ${fs.join(', ')}">${f}: ${fs.filter(x => fs.includes(OPP[x])).join(' + ')}</button>`).join('')}</div></div>` : '';
   $('#tab-faces').innerHTML = `${clashSec}
-    <div class="sec"><h3>Face coverage <span class="mut sm">${covered.size}/6 labeled</span></h3>
-      <div class="cover6">${FACES.split('').map(f => `<div class="${covered.has(f) ? 'on' : ''}"><i style="background:${COLORS[centerOf(f)].hex}"></i>${f}</div>`).join('')}</div>
+    ${ed}
+    ${previewSection()}
+    ${poseSection()}
+    ${colorSection()}
+    <div class="sec"><h3>Detect faces</h3>
       <div class="det-row"><button class="btn sm" data-act="detect" title="Find faces on this frame (S)">Detect faces <kbd>S</kbd></button>
       <label class="switch" title="Faces found with a clear 3x3 grid and a matching center are added without a click, marked not reviewed"><input type="checkbox" data-act="autoAccept" ${autoAccept ? 'checked' : ''}><span></span>Accept automatically</label></div></div>
-    ${colorSection()}
-    ${poseSection()}
-    ${previewSection()}
-    ${ed}
-    <div class="sec"><h3>Face tracks <span class="mut sm">${tracks.length}</span></h3>
-      <div class="tlist" role="listbox" aria-label="Face tracks">${tracks.map(x => `<button class="titem" role="option" data-sel="${x.id}" aria-selected="${x.id === A.sel}">
-        <i style="background:${COLORS[centerOf(x.face)].hex}"></i><span><b>${x.face}</b> · ${esc(COLORS[centerOf(x.face)].name)}<br><span class="mut sm">${x.keyframes.length} keyframe${x.keyframes.length === 1 ? "" : "s"} · frames ${x.keyframes[0].f}–${x.keyframes.at(-1).f}</span></span>
-        <span class="vis ${vis.has(x.id) ? '' : 'no'}">${vis.has(x.id) ? 'in view' : '–'}</span></button>`).join('') || '<p class="mut sm">None yet.</p>'}</div></div>
-    <div class="hint"><b>How to label:</b> press <kbd>S</kbd> to detect faces and click one to accept it, or press <kbd>N</kbd> and click the four corners of a face. The app guesses which face it is from the colors. Check the overlay, then step through frames and drag the corners when they drift; each drag makes a keyframe and frames in between are interpolated. <a href="#" data-act="help">All shortcuts</a></div>`;
+    ${tracks.length ? '' : `<div class="hint"><b>How to label:</b> press <kbd>N</kbd> and click the four corners of a face (the app guesses which face it is from the colors), or <kbd>S</kbd> to detect faces and click one to accept it. Then step through the frames and drag the corners where they drift: each drag makes a keyframe. <kbd>J</kbd> goes to the frame worth labeling next. Click a face, or its row on the timeline, to edit it here.</div>`}`;
   draw3D();
 }
 function poseSection() {
@@ -2593,7 +2529,7 @@ function poseSection() {
     <div class="det-row" style="margin-top:8px"><button class="btn sm" data-act="cubeMode" aria-pressed="${!!A.cube}" title="Place the whole cube by dragging its corners (M)">${A.cube ? 'Done' : 'Fit cube'} <kbd>M</kbd></button>
     <button class="btn sm" data-act="cubeBack" title="Track the whole cube back from the next cube keyframe; with none, find it by its colors (needs the cube state) (Shift B)">◀ Track cube</button><button class="btn sm" data-act="cubeFwd" title="Track the whole cube forward from the last cube keyframe; with none, find it by its colors (needs the cube state) (B)">Track cube ▶ <kbd>B</kbd></button></div>
     <div class="det-row" style="margin-top:6px"><label class="switch" title="Between keyframes, faces follow the cube's 3D pose interpolated smoothly, instead of corners moving in straight lines"><input type="checkbox" data-act="poseInterp" ${poseInterp ? 'checked' : ''}><span></span>3D interpolation</label></div>
-    <p class="mut sm" style="margin:6px 0 0">${cam}P ${poseOn ? 'hides' : 'shows'} the cube outline and predicted faces.</p></div>`;
+    ${cam ? `<p class="mut sm" style="margin:6px 0 0">${cam}</p>` : ''}</div>`;
 }
 function renderCube() {
   const st = A.labels.cube.state, v = validate(st), t = selTrack();
@@ -2682,7 +2618,6 @@ function renderDetails() {
     <div class="sec"><h3>Tracker test</h3>
       <p class="mut sm" style="margin:0 0 8px">Measures the tracker (T) on this recording: from each keyframe you placed by hand, it follows the face to your next keyframes and compares. The report holds numbers only, no images, so you can send it without the video.${benchCount() ? ` ${benchCount()} runs.` : ' Needs a face with at least two hand-placed keyframes in one visible stretch.'}</p>
       <div class="row"><button class="btn sm" data-act="bench" ${benchCount() ? '' : 'disabled'}>Test the tracker</button>${A.benchRep ? '<button class="btn sm" data-act="benchShow">Last result</button>' : ''}</div></div>
-    ${cubeTestSection()}
     <div class="sec"><h3>Annotator</h3>
       <label class="field"><span>Your name or initials (optional)</span><input id="annotatorName" value="${esc(annotator())}" placeholder="e.g. AL" maxlength="60"></label>
       <p class="mut sm" style="margin:-4px 0 0">Saved on this computer and written into the labels of keyframes you add or change, so labels from several people can be told apart. Leave empty to record no name.</p></div>
@@ -2724,7 +2659,7 @@ $('.ann-side').addEventListener('click', e => {
     if (a === 'preview') runPreview(); if (a === 'previewApply') applyPreview(); if (a === 'previewDiscard') discardPreview();
     if (a === 'loadRef') loadRefMoves();
     if (a === 'bench') runBench(); if (a === 'benchShow') showBench();
-    if (a === 'testFrames') suggestTestFrames(); if (a === 'testNext') nextTestFrame(); if (a === 'cubeTest') runCubeTest(); if (a === 'cubeTestShow') showCubeTest();
+    if (a === 'previewReport') showCubeTest();
     if (b.dataset.tf) seek(+b.dataset.tf);
     if (a === 'forgetDemo') confirmDialog({ title: 'Forget the labels on this demo?', body: 'They are removed from this browser now; the labels open here stay until you reload or open the demo again. Download them first to keep a copy.', ok: 'Forget them', danger: true }).then(ok => { if (!ok || !A) return; try { localStorage.removeItem(DEMO_LABELS + A.meta.demo); } catch { /* */ } A.meta = { ...A.meta, demo: null }; renderSide(); toast('Forgotten: the next time you open this demo it starts empty.', 'ok'); });
     if (a === 'addKey') addKey(); if (a === 'delKey') delKey(); if (a === 'delTrack') delTrack(); if (a === 'detect') detect(); if (a === 'lineup') lineUp(); if (a === 'calibrate') calibrateColors();

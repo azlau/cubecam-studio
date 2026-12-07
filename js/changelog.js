@@ -3,6 +3,14 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 52, date: '2026-12-07', title: 'More room for the video', items: [
+    'The side bar folds to icons: the button at its foot, or <b>\\</b>. It stays folded until you unfold it.',
+    'Under the video, one bar is always there, so the video never changes size: what is labeled on this frame, why J suggested it, the preview and its error, or what to do in the current mode. The instructions for a new face (N), Fit cube and tracking, and the faces found by Detect, are now in this bar instead of over the video.',
+    'The controls under the video are one row, and <b>Next to label (J)</b> is in it. The test frames bar is gone.',
+    'The Faces tab starts with the selected face, then the preview, the 3D pose, colors and detection. Face coverage and the list of face tracks are gone: the timeline shows both, each face\'s row with its number of keyframes.',
+    '<b>Delete track</b> is on the timeline: point at a face\'s row label and click the bin (or Shift+Delete).',
+    'The cube tracking test is replaced by the preview (W): the Faces tab gives its error against all the faces you labeled (shown, median, 90%, readable), and <b>Details</b> lists each face and downloads the same report. J picks the frames to label.',
+  ] },
   { id: 51, date: '2026-12-07', title: 'The cube tracker on stickerless cubes', items: [
     'Track cube by colors (B), Preview tracking and the cube tracking test now also go back over the video and keep, on each frame, the pose that fits the colors better, so a wrong turn one way is fixed by the other. They take about twice as long.',
     'B finds the cube by its colors alone when the tile gaps are hard to see (stickerless cubes), weighs brightness less than hue (the top of the cube is usually brighter than its sides), and checks every few frames whether the cube has turned onto another side. On your two recordings: faces found 69% → 97% and 86% → 98%; outlines close enough to read the colors 64% → 88% and 87% → 97%.',

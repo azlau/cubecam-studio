@@ -81,7 +81,17 @@ select { appearance: none; background-image: linear-gradient(45deg, transparent 
 .ds-label { font-size: 11.5px; } .ds-name { color: var(--ink); font-weight: 600; word-break: break-all; font-size: 13px; }
 main { overflow: hidden; overflow: clip; position: relative; min-height: 0; } /* clip: focus can never scroll it (that hid the header and tabs) */
 .view { height: 100%; overflow: auto; padding: 28px 32px 40px; }
+/* folded (the button at the foot of the side bar, or \): icons only, as on narrow screens */
+.app.rail-min { grid-template-columns: 64px minmax(0, 1fr); }
+.app.rail-min .rail .brand span, .app.rail-min .navbtn span { display: none; }
+.app.rail-min .rail-foot { display: contents; } .app.rail-min .rail-foot > * { display: none !important; }
+.app.rail-min .rail-foot > .app-update:not([hidden]) { display: flex !important; position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 60; flex-direction: row; align-items: center; gap: 10px; font-size: 13px; padding: 8px 10px 8px 14px; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); width: max-content; }
+.app.rail-min .navbtn { justify-content: center; }
+.rail-tog { margin-top: 8px; font-size: 12.5px; padding: 7px 10px; }
+.app.rail-min .rail-tog { margin-top: auto; }
+.app.rail-min .rail-tog svg { transform: scaleX(-1); }
 @media (max-width: 1000px) {
+  .rail-tog { display: none; }
   .app { grid-template-columns: 64px minmax(0, 1fr); }
   .rail .brand span, .navbtn span { display: none; }
   /* the sidebar's foot is hidden, except the update notices: a banner at the top of the screen */
@@ -172,23 +182,33 @@ main { overflow: hidden; overflow: clip; position: relative; min-height: 0; } /*
 .ann-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .mode-pill, .zoom-pill { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: rgba(10, 12, 16, .85); border: 1px solid var(--acc); color: var(--ink); padding: 6px 14px; border-radius: 999px; font-size: 13px; pointer-events: none; }
 .zoom-pill { left: auto; right: 12px; transform: none; border-color: var(--line-2); color: var(--mut); }
-.transport { display: flex; align-items: center; gap: 4px; padding: 6px 10px; border-top: 1px solid var(--line); background: var(--surface); flex: none; flex-wrap: wrap; }
-.frame-box { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--mut); margin: 0 4px; }
-.frame-box input { width: 82px; padding: 4px 6px; font-family: var(--mono); font-size: 12.5px; text-align: right; }
+.ann-main { container-type: inline-size; }
+.transport { display: flex; align-items: center; gap: 4px; padding: 6px 10px; border-top: 1px solid var(--line); background: var(--surface); flex: none; flex-wrap: nowrap; white-space: nowrap; }
+.transport .t-short { display: none; }
+@container (max-width: 860px) { .transport .tc { display: none; } }
+@container (max-width: 760px) { .transport .t-long { display: none; } .transport .t-short { display: inline; } .transport select { margin-left: 2px; } }
+@container (max-width: 620px) { .transport #tZoomFace, .transport #tFit { display: none; } }
+.frame-box { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--mut); margin: 0 2px; }
+.frame-box #tFrame { width: 64px; padding: 4px 6px; font-family: var(--mono); font-size: 12.5px; text-align: right; }
 .transport select { width: auto; padding: 4px 26px 4px 8px; margin-left: 8px; font-size: 12.5px; }
 .transport .tc { margin-left: 8px; }
-.testbar { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-top: 1px solid var(--line); background: var(--surface); font-size: 12.5px; flex: none; flex-wrap: wrap; }
-.testbar[hidden] { display: none; }
-.infobar { display: flex; align-items: center; gap: 6px 8px; padding: 5px 12px; border-top: 1px solid var(--line); background: var(--surface); font-size: 13px; flex: none; flex-wrap: wrap; min-height: 34px; }
-.infobar[hidden] { display: none; }
+/* one line, always there (the video above never changes size); what does not fit is cut with … */
+.infobar { display: flex; align-items: center; gap: 6px; padding: 0 10px 0 12px; border-top: 1px solid var(--line); background: var(--surface); font-size: 13px; flex: none; flex-wrap: nowrap; white-space: nowrap; height: 36px; overflow: hidden; }
+/* modes (new face, fit cube, tracking, faces found) take the bar's place: they never cover the video */
+.infobar .mode-pill { position: static; transform: none; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; background: none; border: 0; border-left: 3px solid var(--acc); border-radius: 0; padding: 0 0 0 10px; pointer-events: auto; font-weight: 550; display: flex; align-items: center; gap: 6px; }
+.infobar .mode-pill[hidden], .infobar .ib-main[hidden] { display: none; }
+.infobar .ib-main { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; }
+.infobar .ib-txt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.infobar .ib-grp { display: inline-flex; align-items: center; gap: 0; flex: none; color: var(--mut); font-size: 12.5px; }
+.infobar .ib-grp .icon-btn { width: 26px; height: 26px; }
+.infobar .ib-grp .icon-btn svg { width: 16px; height: 16px; }
+.infobar .switch, .infobar .btn { flex: none; }
 .sec.flash { outline: 2px solid var(--acc); outline-offset: 2px; border-radius: 8px; transition: outline-color .6s; }
 .warn-sec { border-left: 3px solid #f5b84a; padding-left: 10px; }
 .path-row { display: flex; align-items: center; gap: 8px; } .path-row code { flex: 1; min-width: 0; overflow-wrap: anywhere; background: var(--surface-3); padding: 3px 7px; border-radius: 6px; font-size: 12px; }
 .infobar .ib-pv { color: #3ecf8e; font-weight: 700; }
 .infobar .ib-ok { color: #3ecf8e; } .infobar .ib-warn { color: #f5b84a; } .infobar .ib-bad { color: #ff6b7a; }
 .infobar kbd { font-size: 11px; }
-.testbar .tb-at { font-weight: 600; }
-.testbar .tb-done { color: #3ecf8e; }
 .timeline { display: block; width: 100%; height: 152px; background: var(--surface); border-top: 1px solid var(--line); flex: none; cursor: pointer; }
 .ann-side { display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
 .tabs { display: flex; border-bottom: 1px solid var(--line); flex: none; padding: 0 8px; }
@@ -377,7 +397,7 @@ body.trying .folder-only, body.no-rec .rec-only { display: none !important; }
   .transport { gap: 2px; padding: 4px 6px; }
   .transport .icon-btn { width: 40px; height: 40px; }
   #tTime, #tRate, #tQuad, #tLoupe { display: none; }
-  .frame-box input { width: 64px; }
+  .frame-box #tFrame { width: 64px; }
   .timeline { height: 120px; }
   .ann-side { flex: none; min-height: 60dvh; }
   .tabpanel { overflow: visible; }

@@ -33,7 +33,20 @@ function show(v) {
 }
 export const go = show;
 document.addEventListener('click', e => { const g = e.target.closest('[data-go]'); if (g) show(g.dataset.go); });
-$$('.navbtn').forEach(b => b.onclick = () => show(b.dataset.view));
+$$('.navbtn[data-view]').forEach(b => b.onclick = () => show(b.dataset.view));
+// the side bar folds to icons (remembered), for a bigger video when annotating
+function foldRail(on = !$('#app').classList.contains('rail-min')) {
+  $('#app').classList.toggle('rail-min', on); prefs.set('railMin', on);
+  const t = $('#railToggle'); t.setAttribute('aria-pressed', on); t.title = on ? 'Show the side bar (\\)' : 'Fold the side bar to icons, for a bigger video (\\)';
+  t.querySelector('span').textContent = on ? 'Show side bar' : 'Fold side bar';
+  window.dispatchEvent(new Event('resize')); // the annotator's video and timeline fit the new width
+}
+$('#railToggle').onclick = () => foldRail();
+foldRail(!!prefs.get('railMin', false));
+document.addEventListener('keydown', e => {
+  if (e.key !== '\\' || e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea, select, [contenteditable]')) return;
+  e.preventDefault(); foldRail();
+});
 
 /* ---------------- gate ---------------- */
 async function boot() {

@@ -1,4 +1,4 @@
-// The color cube tracker (js/cubefit.js cubeTracker) in a worker, so B and the cube tracking test leave the page free
+// The color cube tracker (js/cubefit.js cubeTracker) in a worker, so B and Preview tracking leave the page free
 // while the next frames are decoded. Messages: { type: 'init', opts } makes a tracker; { type: 'step', id, buf (RGBA,
 // transferred), w, h, args } steps it and answers { id, r: { status, faces, match }, pose } (or { id, error }).
 import { cubeTracker } from './cubefit.js';

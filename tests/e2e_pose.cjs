@@ -56,7 +56,7 @@ const FRAMES = [20, 50, 80, 110, 140];
   // P hides predictions
   await go(60); 
   await p.locator('#annStage').hover(); await p.keyboard.press('p'); await p.waitForTimeout(150);
-  check(/hides|shows/.test(await p.locator('#poseSec').textContent()) && /shows the cube outline/.test(await p.locator('#poseSec').textContent()), 'P hides the cube outline and predicted faces');
+  check(!(await p.isChecked('[data-act=poseOn]')), 'P hides the cube outline and predicted faces (the Overlay switch follows)');
   await p.keyboard.press('p'); await p.waitForTimeout(150);
   // 3D view: drawn as the camera sees it; dragging turns it, double-click goes back
   await go(80);

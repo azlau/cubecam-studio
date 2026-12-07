@@ -27,6 +27,7 @@
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
   <symbol id="i-rot" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-side" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9.5 4.5v15" stroke="currentColor" stroke-width="1.8"/><path d="M15.5 9.5L13 12l2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6M8 12h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24"><path d="M12 3l7 9-7 9-7-9z" fill="currentColor"/></symbol>
   <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.5V14M12 17.2v.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
@@ -66,6 +67,7 @@
       <button class="btn sm ghost" id="appCheck" hidden title="Look for a newer version of the app">Check for updates</button>
       <div class="app-ver" id="appVer" title="App version (commit)">__VERSION__</div>
     </div>
+    <button class="navbtn rail-tog" id="railToggle" title="Fold the side bar to icons, for a bigger video (\)" aria-pressed="false"><svg><use href="#i-side"/></svg><span>Fold side bar</span></button>
   </nav>
 
   <main>
@@ -203,17 +205,14 @@
           <div class="ann-stage" id="annStage">
             <video id="annVideo" muted playsinline preload="auto"></video>
             <canvas id="annCanvas"></canvas>
-            <div class="mode-pill" id="modePill" hidden></div>
             <div class="zoom-pill" id="zoomPill" hidden></div>
           </div>
-          <div class="infobar" id="infoBar" hidden></div>
+          <div class="infobar" id="infoBar"><div class="mode-pill" id="modePill" hidden></div><div class="ib-main" id="ibMain"></div></div>
           <div class="transport">
             <button class="icon-btn" id="tPlay" title="Play / pause (Space)"><svg><use href="#i-play"/></svg></button>
-            <button class="icon-btn" id="tKPrev" title="Previous keyframe ([)"><svg><use href="#i-kprev"/></svg></button>
-            <button class="icon-btn" id="tPrev" title="Previous frame (←, Shift ← = 10)"><svg><use href="#i-prev"/></svg></button>
-            <label class="frame-box">Frame <input id="tFrame" type="number" min="0" step="1"> <span id="tTotal" class="mut"></span></label>
-            <button class="icon-btn" id="tNext" title="Next frame (→, Shift → = 10)"><svg><use href="#i-next"/></svg></button>
-            <button class="icon-btn" id="tKNext" title="Next keyframe (])"><svg><use href="#i-knext"/></svg></button>
+            <button class="icon-btn" id="tPrev" title="Previous frame (←, Shift ← = 10; [ = previous keyframe)"><svg><use href="#i-prev"/></svg></button>
+            <label class="frame-box" title="Frame (type a number and press Enter)"><input id="tFrame" type="number" min="0" step="1" aria-label="Frame"><span id="tTotal" class="mut"></span></label>
+            <button class="icon-btn" id="tNext" title="Next frame (→, Shift → = 10; ] = next keyframe)"><svg><use href="#i-next"/></svg></button>
             <span class="mut tc" id="tTime">0:00.000</span>
             <select id="tRate" aria-label="Playback speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
             <div class="spacer"></div>
@@ -223,9 +222,9 @@
             <button class="icon-btn" id="tFit" title="Fit video (F)"><svg><use href="#i-fit"/></svg></button>
             <button class="icon-btn" id="tTrack" title="Track the selected face to this frame from its previous keyframe and add a keyframe here (T; Shift+T or Shift+click: from its next keyframe; Esc stops)" aria-label="Track face"><svg><use href="#i-track"/></svg></button>
             <button class="icon-btn" id="tDetect" title="Detect faces on this frame (S)" aria-label="Detect faces"><svg><use href="#i-scan"/></svg></button>
-            <button class="btn primary sm" id="tNew" title="Label a new face (N)"><svg><use href="#i-plus"/></svg>New face</button>
+            <button class="btn primary sm" id="tNew" title="Label a new face (N)"><svg><use href="#i-plus"/></svg><span class="t-long">New face</span><span class="t-short">New</span></button>
+            <button class="btn sm" id="tTodo" title="Go to the frame where a label helps the tracker most (J): where the preview (W) loses the cube or is unsure, away from frames you labeled"><span class="t-long">Next to label</span><span class="t-short">Next</span> <kbd>J</kbd></button>
           </div>
-          <div class="testbar" id="testBar" hidden></div>
           <canvas id="timeline" class="timeline" aria-label="Timeline of labeled face tracks"></canvas>
         </div>
         <aside class="ann-side">

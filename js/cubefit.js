@@ -492,7 +492,7 @@ export function alignFrame(rgba, w, h, starts, state, { center = null, R = REFS0
 // "Alignment" above), so a frame where the grid is hard to read (fingers, highlights) keeps a good pose instead of
 // searching from scratch. The tracker knows which face is which; each face it gives is refined in the image on its
 // own. Frames during a move are skipped (the turning layer breaks the rigid fit); the pose is kept.
-// Measured with tests/label_test.mjs against hand labels (Details → Cube tracking test, offline).
+// Measured with tests/label_test.mjs against hand labels (offline; in the app: Preview tracking against your labels).
 const det3 = M => M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) - M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0]) + M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]);
 const tr3 = M => [0, 1, 2].map(i => [0, 1, 2].map(j => M[j][i]));
 const SYM = (() => {

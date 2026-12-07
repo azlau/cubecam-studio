@@ -84,7 +84,7 @@ const cornerErr = (a, b) => Math.min(...[0, 1, 2, 3].map(s => Math.max(...a.map(
   check((await props()).length === 0, 'proposals disappear when the frame changes');
 
   // ---- auto-accept ----
-  await p.check('[data-act="autoAccept"]', { force: true }); await p.waitForTimeout(80);
+  await p.click('label.switch:has([data-act="autoAccept"])'); await p.waitForTimeout(80);
   check(await A(() => localStorage.getItem('cubecam.autoAccept')) === 'true', 'auto-accept setting is remembered');
   const F2 = 120;
   await go(F2); await p.click('#tDetect'); await p.waitForTimeout(200);
