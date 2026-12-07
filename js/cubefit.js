@@ -286,7 +286,7 @@ export function detectAll(rgba, w, h, { state = null, refs, detect, focal, cente
 export let ALIGN = { lw: 0.4, floor: -0.1, minFacing: 0.3, rampW: 0.4, base: 0.35, sigma: 14, other: 30, grid: 5, extent: 0.85, band: [0.2, 0.4], outW: 0.5, borderW: 0.3, border: [0.47, 0.5], learn: 0.3, levels: 5, ang: 0.04, px: 4, iters: 6, keep: 4, shifts: true };
 export const setAlign = o => { ALIGN = { ...ALIGN, ...o }; };
 // raised whenever the tracker's results change: a preview saved by an older tracker is marked as such (Run again)
-export const TRACKER_VERSION = 4;
+export const TRACKER_VERSION = 5;
 const NEIGH = Object.fromEntries(FACES.split('').map(f => {
   const F = FRAME[f], dirOf = v => { const n = Math.hypot(...v); return FACES.split('').find(g => dot(faceNormal(g), v) / n > 0.9); };
   return [f, { ap: dirOf(F.u), an: dirOf(F.u.map(x => -x)), bp: dirOf(F.v), bn: dirOf(F.v.map(x => -x)) }];

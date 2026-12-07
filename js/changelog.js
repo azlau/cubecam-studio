@@ -3,6 +3,10 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 58, date: '2026-12-08', title: 'One face in view: tilt from the frames around', items: [
+    'When one face fills the view, its outline barely tells which way the cube is tipped. Preview tracking now takes the tilt from nearby frames where two faces were seen well, so the thin faces beside the big one land on the right side more often.',
+    'Previews made before this are marked as made by an older tracker: Run again to see the new one.',
+  ] },
   { id: 57, date: '2026-12-08', title: 'Parts of faces', items: [
     'New face (N) has sizes: besides a whole face (3×3), a part of one (2×3, 1×3, 2×2, 1×2, 1×1; G cycles). Click the part\'s 4 corners, starting along its long side. For a layer turned part of the way, or layers pulled apart: each part has its own corners, so they need not line up.',
     'A part belongs to its frame only and takes the face it lies on (1–6 changes it). Drag its corners; Delete removes it. Parts are saved with your labels and leave whole faces alone.',

@@ -9,6 +9,7 @@ import { FrameSource } from './framesrc.js';
 import { calibrate, faceEvidence, defaultModel, loadModel, saveModel, toLin, best as bestColor } from './colors.js';
 import { followFace, smoothPath } from './trackrun.js';
 import { followCube, smoothPoses, choosePoseKeys, trackedLabels, labelWobble } from './cuberun.js';
+import { anchorTilt, ANCHOR } from './anchors.js';
 import { benchmark, stretches, summaryText, isTruth, outlineError, squash, STEEP } from './bench.js';
 import { fitPose, fitPoints, predictFaces, estimateFocal, rotvec, rodrigues, fovDeg, cubeEdges, interpPose, cornerPoints, faceFacing, CUBE_CORNERS } from './pose.js';
 import { drawCube3D, turn, mm, layerTurn, turnProgress, turnedStickers, turnedLayerEdges, poseStickers } from './cube3d.js';
@@ -1703,6 +1704,7 @@ async function colorTrack(a, { f0, end, dir = 1, force = null, stop = () => fals
   const path = [...best.values()].sort((x, y) => dir * (x.f - y.f));
   // stretches (split where the cube was not followed for more than 0.4 s; a move alone is shorter) and their keyframes
   const { W, H } = vidSize(a);
+  anchorTilt(path, ANCHOR, { W, H }); // one big face: its tilt from the frames around where two faces were seen (js/anchors.js)
   return { path, labels: trackedLabels(path, { fps, W, H }), reason };
 }
 async function runColorCube(dir, { preview = false } = {}) {

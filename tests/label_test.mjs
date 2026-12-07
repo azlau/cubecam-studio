@@ -21,6 +21,7 @@ import { predictFaces, interpPose } from '../js/pose.js';
 import { applyAlg } from '../js/cube.js';
 import { isTruth, outlineError, squash, STEEP } from '../js/bench.js';
 import { trackedLabels } from '../js/cuberun.js';
+import { anchorTilt, setAnchor, ANCHOR } from '../js/anchors.js';
 if (process.env.TRK) setTrack(JSON.parse(process.env.TRK));
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(HERE, '..');
@@ -138,6 +139,8 @@ const secs = (performance.now() - t0) / 1000;
 if (PATHF && !fs.existsSync(PATHF)) fs.writeFileSync(PATHF, JSON.stringify({ tpath, status, processed }));
 
 // B's labels: keyframes chosen on the tracked poses (as the annotator adds them), interpolated
+if (process.env.ANCH) setAnchor(JSON.parse(process.env.ANCH));
+if (!process.argv.includes('--no-anchors')) { const ch = anchorTilt(tpath, ANCHOR); for (const e of tpath) raw.set(e.f, e); console.log(`anchors: tilt changed on ${ch.length} frames${ch.length ? ' (' + ch.slice(0, 20).join(' ') + (ch.length > 20 ? ' …' : '') + ')' : ''}`); }
 const lab = trackedLabels(tpath, { fps, W, H, legacy: process.argv.includes('--legacy'), ...(process.env.LAB ? JSON.parse(process.env.LAB) : {}) });
 const labPose = f => lab.poseAt(f);
 
