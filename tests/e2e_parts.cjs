@@ -64,6 +64,31 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
   check((await pieces())[0].face === 'R', 'the face buttons set it');
   await p.click('#pieceSec [data-pface=""]'); await p.waitForTimeout(100);
   check((await pieces())[0].face === null, '? clears it');
+  await p.keyboard.press('3'); await p.waitForTimeout(100);
+  check(JSON.stringify((await pieces())[0].center) === '[0,1]', 'a 1×3 with a face has its centre in its middle cell');
+  await p.keyboard.press('r'); await p.waitForTimeout(100);
+  check(JSON.stringify((await pieces())[0].center) === '[0,1]' && await A(() => window.__ann.labels.tracks[0].rot) === 0, 'R on it: only one cell can be the centre (the face is not rotated)');
+  await p.keyboard.press('0'); await p.waitForTimeout(100);
+  check(!(await pieces())[0].center, '0 clears the centre with the face');
+  // a 2×3: two cells can be the centre, R switches
+  await p.keyboard.press('n'); await p.click('#modePill [data-pact=size1]'); await p.waitForTimeout(80);
+  for (const q of [T[0], T[1], lerp(T[1], T[2], 2 / 3), lerp(T[0], T[3], 2 / 3)]) { const s = await scr(q); await p.mouse.click(s[0], s[1]); await p.waitForTimeout(60); }
+  await p.waitForTimeout(150);
+  const last = async () => (await pieces()).at(-1);
+  check((await last()).rows === 2 && (await last()).cols === 3, 'a 2×3 part');
+  await p.keyboard.press('3'); await p.waitForTimeout(100);
+  check(JSON.stringify((await last()).center) === '[0,1]', 'with a face, its centre starts in the middle of its first row');
+  await p.keyboard.press('r'); await p.waitForTimeout(100);
+  check(JSON.stringify((await last()).center) === '[1,1]', 'R switches it to the other row');
+  await p.click('#pieceSec [data-act=cycleCenter]'); await p.waitForTimeout(100);
+  check(JSON.stringify((await last()).center) === '[0,1]', 'and the panel button back');
+  await p.keyboard.press('Shift+R'); await p.waitForTimeout(100);
+  check(JSON.stringify((await last()).center) === '[1,1]', 'Shift+R too');
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '_centre.png' });
+  await p.mouse.move(5, 5); await p.keyboard.press('Delete'); await p.waitForTimeout(100);
+  check((await pieces()).length === 1, '(removed again)');
+  await p.keyboard.press('n'); await p.click('#modePill [data-pact=size2]'); await p.keyboard.press('Escape'); await p.waitForTimeout(80);
+  { const s = await scr(P.reduce((m, q) => [m[0] + q[0] / 4, m[1] + q[1] / 4], [0, 0])); await p.mouse.click(s[0], s[1]); await p.waitForTimeout(120); }
   // drag a corner
   const c0 = await scr(pc[0].corners[2]);
   await p.mouse.move(c0[0], c0[1]); await p.mouse.down(); await p.mouse.move(c0[0] + 12, c0[1] + 8, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(150);

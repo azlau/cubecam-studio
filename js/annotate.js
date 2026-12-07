@@ -103,7 +103,7 @@ function normalize(l, id) {
   for (const t of tracks) { const ex = out.tracks.find(x => x.face === t.face); if (ex) mergeInto(ex, t); else out.tracks.push(t); }
   sortTracks(out.tracks);
   out.pieces = (Array.isArray(l.pieces) ? l.pieces : []).filter(x => Number.isInteger(x?.f) && x.corners?.length === 4 && PART_SIZES.some(([r, c]) => r === x.rows && c === x.cols))
-    .map(x => ({ id: x.id || uid(), f: x.f, face: FACES.includes(x.face) ? x.face : null, rows: x.rows, cols: x.cols, corners: x.corners, ...gridIn(x.grid) }));
+    .map(x => ({ id: x.id || uid(), f: x.f, face: FACES.includes(x.face) ? x.face : null, rows: x.rows, cols: x.cols, corners: x.corners, ...gridIn(x.grid), ...(FACES.includes(x.face) && Array.isArray(x.center) && x.center.length === 2 && x.center[0] < x.rows && x.center[1] < x.cols ? { center: x.center } : {}) }));
   out.moves = (Array.isArray(l.moves) ? l.moves : []).filter(m => MOVE_RE.test(m?.move) && Number.isInteger(m.f0) && Number.isInteger(m.f1) && m.f1 > m.f0)
     .map(m => ({ id: m.id || uid(), move: m.move, f0: m.f0, f1: m.f1, src: m.src || 'human', ...(m.src && m.src !== 'human' ? { reviewed: m.reviewed !== false } : {}), ...(m.updated ? { updated: m.updated } : {}), ...(m.by ? { by: m.by } : {}) }))
     .sort((a, b) => a.f0 - b.f0);
@@ -202,7 +202,7 @@ function serialize(a) {
     ...(a.labels.test_frames?.length ? { test_frames: a.labels.test_frames } : {}),
     ...(a.labels.moves.length ? { moves: a.labels.moves.map(m => ({ move: m.move, f0: m.f0, f1: m.f1, t0_us: a.frames[m.f0], t1_us: a.frames[Math.min(m.f1, a.frames.length - 1)], src: m.src, ...(m.src !== 'human' ? { reviewed: m.reviewed !== false } : {}), ...(m.updated ? { updated: m.updated } : {}), ...(m.by ? { by: m.by } : {}) })) } : {}),
     tracks,
-    ...(a.labels.pieces?.length ? { pieces: a.labels.pieces.map(x => ({ id: x.id, f: x.f, t_us: a.frames[x.f], face: x.face, rows: x.rows, cols: x.cols, corners: x.corners.map(p => [r5(p[0]), r5(p[1])]), ...gridOut(x.grid, r5) })) } : {}),
+    ...(a.labels.pieces?.length ? { pieces: a.labels.pieces.map(x => ({ id: x.id, f: x.f, t_us: a.frames[x.f], face: x.face, rows: x.rows, cols: x.cols, corners: x.corners.map(p => [r5(p[0]), r5(p[1])]), ...(x.face && x.center ? { center: x.center } : {}), ...gridOut(x.grid, r5) })) } : {}),
   };
 }
 /* ================= moves ================= */
@@ -931,7 +931,26 @@ function delPiece() {
   const x = pieceSel(); if (!x) return false;
   snap('Delete part of a face'); A.labels.pieces = pieces().filter(y => y !== x); A.psel = null; changed(); return true;
 }
-function setPieceFace(face) { const x = pieceSel(); if (!x) return false; snap('Part of a face: which face'); x.face = face; changed(); return true; }
+function setPieceFace(face) {
+  const x = pieceSel(); if (!x) return false; snap('Part of a face: which face'); x.face = face;
+  if (!face) delete x.center;
+  else { const o = centerOptions(x); if (!x.center || !o.some(c => c[0] === x.center[0] && c[1] === x.center[1])) x.center = o[0]; if (o.length > 1) toast(`The ring marks its centre sticker: R switches it to the other cell${o.length > 2 ? 's' : ''} it could be.`); }
+  changed(); return true;
+}
+// The cells of a part ([row, col]) that can be its face's centre: those that leave the part inside the 3×3 face. One for
+// 3×3, 1×3 (its middle cell) and 1×1; two for 2×3 and 1×2; four for 2×2. R / Shift+R cycles them on the selected part.
+function centerOptions(x) {
+  const out = [];
+  for (let r = Math.max(0, x.rows - 2); r <= Math.min(1, x.rows - 1); r++) for (let c = Math.max(0, x.cols - 2); c <= Math.min(1, x.cols - 1); c++) out.push([r, c]);
+  return out;
+}
+function cycleCenter(d) {
+  const x = pieceSel(); if (!x) return false;
+  if (!x.face) { toast('Set the part\'s face first (1–6), if its centre sticker is in it.'); return true; }
+  const o = centerOptions(x); if (o.length < 2) { toast('This part has only one cell that can be the centre.'); return true; }
+  const i = Math.max(0, o.findIndex(c => x.center && c[0] === x.center[0] && c[1] === x.center[1]));
+  snap('Centre of a part'); x.center = o[(i + d + o.length) % o.length]; changed(); return true;
+}
 function pieceHit(p) { // the selected part's corner handle, else the smallest part under the point
   const sel = pieceSel();
   if (sel && sel.f === A.cur) { const j = sel.corners.map(toScreen).findIndex(q => dist(q, p) < 10); if (j >= 0) return { x: sel, j }; }
@@ -943,6 +962,11 @@ function drawPieces() {
   for (const x of piecesAt()) {
     const S = x.corners.map(toScreen), sel = x.id === A.psel;
     drawLabelGrid(x.corners, x.rows, x.cols, x.grid, sel ? '#3fd0ff' : 'rgba(63,208,255,.8)', sel ? 1.6 : 1.1, sel && A.mode === 'select');
+    if (x.face && x.center) { // the centre sticker: a ring in the face's colour
+      const Hm = homog(S), [cx, cy] = Hm((x.center[1] + 0.5) / x.cols, (x.center[0] + 0.5) / x.rows), r = clamp(Math.min(dist(S[0], S[1]) / x.cols, dist(S[0], S[3]) / x.rows) * 0.36, 6, 20), c = COLORS[centerOf(x.face)];
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.lineWidth = 4.5; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.stroke(); ctx.lineWidth = 2.8; ctx.strokeStyle = c.hex; ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx, cy, 1.8, 0, 7); ctx.fillStyle = c.hex; ctx.fill();
+    }
     ctx.setLineDash([]); ctx.strokeStyle = sel ? '#3fd0ff' : 'rgba(63,208,255,.8)'; ctx.lineWidth = sel ? 2.2 : 1.4; ctx.beginPath(); S.forEach((q, i) => i ? ctx.lineTo(...q) : ctx.moveTo(...q)); ctx.closePath(); ctx.stroke();
     if (sel) S.forEach((q, i) => { ctx.beginPath(); ctx.arc(q[0], q[1], i ? 5 : 6.5, 0, 7); ctx.fillStyle = i ? '#3fd0ff' : '#fff'; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.stroke(); });
     const label = `${x.face || '?'} ${sizeTxt([x.rows, x.cols])}`, top = S.reduce((m, q) => q[1] < m[1] ? q : m, S[0]);
@@ -960,6 +984,7 @@ function pieceSection() {
   return `<div class="sec editor" id="pieceSec"><h3>Part of a face · ${sizeTxt([x.rows, x.cols])} <span class="mut sm">frame ${x.f}</span></h3>
     <div class="face-pick" role="group" aria-label="Which face this part is on">${FACES.split('').map(f => { const c = COLORS[centerOf(f)]; return `<button data-pface="${f}" aria-pressed="${f === x.face}" style="background:${c.hex};color:${c.ink}" title="${esc(FACE_NAMES[f])} (${FACES.indexOf(f) + 1})">${f}</button>`; }).join('')}<button data-pface="" aria-pressed="${!x.face}" title="Not known: no centre in view (0)">?</button></div>
     <p class="mut sm" style="margin:6px 0 8px">Drag its corners and grid points (Shift: finer); the white corner is where you started, its first side runs along the ${x.cols} column${x.cols === 1 ? '' : 's'}. Set its face only if the face's centre sticker is in this part; otherwise leave it at ? and just fit its corners and grid points. ${Object.keys(x.grid || {}).length ? `${Object.keys(x.grid).length} grid point${Object.keys(x.grid).length === 1 ? '' : 's'} moved. ` : ''}Parts do not move other labels.</p>
+    ${x.face && x.center ? `<p class="sm" style="margin:0 0 8px">Centre sticker: the ring (row ${x.center[0] + 1}, column ${x.center[1] + 1}).${centerOptions(x).length > 1 ? ` <button class="btn sm" data-act="cycleCenter" title="R; Shift+R goes back">Other cell</button> <kbd>R</kbd>` : ''}</p>` : ''}
     <button class="btn sm" data-act="delPiece">Delete part</button>
     ${chips ? `<p class="mut sm" style="margin:10px 0 4px">Frames with parts:</p>${chips}` : ''}</div>`;
 }
@@ -2601,7 +2626,7 @@ function bindKeys() {
       n: startNew, N: startNew, s: detect, S: detect, Enter: () => props()?.length && accept(props().slice()),
       q: toggleQuad, Q: toggleQuad, i: () => A.mode === 'new' ? toggleNewGrid() : toggleInner(), I: () => A.mode === 'new' ? toggleNewGrid() : toggleInner(), o: toggleOthers, O: toggleOthers,
       Escape: () => A.psel && A.mode !== 'new' ? (A.psel = null, renderSide(), requestRender()) : A.cube ? toggleCube() : A.ghost ? (A.ghost = null, requestRender()) : A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.msel ? (A.msel = null, drawTimeline(), renderSide()) : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
-      r: () => rotate(1), R: () => rotate(-1), t: () => runTrack(1), T: () => runTrack(-1), h: gotoHint, H: gotoHint, k: addKey, K: addKey, g: () => A.mode === 'new' ? setPartSize(partSize + 1) : toggleGap(), G: () => A.mode === 'new' ? setPartSize(partSize - 1) : toggleGap(), j: nextToLabel, J: nextToLabel, u: usePreviewHere, U: usePreviewHere,
+      r: () => cycleCenter(1) || rotate(1), R: () => cycleCenter(-1) || rotate(-1), t: () => runTrack(1), T: () => runTrack(-1), h: gotoHint, H: gotoHint, k: addKey, K: addKey, g: () => A.mode === 'new' ? setPartSize(partSize + 1) : toggleGap(), G: () => A.mode === 'new' ? setPartSize(partSize - 1) : toggleGap(), j: nextToLabel, J: nextToLabel, u: usePreviewHere, U: usePreviewHere,
       Delete: () => e.shiftKey ? delTrack() : resetGridPoint() || delPiece() || delMove() || delKey(), Backspace: () => e.shiftKey ? delTrack() : resetGridPoint() || delPiece() || delMove() || delKey(),
       '[': () => jumpKey(-1), ']': () => jumpKey(1), x: movePicker, X: movePicker, ',': () => jumpMove(-1), '.': () => jumpMove(1), Tab: cycleTrack, f: fit, F: fit, p: togglePose, P: togglePose, m: toggleCube, M: toggleCube, b: () => runCube(1), B: () => runCube(-1), w: togglePreview, W: togglePreview, c: fillFromImage, '?': showHelp,
     };
@@ -2616,7 +2641,7 @@ function bindKeys() {
 }
 function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
-  const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners, going around it; at the 4th the 3×3 grid follows the pointer (I hides / shows it)'], ['N, then G', 'Part of a face (2×3, 1×3, 2×2, 1×2, 1×1): for a layer turned part of the way, pulled apart or partly hidden; click its corners starting along its long side. 1–6 sets its face only if its centre sticker is in it, 0 clears it'], ['Drag a grid point', 'On the selected face or part: every groove crossing and groove end is a label; drag the ones that are off (a keyframe is made here). Delete with the pointer on a moved one puts it back'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
+  const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners, going around it; at the 4th the 3×3 grid follows the pointer (I hides / shows it)'], ['N, then G', 'Part of a face (2×3, 1×3, 2×2, 1×2, 1×1): for a layer turned part of the way, pulled apart or partly hidden; click its corners starting along its long side. 1–6 sets its face only if its centre sticker is in it (a ring marks the centre; R switches it to the other cell it could be), 0 clears it'], ['Drag a grid point', 'On the selected face or part: every groove crossing and groove end is a label; drag the ones that are off (a keyframe is made here). Delete with the pointer on a moved one puts it back'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
     ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['B / Shift B', 'Track the whole cube forward / back from the last cube pose on a keyframe to the next one (or the end) and add unreviewed keyframes for every face where needed (Esc stops, keeping what was tracked). With no cube pose labeled yet but the cube state (and moves) known, the cube is found by its colors instead'], ['W', 'Preview tracking: track the cube by its colors over the whole video and show the result (green dashed) next to your labels, without changing them; then W hides / shows it. The bar under the video compares it with your faces; apply or discard it in the Faces tab'], ['M', 'Fit cube: place the whole cube by dragging its corners (or inside it to move it); writes keyframes for every face facing the camera'], ['P', '3D pose: show / hide the cube outline and the faces it predicts (with 2 or more faces labeled); click a predicted face to add it'], ['X', 'Add a move (layer turn) starting on this frame, or change the selected move'], [', / .', 'Previous / next move'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['U', 'Use the preview here: its faces on this frame become keyframes (not reviewed) to correct'], ['J', 'Next to label: the frame where a label helps the tracker most (where the preview, W, loses the cube or is unsure; away from frames you labeled)'], ['Delete', 'Delete the selected move, or the keyframe here (Shift: whole track)'],
     ['G', 'Hide / show the selected face between the two keyframes around this frame (on a keyframe: the stretch before it)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
@@ -2837,6 +2862,7 @@ $('.ann-side').addEventListener('click', e => {
     if (a === 'rotL') rotate(-1); if (a === 'rotR') rotate(1); if (a === 'fill') fillFromImage();
     if (a === 'clearCovers') clearTrackerCovers();
     if (a === 'delPiece') delPiece();
+    if (a === 'cycleCenter') cycleCenter(1);
     if (a === 'copyPath') { const t = `recordings/${A.id}`; navigator.clipboard.writeText(t).then(() => toast(`Copied: ${t}`, 'ok'), () => toast('Could not copy: select the path and copy it.', 'error')); }
     if (a === 'dlFiles') downloadFiles();
     if (a === 'dlLabels') download(new Blob([JSON.stringify(serialize(A), null, 1)], { type: 'application/json' }), `${A.id}_labels.json`);

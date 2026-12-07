@@ -3,6 +3,9 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 61, date: '2026-12-08', title: 'The centre of a part', items: [
+    'When you set the face of a part of a face (1–6), a ring in the face\'s colour marks its centre sticker. Where the centre could be in more than one cell (a 2×3 has two, a 2×2 four), <b>R</b> switches it (Shift+R back), or <b>Other cell</b> in the panel. A 1×3 or 1×1 has only one.',
+  ] },
   { id: 60, date: '2026-12-08', title: 'Grid points you can move; parts of faces are back', items: [
     'Every grid point of a face you label (its corners, where the grooves meet its edge, and the groove crossings) counts as a label. Select a face and drag any of them onto the groove; moved ones turn orange, and Delete with the pointer on one puts it back. Moving a corner leaves them where you put them.',
     'Parts of faces are back in New face (N, then G or the size buttons): 3×3 down to 1×1, for a face partly hidden or a layer turned part of the way. Their grid points move the same way. A part has no face unless its centre sticker is in it and you set one (1–6; 0 clears).',
