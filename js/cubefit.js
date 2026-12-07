@@ -286,7 +286,7 @@ export function detectAll(rgba, w, h, { state = null, refs, detect, focal, cente
 export let ALIGN = { lw: 0.4, floor: -0.1, minFacing: 0.3, rampW: 0.4, base: 0.35, sigma: 14, other: 30, grid: 5, extent: 0.85, band: [0.2, 0.4], outW: 0.5, borderW: 0.3, border: [0.47, 0.5], learn: 0.3, levels: 5, ang: 0.04, px: 4, iters: 6, keep: 4, shifts: true };
 export const setAlign = o => { ALIGN = { ...ALIGN, ...o }; };
 // raised whenever the tracker's results change: a preview saved by an older tracker is marked as such (Run again)
-export const TRACKER_VERSION = 5;
+export const TRACKER_VERSION = 6;
 const NEIGH = Object.fromEntries(FACES.split('').map(f => {
   const F = FRAME[f], dirOf = v => { const n = Math.hypot(...v); return FACES.split('').find(g => dot(faceNormal(g), v) / n > 0.9); };
   return [f, { ap: dirOf(F.u), an: dirOf(F.u.map(x => -x)), bp: dirOf(F.v), bn: dirOf(F.v.map(x => -x)) }];
@@ -553,7 +553,7 @@ export function lockPose(pose, ev, state) {
   }
   return best;
 }
-export let TRACK = { minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true, recheck: 10, recheckBelow: 0.65, recheckTurns: [0.6, 1.0], recheckMargin: 0.3, gridPose: true, gridFacing: 0.1, reacq: true, reacqEvery: 30, reacqMargin: 0.03 };
+export let TRACK = { minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true, recheck: 10, recheckBelow: 0.65, recheckTurns: [0.6, 1.0], recheckMargin: 0.3, gridPose: true, gridFacing: 0.1, reacq: true, reacqEvery: Infinity, reacqMargin: 0.03 };
 // R and R turned by each of TRACK.turns (radians) either way about each camera axis
 const turnsOf = (R, big = false) => [R, ...[0, 1, 2].flatMap(k => (big ? [...TRACK.turns, ...TRACK.bigTurns] : TRACK.turns).flatMap(a => [a, -a].map(sg => mm(rodrigues([0, 1, 2].map(j => j === k ? sg : 0)), R))))];
 export const setTrack = o => { TRACK = { ...TRACK, ...o }; };

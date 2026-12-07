@@ -3,6 +3,10 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 65, date: '2026-12-08', title: 'Tracking holds the right tilt more often', items: [
+    'When the tracker is unsure on a frame, it now also looks for the cube from scratch and keeps whichever pose lines up better with the grooves between the stickers. It used to carry on from its guess, which could leave the cube tilted wrongly for a hundred frames or more.',
+    'On the four test videos, faces placed within half a sticker: 96% (was 89%), and it no longer depends much on small changes in the focal length.',
+  ] },
   { id: 64, date: '2026-12-08', title: 'Parts on the timeline', items: [
     'The timeline has a <b>Parts</b> row under Moves: a mark on every frame with parts of faces (a number where there are several). Click a mark to go there and select the part (again: the next part on that frame); Delete removes it.',
   ] },
