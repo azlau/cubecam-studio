@@ -3,7 +3,7 @@
 // waits until the page asks it to take over ("Reload" in the app), so a running session never mixes versions.
 // Recordings and labels are never cached here: they live in the dataset folder.
 const VERSION = '__VERSION__', CACHE = 'cubecam-' + VERSION, V = '?v=' + VERSION;
-const MODULES = ['addvideo', 'annotate', 'app', 'bench', 'changelog', 'clip', 'colors', 'cube', 'cube3d', 'cubefit', 'cuberun', 'cubeworker', 'demo', 'detect', 'framesrc', 'import', 'memfs', 'orient-ui', 'pose', 'recorder', 'store', 'tracker', 'trackrun', 'util'];
+const MODULES = ['addvideo', 'annotate', 'app', 'bench', 'changelog', 'clip', 'colors', 'cube', 'cube3d', 'cubefit', 'cuberun', 'cubeworker', 'demo', 'detect', 'framesrc', 'grid', 'import', 'memfs', 'orient-ui', 'pose', 'recorder', 'store', 'tracker', 'trackrun', 'util'];
 const FILES = ['./index.html', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './css/app.css' + V,
   ...MODULES.map(m => `./js/${m}.js${V}`), './vendor/webm-muxer.mjs' + V];
 

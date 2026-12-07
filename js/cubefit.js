@@ -12,7 +12,8 @@
 // and distance. Which face is which is not known from geometry alone: faces are returned with their cells' colors.
 import { classify, seamMask, DEFAULT_SEAMS, labImage, labAt } from './detect.js';
 import { REF_LAB, FACES, faceNormal, facePos, dE } from './cube.js';
-import { project, rodrigues } from './pose.js';
+import { project, rodrigues, fitPoints } from './pose.js';
+import { findGrid, GRID16, homography as gridH, hApply, UNIT } from './grid.js';
 
 const KEYS = 'WYROGB';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -285,7 +286,7 @@ export function detectAll(rgba, w, h, { state = null, refs, detect, focal, cente
 export let ALIGN = { lw: 0.4, floor: -0.1, minFacing: 0.3, rampW: 0.4, base: 0.35, sigma: 14, other: 30, grid: 5, extent: 0.85, band: [0.2, 0.4], outW: 0.5, borderW: 0.3, border: [0.47, 0.5], learn: 0.3, levels: 5, ang: 0.04, px: 4, iters: 6, keep: 4, shifts: true };
 export const setAlign = o => { ALIGN = { ...ALIGN, ...o }; };
 // raised whenever the tracker's results change: a preview saved by an older tracker is marked as such (Run again)
-export const TRACKER_VERSION = 3;
+export const TRACKER_VERSION = 4;
 const NEIGH = Object.fromEntries(FACES.split('').map(f => {
   const F = FRAME[f], dirOf = v => { const n = Math.hypot(...v); return FACES.split('').find(g => dot(faceNormal(g), v) / n > 0.9); };
   return [f, { ap: dirOf(F.u), an: dirOf(F.u.map(x => -x)), bp: dirOf(F.v), bn: dirOf(F.v.map(x => -x)) }];
@@ -442,7 +443,7 @@ export function searchPose(starts, M, state, cx, cy) {
 // image: its 4 corners move freely (a homography of the face's 3×3 grid), scored like alignScore on that face alone
 // (its cells' expected colors on the tiles, not in the gaps and on the rim, not beyond the outline). Corners move at
 // most `maxMove` cells from where the pose put them.
-export let REFINE = { on: true, maxMove: 0.35, levels: 4, step: 3, iters: 6, outW: 0.5 };
+export let REFINE = { grid: true, on: true, maxMove: 0.35, levels: 4, step: 3, iters: 6, outW: 0.5 };
 export const setRefine = o => { REFINE = { ...REFINE, ...o }; };
 function homog4(q) { // unit square corners (0,0) (1,0) (1,1) (0,1) → quad q
   const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q, dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2, sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3;
@@ -552,18 +553,19 @@ export function lockPose(pose, ev, state) {
   }
   return best;
 }
-export let TRACK = { minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true, recheck: 10, recheckBelow: 0.65, recheckTurns: [0.6, 1.0], recheckMargin: 0.3 };
+export let TRACK = { minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true, recheck: 10, recheckBelow: 0.65, recheckTurns: [0.6, 1.0], recheckMargin: 0.3, gridPose: true, gridFacing: 0.1 };
 // R and R turned by each of TRACK.turns (radians) either way about each camera axis
 const turnsOf = (R, big = false) => [R, ...[0, 1, 2].flatMap(k => (big ? [...TRACK.turns, ...TRACK.bigTurns] : TRACK.turns).flatMap(a => [a, -a].map(sg => mm(rodrigues([0, 1, 2].map(j => j === k ? sg : 0)), R))))];
 export const setTrack = o => { TRACK = { ...TRACK, ...o }; };
 // faces in detectFaces form from an aligned pose (alignScore's faces): a face is given where it faces the camera and
 // its cells show their colors on average; its cells are the state's colors where they show, else null
-function alignedFaces(pose, faces, state, cx, cy, M) {
+function alignedFaces(pose, faces, state, cx, cy, M, img = null) {
   const out = [], ref = M ? new Map(refineFaces(pose, M, state, cx, cy).map(r => [r.face, r.corners])) : new Map();
   for (const f of faces) {
     if (f.facing < 0.3 || f.mean < TRACK.faceMean) continue;
     const k = FACES.indexOf(f.face);
     let corners = ref.get(f.face) || [[-1.5, -1.5], [1.5, -1.5], [1.5, 1.5], [-1.5, 1.5]].map(([a, b]) => project(pose, facePt(f.face, a, b), cx, cy));
+    if (img && REFINE.grid) { const g = findGrid(img.rgba, img.w, img.h, corners); if (g?.corners) corners = g.corners; } // the grooves between tiles, where found
     let cells = f.cellP.map((p, i) => p != null && p >= TRACK.cellP ? state[k * 9 + i] : null);
     const fixed = corners.map(p => p.slice()); // the face's own corner order (cells 0, 2, 8, 6), as pose.js predictFaces
     const [a, b, , d] = corners, cr = (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]);
@@ -631,7 +633,7 @@ export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
   const accept = (r, rgba, w, h, state, cx, cy) => {
     const m = measureColors(rgba, w, h, r.pose, state, cx, cy, R);
     R = R.map((v, k) => v.map((x, i) => x + ALIGN.learn * (m[k][i] - x)));
-    return alignedFaces(r.pose, r.faces, state, cx, cy, r.M);
+    return alignedFaces(r.pose, r.faces, state, cx, cy, r.M, { rgba, w, h });
   };
   return {
     get pose() { return pose; },
@@ -670,6 +672,25 @@ export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
             ...[0, 1, 2].flatMap(k => TRACK.recheckTurns.flatMap(a => [a, -a].map(sg => ({ ...r.pose, R: mm(rodrigues([0, 1, 2].map(j => j === k ? sg : 0)), r.pose.R) }))))];
           const r2 = alignFrame(rgba, w, h, alts, state, { center: [cx, cy], R });
           if (r2 && r2.score > r.score + TRACK.recheckMargin && r2.match > r.match) r = r2;
+        }
+        // the pose fitted to the faces' grids found in the image (grooves and outlines; js/grid.js), thin faces
+        // included: a face seen steeply still shows where its grooves are, which fixes the cube's tilt
+        if (r && r.M && TRACK.gridPose && !center) {
+          const pts = [];
+          for (const f of FACES) {
+            if (facing(r.pose, f) < TRACK.gridFacing) continue;
+            const cs = [[-1.5, -1.5], [1.5, -1.5], [1.5, 1.5], [-1.5, 1.5]].map(([a, b]) => project(r.pose, facePt(f, a, b), cx, cy)); if (cs.some(q => !q)) continue;
+            const g = findGrid(rgba, w, h, cs); if (!g?.corners) continue;
+            const Hg = gridH(UNIT, g.corners); if (!Hg) continue;
+            for (const [u, v] of GRID16) { const q = hApply(Hg, [u, v]); pts.push({ X: facePt(f, 3 * u - 1.5, 3 * v - 1.5), at: [q[0] / w, q[1] / h] }); }
+          }
+          if (pts.length >= 16) {
+            const fp = fitPoints(pts, { W: w, H: h, focal: r.pose.focal, init: r.pose });
+            if (fp?.R) {
+              const p2 = { R: fp.R, t: fp.t, focal: r.pose.focal }, m = alignScore(p2, r.M, state, cx, cy, { read: true });
+              if (m.match >= TRACK.minMatch) r = { ...r, ...m, pose: p2 }; // (its color score is usually a little lower: the grid is the better judge of where the cube is)
+            }
+          }
         }
         if (r && r.match >= TRACK.minMatch) {
           prev = pose; pose = r.pose; weak = 0;

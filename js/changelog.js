@@ -3,6 +3,10 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 56, date: '2026-12-08', title: 'The tracker reads the grooves', items: [
+    'Preview tracking and B now look for the grooves between the tiles and where they cross (the lines you place faces by), on every face it follows, thin ones beside a big face too, and fit the cube to them. Face outlines are about a fifth closer to yours, and faces seen at a steep angle are placed right more often.',
+    'Previews made before this are marked as made by an older tracker: Run again to see the new one.',
+  ] },
   { id: 55, date: '2026-12-07', title: 'Stop on a phone', items: [
     'While Preview tracking, B or T runs, the bar under the video has a <b>Stop</b> button (on a phone or tablet there is no Esc). New face (N) has <b>Cancel</b> and Fit cube has <b>Done</b> there too.',
     'The bar says what the tracker is doing in fewer words: which way, which of the two passes, and the frame (the count of frames followed is gone).',
