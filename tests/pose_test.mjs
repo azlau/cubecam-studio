@@ -1,5 +1,5 @@
-// One frame at a time, no tracking path: on every frame where 2 or more faces are labeled by hand, the cube's pose is
-// fitted to them (the truth), disturbed (turned and moved a little or more, or tipped the other way about the face
+// One frame at a time, no tracking path: on every frame where 2 or more faces are labeled by hand, the cube's pose the
+// annotator fitted to them (labels.json pose.frames) is the truth; it is disturbed (turned and moved a little or more, or tipped the other way about the face
 // most toward the camera, which a face seen alone cannot tell apart), and the tracker takes one step from there
 // (cubeTracker.seed + step, with the colors it starts with). Reported per disturbance: how often its faces are within
 // half a sticker of the labeled ones and the median error (in stickers on each labeled face), and the drawn cube
@@ -10,7 +10,7 @@
 import { spawn } from 'child_process';
 import fs from 'fs'; import path from 'path'; import { fileURLToPath } from 'url';
 import { cubeTracker, setTrack, setAlign, setRefine, facing } from '../js/cubefit.js';
-import { fitPose, predictFaces, rodrigues, mirrored } from '../js/pose.js';
+import { predictFaces, rodrigues, mirrored } from '../js/pose.js';
 import { isTruth, outlineError, squash, STEEP } from '../js/bench.js';
 import { FACES } from '../js/cube.js';
 if (process.env.AL) setAlign(JSON.parse(process.env.AL));
@@ -33,13 +33,15 @@ const moving = f => (L.moves || []).some(m => m.f0 <= f && f < m.f1);
 const byF = new Map();
 for (const t of L.tracks) for (const k of t.keyframes) if (isTruth(k) && k.corners) { if (!byF.has(k.f)) byF.set(k.f, []); byF.get(k.f).push({ face: t.face, corners: k.corners }); }
 const frames = [...byF].filter(([f, fs]) => fs.length >= 2 && !moving(f) && !/\?/.test(stateAt(f))).sort((a, b) => a[0] - b[0]);
-const want = new Set(frames.map(x => x[0])), last = Math.max(-1, ...want);
+// the truth: the pose the annotator fitted to the labeled faces (labels.json pose.frames), on frames it has one
+const PF = new Map((L.pose?.frames || []).map(x => [x.f, x]));
+const want = new Set(frames.map(x => x[0]).filter(f => PF.has(f))), last = Math.max(-1, ...want);
 // disturbances of a pose (seeded, the same every run)
 let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
 const unit = () => { const v = [rnd(), rnd(), rnd()], n = Math.hypot(...v); return v.map(x => x / n); };
 const turned = (p, deg, shift) => { const a = unit().map(x => x * deg * Math.PI / 180), Q = rodrigues(a), z = p.t[2];
   return { ...p, R: Q.map(r => [0, 1, 2].map(j => r[0] * p.R[0][j] + r[1] * p.R[1][j] + r[2] * p.R[2][j])), t: [p.t[0] + rnd() * 2 * shift * z, p.t[1] + rnd() * 2 * shift * z, p.t[2]] }; };
-const KINDS = { exact: p => p, near: p => turned(p, 6, 0.02), far: p => turned(p, 15, 0.05),
+const KINDS = { fit: p => p, exact: p => p, near: p => turned(p, 6, 0.02), far: p => turned(p, 15, 0.05),
   mirror: p => { const f = [...FACES].sort((a, b) => facing(p, b) - facing(p, a))[0]; return mirrored(p, f) || p; } };
 const inPoly = (x, y, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i][1] > y) !== (P[j][1] > y) && x < (P[j][0] - P[i][0]) * (y - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) c = !c; return c; };
 const res = Object.fromEntries(Object.keys(KINDS).map(k => [k, { err: [], steep: [], excess: [], lost: 0 }]));
@@ -51,10 +53,14 @@ outer: for await (const chunk of ff.stdout) {
   while (buf.length >= FS) {
     const f = i++, rgba = new Uint8ClampedArray(buf.buffer.slice(buf.byteOffset, buf.byteOffset + FS)); buf = buf.subarray(FS);
     if (want.has(f)) {
-      const faces = byF.get(f), truthP = fitPose(faces, { W, H, focal }); if (!truthP) continue;
+      const faces = byF.get(f), pf = PF.get(f); if (!pf) continue;
+      const truthP = { R: rodrigues(pf.rotation), t: pf.translation, focal };
       const px = faces.map(x => ({ face: x.face, c: x.corners.map(([u, v]) => [u * W, v * H]) }));
       const line = [];
       for (const [k, fn] of Object.entries(KINDS)) {
+        if (k === 'fit') { const R = res[k], shown = predictFaces({ ...truthP, focal, W, H }, { minFacing: 0.05 }), es = [];
+          for (const x of px) { const q = shown.find(y => y.face === x.face); const e = q ? outlineError(q.corners.map(([u, v]) => [u * W, v * H]), x.c).st : 9; (squash(x.c) < STEEP ? R.steep : R.err).push(e); es.push(`${x.face}${e.toFixed(2)}`); }
+          R.excess.push(0); line.push(`fit ${es.join(' ')}`); continue; }
         const tr = cubeTracker({ focal }), T = { R: truthP.R, t: truthP.t, focal };
         for (let w = 0; w < WARM; w++) { tr.seed(T); tr.step(rgba, W, H, { state: stateAt(f) }); } // the colors learned near the truth first
         tr.seed(fn(T));
@@ -75,6 +81,6 @@ outer: for await (const chunk of ff.stdout) {
 }
 const med = xs => { if (!xs.length) return null; const v = xs.slice().sort((a, b) => a - b), m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
 const pc = (xs, t) => xs.length ? Math.round(100 * xs.filter(v => v <= t).length / xs.length) : null;
-console.log(`${frames.length} frames with 2+ labeled faces, ${((performance.now() - t0) / 1000).toFixed(0)} s`);
+console.log(`${want.size} frames with 2+ labeled faces and a fitted pose, ${((performance.now() - t0) / 1000).toFixed(0)} s`);
 for (const [k, R] of Object.entries(RES = res)) console.log(`${k.padEnd(6)} faces ≤0.5 st ${pc(R.err, 0.5)}% (median ${med(R.err)?.toFixed(3)}, ${R.err.length}); steep ≤0.5 ${pc(R.steep, 0.5)}% (${R.steep.length}); excess median ${med(R.excess)?.toFixed(3)}, over 0.3 ${100 - pc(R.excess, 0.3)}%; not tracked ${R.lost}`);
 var RES;

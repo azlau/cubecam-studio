@@ -553,7 +553,7 @@ export function lockPose(pose, ev, state) {
   }
   return best;
 }
-export let TRACK = { minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true, recheck: 10, recheckBelow: 0.65, recheckTurns: [0.6, 1.0], recheckMargin: 0.3, gridPose: true, gridFacing: 0.1, reacq: true, reacqEvery: Infinity, reacqMargin: 0.03, thin: false, thinDom: 0.6, thinOther: 0.4, thinFacing: 0.05, thinRamp: 0.25, thinMargin: 0.05, thinGrid: 0.03 };
+export let TRACK = { minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true, recheck: 10, recheckBelow: 0.65, recheckTurns: [0.6, 1.0], recheckMargin: 0.3, gridPose: true, gridFacing: 0.1, reacq: true, reacqEvery: Infinity, reacqMargin: 0.03, steepBelow: 0.5, steepRep: 1, thin: false, thinDom: 0.6, thinOther: 0.4, thinFacing: 0.05, thinRamp: 0.25, thinMargin: 0.05, thinGrid: 0.03 };
 // R and R turned by each of TRACK.turns (radians) either way about each camera axis
 const turnsOf = (R, big = false) => [R, ...[0, 1, 2].flatMap(k => (big ? [...TRACK.turns, ...TRACK.bigTurns] : TRACK.turns).flatMap(a => [a, -a].map(sg => mm(rodrigues([0, 1, 2].map(j => j === k ? sg : 0)), R))))];
 export const setTrack = o => { TRACK = { ...TRACK, ...o }; };
@@ -570,7 +570,8 @@ export function gridCheck(pose, rgba, w, h, cx, cy) {
     es += fa * (ok ? g.moved : GRID.maxMove); ws += fa;
     if (!ok) continue;
     const Hg = gridH(UNIT, g.corners); if (!Hg) continue;
-    for (const [u, v] of GRID16) { const q = hApply(Hg, [u, v]); pts.push({ X: facePt(f, 3 * u - 1.5, 3 * v - 1.5), at: [q[0] / w, q[1] / h] }); }
+    const rep = fa < TRACK.steepBelow ? TRACK.steepRep : 1; // a steep face's points count more (its grooves pin the tilt; few pixels each)
+    for (const [u, v] of GRID16) { const q = hApply(Hg, [u, v]), P = { X: facePt(f, 3 * u - 1.5, 3 * v - 1.5), at: [q[0] / w, q[1] / h] }; for (let k = 0; k < rep; k++) pts.push(P); }
   }
   return { pts, err: ws ? es / ws : GRID.maxMove };
 }
