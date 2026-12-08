@@ -555,7 +555,7 @@ export function lockPose(pose, ev, state) {
   }
   return best;
 }
-export let TRACK = { learn: false, learnFacing: 0.5, learnDecay: 0.85, learnMin: 1.2, learnShare: 0.6, carry: 3, minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true, recheck: 10, recheckBelow: 0.65, recheckTurns: [0.6, 1.0], recheckMargin: 0.3, gridPose: true, gridFacing: 0.1, reacq: true, reacqEvery: Infinity, reacqMargin: 0.03, steepBelow: 0.5, steepRep: 1, thin: false, thinDom: 0.6, thinOther: 0.4, thinFacing: 0.05, thinRamp: 0.25, thinMargin: 0.05, thinGrid: 0.03 };
+export let TRACK = { unknown: false, learn: false, learnFacing: 0.5, learnDecay: 0.85, learnMin: 1.2, learnShare: 0.6, carry: 3, minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true, recheck: 10, recheckBelow: 0.65, recheckTurns: [0.6, 1.0], recheckMargin: 0.3, gridPose: true, gridFacing: 0.1, reacq: true, reacqEvery: Infinity, reacqMargin: 0.03, steepBelow: 0.5, steepRep: 1, thin: false, thinDom: 0.6, thinOther: 0.4, thinFacing: 0.05, thinRamp: 0.25, thinMargin: 0.05, thinGrid: 0.03 };
 // R and R turned by each of TRACK.turns (radians) either way about each camera axis
 const turnsOf = (R, big = false) => [R, ...[0, 1, 2].flatMap(k => (big ? [...TRACK.turns, ...TRACK.bigTurns] : TRACK.turns).flatMap(a => [a, -a].map(sg => mm(rodrigues([0, 1, 2].map(j => j === k ? sg : 0)), R))))];
 export const setTrack = o => { TRACK = { ...TRACK, ...o }; };
@@ -692,7 +692,7 @@ export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
   let lastFull = null, votes = null;
   const working = given => {
     if (!/\?/.test(given)) { lastFull = given; votes = null; return given; }
-    if (!TRACK.learn) return null;
+    if (!TRACK.learn) return TRACK.unknown ? given : null; // (TRACK.unknown: followed with the unknown stickers scored as any color)
     if (!votes) {
       votes = new Float32Array(54 * 6);
       if (lastFull && [4, 13, 22, 31, 40, 49].every(i => given[i] === '?' || given[i] === lastFull[i]))
