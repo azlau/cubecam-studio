@@ -3,6 +3,10 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 70, date: '2026-12-08', title: 'Corners line up by themselves as you label', items: [
+    'After you add or change a face on a frame where another face is labeled, the app checks the cube\'s shape and, when the corners clearly fit only if listed from another corner, re-lists them at once (no corner moves; a message says so). Ctrl+Z takes it back for good. So you no longer need to mind which corner you click first.',
+    'Library → <b>Bring labels up to date</b> does the same to every recording in the folder: each labels.json that changes is first copied to labels.backup-&lt;date&gt;.json, and a table lists what changed and the frames that still fit no cube (a face with the wrong name, or loose corners).',
+  ] },
   { id: 69, date: '2026-12-08', title: 'Line up corners from the cube\'s shape', items: [
     'On a solved or stickerless cube the colors cannot tell which corner of a face is which, so keyframes far apart can list a face\'s corners from different corners, and then the faces fit no cube pose (no 3D pose, no predicted faces). The 3D pose panel now says how many frames with 2 or more faces fit no cube, with links to them.',
     '<b>Line up from the cube\'s shape</b> there turns those keyframes: on each frame with 2 or more faces only one way of listing the corners fits a cube; a keyframe of one face alone follows the pose around it. Ctrl+Z undoes. A face with the wrong name (1–6) or loose corners it leaves for you.',

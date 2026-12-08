@@ -7,7 +7,7 @@ import { solved, centersOnly, applyAlg, randomScramble, validate, remapAlg, orie
 import { orientPicker } from './orient-ui.js';
 
 { const v = $('#appVer'); v.textContent = v.textContent.startsWith('__') ? 'Version: local copy' : `Version ${v.textContent}`; }
-import { initAnnotator, openAnnotator, closeAnnotator } from './annotate.js';
+import { initAnnotator, openAnnotator, closeAnnotator, upgradeLabels } from './annotate.js';
 import { importFrom, importSummary } from './import.js';
 import { addVideoDialog } from './addvideo.js';
 import { detectFaces } from './detect.js';
@@ -111,6 +111,24 @@ async function runImportFrom(src) {
   } catch (e) { toast(e.message, 'error'); return null; }
 }
 window.__importFrom = runImportFrom; // for automated tests
+// Bring labels up to date: what newer versions of the app do to labels as they are made, done to every recording here
+// (today: corners lined up from the cube's shape). Each changed labels.json is backed up first.
+$('#libUpgrade').onclick = async () => {
+  if (!await confirmDialog({ title: 'Bring labels up to date', body: 'Checks the labels of every recording in this folder and lines up face corners listed from a different corner (judged from the cube\'s shape; no corner moves). Each labels.json that changes is first copied to labels.backup-<date>.json in its folder. Faces with the wrong name are only listed, for you to fix.', ok: 'Check all recordings' })) return;
+  const btn = $('#libUpgrade'); btn.disabled = true; btn.textContent = 'Checking…';
+  try {
+    const res = await upgradeLabels(await store.list());
+    const ch = res.filter(r => r.turned), d = $('#dlg');
+    const row = r => `<tr><td>${esc(r.name)}</td><td>${r.skipped ? `<span class="mut">skipped: ${esc(r.skipped)}</span>` : r.turned ? `${r.turned} keyframe${r.turned > 1 ? 's' : ''} lined up (frame${r.frames.length > 1 ? 's' : ''} ${r.frames.slice(0, 10).join(', ')}${r.frames.length > 10 ? ', …' : ''})` : 'up to date'}</td><td>${r.unfit?.length ? `${r.unfit.length} frame${r.unfit.length > 1 ? 's' : ''} still fit no cube: ${r.unfit.slice(0, 8).join(', ')}${r.unfit.length > 8 ? ', …' : ''}` : ''}</td></tr>`;
+    d.className = 'wide';
+    d.innerHTML = `<form method="dialog"><h3>Labels brought up to date</h3><p>${ch.length ? `${ch.length} of ${res.length} recordings changed (a backup of each is in its folder).` : `All ${res.length} recordings were up to date.`} Frames that still fit no cube have a face with the wrong name, or loose corners: open the recording, the 3D pose panel lists them.</p>
+      <table class="bench-t" id="upgradeRes"><thead><tr><th>Recording</th><th>Corners</th><th>Still to check</th></tr></thead><tbody>${res.map(row).join('')}</tbody></table>
+      <div class="dlg-actions"><button class="btn primary" value="ok">Close</button></div></form>`;
+    d.onclose = () => { d.className = ''; };
+    d.showModal(); renderLibrary();
+  } catch (e) { toast('Could not update the labels: ' + e.message, 'error'); }
+  finally { btn.disabled = false; btn.textContent = 'Bring labels up to date'; }
+};
 $('#libImport').onclick = async () => {
   let src; try { src = await window.showDirectoryPicker({ id: 'cubecam-import', mode: 'read' }); } catch (e) { if (e.name !== 'AbortError') toast(e.message, 'error'); return; }
   runImportFrom(src);

@@ -77,7 +77,7 @@ export async function openAnnotator({ id, dir }) {
   video.requestVideoFrameCallback(onVideoFrame);
   seek(0);
   updateTimer(); $('#annTimer').onclick = () => setTab('details');
-  window.__ann = A; window.__evidence = evidenceAt; window.__calibrate = calibrateColors; window.__colorModel = () => calibrated() ? cmodel() : null; window.__stateAt = f => stateAt(f); window.__stickers = stickersHere; window.__quadTiles = () => quadTiles(A.L.W, A.L.H); window.__trackAt = trackAt; window.__posePreds = posePreds; window.__tlGeo = () => tlGeo; window.__twists = () => A.labels.tracks.flatMap(t => twists(t.keyframes).map(f => t.face + f)); // for automated tests
+  window.__ann = A; window.__evidence = evidenceAt; window.__calibrate = calibrateColors; window.__colorModel = () => calibrated() ? cmodel() : null; window.__stateAt = f => stateAt(f); window.__stickers = stickersHere; window.__quadTiles = () => quadTiles(A.L.W, A.L.H); window.__trackAt = trackAt; window.__posePreds = posePreds; window.__tlGeo = () => tlGeo; window.__edited = () => changed(); window.__twists = () => A.labels.tracks.flatMap(t => twists(t.keyframes).map(f => t.face + f)); // for automated tests
 }
 
 export async function closeAnnotator() {
@@ -566,7 +566,8 @@ function updateUndo() {
   $('#annUndo').disabled = !u; $('#annUndo').title = u ? `Undo: ${u.label} (${m}Z)` : 'Nothing to undo';
   $('#annRedo').disabled = !r; $('#annRedo').title = r ? `Redo: ${r.label} (${m}Shift+Z)` : 'Nothing to redo';
 }
-function changed(side = true) { autoCalibrate(); A.ver = (A.ver || 0) + 1; A.dirty = true; setSave('busy', 'Unsaved'); saveNow(); requestRender(); drawTimeline(); if (side) renderSide(); }
+function changed(side = true) { autoCalibrate(); A.ver = (A.ver || 0) + 1; A.dirty = true; setSave('busy', 'Unsaved'); saveNow(); requestRender(); drawTimeline(); if (side) renderSide(); autoLineSoon(); }
+const autoLineSoon = debounce(() => { if (A && !drag && A.noAutoLine !== A.ver) autoLineUp(A.cur); }, 400);
 function undo(redo) {
   if (!A || drag || A.trk) return;
   const from = redo ? A.redo : A.undo, to = redo ? A.undo : A.redo;
@@ -578,7 +579,7 @@ function undo(redo) {
   if (!A.labels.moves.some(m => m.id === A.msel)) A.msel = null;
   if (A.mode === 'new') cancelNew();
   if (e.f !== A.cur) { video.pause(); seek(e.f); } // show the frame where the change was made
-  changed(); updateUndo();
+  changed(); A.noAutoLine = A.ver; updateUndo(); // what undo brings back is not lined up again
   toast(`${redo ? 'Redone' : 'Undone'}: ${e.label}${e.f !== undefined ? ` · frame ${e.f}` : ''}`);
 }
 
@@ -677,7 +678,8 @@ const perms = () => SHIFT_PERM ||= [0, 1, 2, 3].map(s => {
 function shiftKey(key, s) {
   s = ((s % 4) + 4) % 4; if (!s) return key;
   const inv = new Map(perms()[s].map((k, k2) => [k, k2]));
-  return { ...key, corners: key.corners.map((_, i) => key.corners[(i + s) % 4].slice()), occluded: (key.occluded || []).map(k => inv.get(k)) };
+  const corners = key.corners.map((_, i) => key.corners[(i + s) % 4].slice());
+  return { ...key, corners, occluded: (key.occluded || []).map(k => inv.get(k)), ...(key.grid ? { grid: rekeyGrid(key.grid, key.corners, corners) } : {}) };
 }
 // Corner order: the corners of neighboring keyframes must be listed from the same physical corner, or the stickers
 // of one of them are drawn turned and the corners are interpolated across the face. cornerShift finds the shift s
@@ -711,13 +713,13 @@ function lineUp() {
 // cube's shape can: on a frame with 2 or more keyed faces only one way of listing each face's corners fits one cube
 // (the next best is off by tens of px). Keyframes of one face alone follow the pose interpolated from those frames.
 // Returns the keyframes to turn: [{ t, k, s, f }] (shiftKey(k, s)), and how many frames were judged.
-function shapeShifts(a) {
+function shapeShifts(a, only = null) { // only: a Set of frames to judge (the anchors for one face alone still come from all)
   const { W, H } = vidSize(a), byF = new Map(), out = [], anchors = [], fixed = new Set();
   for (const t of a.labels.tracks) for (const k of t.keyframes) { if (!byF.has(k.f)) byF.set(k.f, []); byF.get(k.f).push({ t, k }); }
   const fs = [...byF.keys()].sort((x, y) => x - y);
   let judged = 0;
   for (const f of fs) {
-    const xs = byF.get(f); if (xs.length < 2 || xs.length > 4) continue;
+    const xs = byF.get(f); if (xs.length < 2 || xs.length > 4 || (only && !only.has(f))) continue;
     const res = [];
     for (let m = 0; m < 4 ** xs.length; m++) {
       const sh = xs.map((_, i) => Math.floor(m / 4 ** i) % 4);
@@ -731,15 +733,17 @@ function shapeShifts(a) {
     judged++; if (b.p.rms <= POSE_MAX_RMS) anchors.push({ ...b.p, f });
     xs.forEach((x, i) => { fixed.add(x.k); if (b.sh[i]) out.push({ ...x, s: b.sh[i], f }); });
   }
+  if (only) { for (const n of poseNodes(a).list) if (!n.single && !anchors.some(x => x.f === n.f)) anchors.push(n); anchors.sort((x, y) => x.f - y.f); } // judging a few frames: the poses fitted already
   for (const f of fs) {
-    const xs = byF.get(f); if (xs.length !== 1 || fixed.has(xs[0].k)) continue;
+    const xs = byF.get(f); if (xs.length !== 1 || fixed.has(xs[0].k) || (only && !only.has(f))) continue;
     const ip = interpPose(anchors, f); if (!ip) continue;
-    const i = anchors.findIndex(n => n.f > f); if (i > 0 && anchors[i].f - anchors[i - 1].f > 120 && !anchors.some(n => n.f === f)) continue; // too far apart to trust
+    const i = anchors.findIndex(n => n.f > f); if (i > 0 && anchors[i].f - anchors[i - 1].f > 90 && !anchors.some(n => n.f === f)) continue; // too far apart to trust
     const { t, k } = xs[0], pred = projFace(ip, t.face, t.rot); if (!pred) continue;
     const ar = W / H, cost = sh => pred.reduce((sum, q, j) => sum + Math.hypot((k.corners[(j + sh) % 4][0] - q[0]) * ar, k.corners[(j + sh) % 4][1] - q[1]), 0);
     const cs = [0, 1, 2, 3].map(cost), best = cs.indexOf(Math.min(...cs)), next = Math.min(...cs.filter((_, j) => j !== best));
     judged++;
-    if (best && next > 2 * cs[best]) out.push({ t, k, s: best, f });
+    const side = (Math.hypot((pred[1][0] - pred[0][0]) * ar, pred[1][1] - pred[0][1]) + Math.hypot((pred[2][0] - pred[1][0]) * ar, pred[2][1] - pred[1][1])) / 2;
+    if (best && next > 2 * cs[best] && cs[best] / 4 < 0.3 * side) out.push({ t, k, s: best, f }); // clearly that order, and the pose around it agrees
   }
   return { out, judged };
 }
@@ -750,6 +754,49 @@ function unfitFrames(a) {
   const multi = [...fs].filter(([, n]) => n >= 2).map(([f]) => f);
   const bad = multi.filter(f => !N.byF.has(f)).sort((x, y) => x - y);
   return { multi: multi.length, bad: bad.length, frames: bad };
+}
+// While labeling: after an edit, the keyframes on the edited frame whose corners clearly fit the cube only when listed
+// from another corner are turned at once (no corner moves; Ctrl+Z undoes it on its own). Off with prefs autoLineUp.
+let autoLineBusy = false;
+function autoLineUp(f) {
+  if (autoLineBusy || !A || prefs.get('autoLineUp', true) === false) return;
+  if (!A.labels.tracks.some(t => t.keyframes.some(k => k.f === f))) return;
+  let out; try { out = shapeShifts(A, new Set([f])).out; } catch { return; }
+  if (!out.length) return;
+  autoLineBusy = true;
+  try {
+    snap('Line up corners from the cube');
+    for (const { k, s } of out) Object.assign(k, shiftKey(k, s));
+    changed();
+    toast(`Frame ${f}: ${out.map(x => FACE_NAMES[x.t.face]).join(', ')} corners re-listed to fit the cube (no corner moved; Ctrl+Z undoes).`, 'ok');
+  } finally { autoLineBusy = false; }
+}
+// Library → Bring labels up to date: lines up the corners of every recording from the cube's shape. A changed
+// labels.json is first copied to labels.backup-<time>.json. Returns [{ id, name, turned, frames, skipped }].
+export async function upgradeLabels(recs) {
+  const res = [], when = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '_');
+  for (const r of recs) {
+    const row = { id: r.id, name: r.meta?.name || r.id, turned: 0, frames: [] };
+    try {
+      if (!r.labels?.tracks?.length) { row.skipped = 'no faces labeled'; res.push(row); continue; }
+      if (!r.meta?.video?.width) { row.skipped = 'video size not recorded'; res.push(row); continue; }
+      const fr = await store.readJSON(r.dir, 'frames.json'), fps = r.meta.video.fps_nominal || 30;
+      const a = { id: r.id, dir: r.dir, meta: r.meta, labels: normalize(r.labels, r.id), ver: 0,
+        frames: fr?.timestamps_us || Array.from({ length: r.labels.frame_count || 1 }, (_, i) => Math.round(i * 1e6 / fps)), approx: !fr?.timestamps_us,
+        time: { active_s: +r.labels.annotation_time?.active_s || 0, by: { ...(r.labels.annotation_time?.by || {}) } } };
+      const { out } = shapeShifts(a);
+      if (out.length) {
+        await store.writeJSON(r.dir, `labels.backup-${when}.json`, r.labels);
+        for (const { k, s } of out) Object.assign(k, shiftKey(k, s));
+        a.ver = 1; a.nodes = null; a.focal = null;
+        await store.writeJSON(r.dir, 'labels.json', serialize(a));
+      }
+      row.turned = out.length; row.frames = [...new Set(out.map(x => x.f))].sort((x, y) => x - y);
+      row.unfit = unfitFrames({ ...a, ver: 2 }).frames;
+    } catch (e) { row.skipped = e.message; }
+    res.push(row);
+  }
+  return res;
 }
 function shapeLineUp() {
   const { out, judged } = shapeShifts(A);
