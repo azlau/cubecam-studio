@@ -185,6 +185,14 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
     await p.mouse.click(tm.b[0] + tm.x, tm.b[1] + tm.y); await p.waitForTimeout(300);
     check(await A(() => !window.__ann.psel), 'the Parts row no longer has it (only parts without a face)');
   }
+  { // J (next to label) counts a frame with only parts as labeled: a part on the suggested frame moves the suggestion
+    await p.keyboard.press('j'); await p.waitForTimeout(200);
+    const f1 = await A(() => window.__ann.cur);
+    await A(f => { const L = window.__ann.labels; L.pieces.push({ ...L.pieces[0], id: 'jtest', f }); }, f1);
+    await p.keyboard.press('j'); await p.waitForTimeout(200);
+    check(await A(() => window.__ann.cur) !== f1, `J skips frame ${f1} once it has a part`);
+    await A(() => { const L = window.__ann.labels; L.pieces = L.pieces.filter(x => x.id !== 'jtest'); });
+  }
   await p.keyboard.press('n'); await p.keyboard.press('Escape'); await p.waitForTimeout(80);
   check(await A(() => window.__ann.mode) === 'select', 'Esc leaves New face');
   check(errs.length === 0, 'no page errors: ' + errs.join(' | '));

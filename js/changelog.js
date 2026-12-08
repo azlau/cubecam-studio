@@ -3,6 +3,12 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 68, date: '2026-12-08', title: 'The Cube state tab shows this frame; paint stickers from the Faces tab', items: [
+    'The net in the Cube state tab now shows the cube <b>on the current frame</b>, with the moves marked so far done (it changes as you step through the video, and when you mark a move). Painting a sticker there sets it as seen on this frame; the moves are taken back for you. The tab says in plain words how the cube is worked out: from a starting point (Set solved, Centers only or a scramble at that frame) with your marked moves done on it. New section is now <b>Start again here</b>.',
+    'Under the selected face\'s stickers in the Faces tab there is a row of colors: pick one, then click a sticker to change its color as seen on this frame. Click the color again to go back to marking stickers covered.',
+    'A paint that would make the cube impossible (a color 10 times, a piece that does not exist or appears twice) is refused with the reason; Shift+click paints anyway, for when a sticker painted earlier is the wrong one.',
+    '<kbd>J</kbd> (Next to label) no longer suggests a frame you labeled only with parts (partial grids).',
+  ] },
   { id: 67, date: '2026-12-08', title: 'Cube state in sections; parts on their face\'s row', items: [
     'The Cube state tab now sets the state of the <b>section</b> the current frame is in (named at the top): Set solved, Centers only, a scramble and the net change only those frames. <b>New section from here</b> gives the frames from this one on a state of their own; <b>Turns not marked from here</b> is one where only the centers count (it replaces First turn starts here). Sections are listed in the tab and marked on the Moves row.',
     'A part of a face can have any face (1–6), not only when its centre is in it; <b>R</b> now also offers “centre not in this part”. A part with a face shows on that face\'s row of the timeline; the Parts row shows the ones without a face.',

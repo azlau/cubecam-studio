@@ -36,7 +36,7 @@ const key = (f, face) => ({ f, corners: truth[f][face].corners, occluded: [], sr
   const cubeTab = async () => { await p.click('.ann-side .tabs button[data-tab="cube"]'); await p.waitForTimeout(150); };
   const act = async a => { await p.click(`#tab-cube [data-act="${a}"]`); await p.waitForTimeout(200); };
   await cubeTab();
-  check(/section 0–179/.test(await p.locator('#secSec h3').textContent()) && await p.locator('#secSec [data-act="secDel"]').count() === 0, 'Cube tab: one section, 0–179, no Delete');
+  check(/frames 0–179/.test(await p.locator('#secSec h3').textContent()) && await p.locator('#secSec [data-act="secDel"]').count() === 0, 'Cube tab: one section, 0–179, no Delete');
   await go(100); await cubeTab();
   check(/\(100\)/.test(await p.locator('#secSec [data-act="secNew"]').textContent()), 'New section names the current frame');
   await act('secTurns');
@@ -47,7 +47,7 @@ const key = (f, face) => ({ f, corners: truth[f][face].corners, occluded: [], sr
   await go(50); await cubeTab(); await act('secNew');
   check(await stateAt(50) === STATE && (await p.evaluate(() => window.__ann.labels.cube.sections.length)) === 2, 'New section from 50, in the state the cube is in there');
   await go(60); await cubeTab();
-  check(/section 50–99/.test(await p.locator('#secSec h3').textContent()), 'on frame 60: section 50–99');
+  check(/frames 50–99/.test(await p.locator('#secSec h3').textContent()), 'on frame 60: section 50–99');
   await act('solved');
   const S0 = solved({ top: 'W', front: 'G' });
   check(await stateAt(60) === S0 && await stateAt(49) === STATE && await stateAt(100) === centers, 'Set solved changes only this section (50–99)');
@@ -65,6 +65,30 @@ const key = (f, face) => ({ f, corners: truth[f][face].corners, occluded: [], sr
   await cubeTab(); await p.screenshot({ path: SP + '/tf_cube.png' });
   await p.click('#secSec .chip[data-sec="100"]'); await p.waitForTimeout(300);
   check(await p.evaluate(() => window.__ann.cur) === 100, 'a section chip goes to its first frame');
+  await p.waitForTimeout(1500);
+  // paint a sticker of the selected face from the Faces tab (into this section's state); the centre stays; G again stops
+  await go(40); await p.click('.ann-side .tabs button[data-tab="faces"]'); await p.waitForTimeout(150);
+  await p.evaluate(() => { window.__ann.sel = window.__ann.labels.tracks[0].id; }); await go(41); await go(40);
+  await p.click('[data-fpaint="G"]'); await p.waitForTimeout(150);
+  const pb = await stateAt(40); await p.click('.mini [data-occ="0"]'); await p.waitForTimeout(200);
+  check(await stateAt(40) === pb && /Not painted: .*(10 times|not a real piece|twice)/.test(await p.locator('.toast').last().textContent()), 'a paint that makes the cube impossible is refused, with the reason');
+  await p.click('.mini [data-occ="0"]', { modifiers: ['Shift'] }); await p.waitForTimeout(200);
+  const pa = await stateAt(40), mini = await p.evaluate(() => [...document.querySelectorAll('.mini [data-occ]')].map(b => b.textContent).join(''));
+  check(pa !== pb && mini[0] === 'G' && await stateAt(120) === centers, `Shift+click paints it anyway (${mini}); the centers-only section is untouched`);
+  await p.click('.mini [data-occ="4"]', { modifiers: ['Shift'] }); await p.waitForTimeout(150);
+  check(await stateAt(40) === pa, 'the centre is not painted');
+  await p.click('[data-fpaint="G"]'); await p.waitForTimeout(150);
+  await p.click('.mini [data-occ="1"]'); await p.waitForTimeout(150);
+  check(await stateAt(40) === pa && await p.evaluate(() => window.__ann.labels.tracks[0].keyframes.some(k => k.occluded.length)), 'G again: a click marks a sticker covered as before');
+  await p.waitForTimeout(1500);
+  // in the centers-only section a consistent paint goes through without Shift
+  await go(144); await p.waitForTimeout(200);
+  if (await p.locator('.mini [data-occ="0"]:not([disabled])').count()) {
+    await p.click('[data-fpaint="G"]'); await p.waitForTimeout(150);
+    await p.click('.mini [data-occ="0"]'); await p.waitForTimeout(200);
+    { const s144 = await stateAt(144), tt = await p.locator('.toast').last().textContent().catch(() => ''); check(s144 !== centers && s144.split('').filter(c => c !== '?').length === 7 && await stateAt(99) === pa, `in the centers-only section a possible color paints at once (only that section) (${s144.split('').filter(c => c !== '?').length} known; ${tt})`); }
+    await p.click('[data-fpaint="G"]'); await p.waitForTimeout(150);
+  } else check(false, 'the U face is labeled on frame 144');
   await p.waitForTimeout(1500);
   // the first version's cube.turns_from becomes a section
   await p.evaluate(async st => { const d = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('recordings')).getDirectoryHandle('tf');

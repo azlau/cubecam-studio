@@ -445,3 +445,7 @@ details.more .sub > h4 { margin: 0 0 6px; font-size: 13px; display: flex; justif
 .part-row .pr-f { width: 38px; font-variant-numeric: tabular-nums; color: #c4cad4; }
 .part-row .size-ico { color: #3fd0ff; }
 .part-row .pr-face { min-width: 20px; height: 18px; border-radius: 4px; display: inline-grid; place-items: center; font-weight: 700; font-size: 11px; background: #2a303b; color: #c4cad4; }
+/* the selected face's stickers with a palette to paint them (Faces tab) */
+.mini-col { display: flex; flex-direction: column; gap: 6px; }
+.palette.fpal { justify-content: flex-start; gap: 3px; margin: 0; width: 140px; }
+.palette.fpal button { width: 17px; height: 17px; border-radius: 4px; font-size: 9px; padding: 0; border-width: 1px; }

@@ -238,19 +238,19 @@ function stateAt(f, a = A) {
 }
 // a new section from this frame: in the state the cube is in here (turns: only the centers, for turns not marked)
 function addSection(turns) {
-  const f = A.cur; if (f <= 0) return toast('Frame 0 starts the first section: set its state with the buttons below.');
+  const f = A.cur; if (f <= 0) return toast('Frame 0 is already a starting point: set the cube there with the buttons below.');
   const secs = A.labels.cube.sections ||= [], ex = secs.find(x => x.f === f);
-  if (ex && !turns) return toast(`A section already starts on frame ${f}.`);
+  if (ex && !turns) return toast(`Frame ${f} is already a starting point.`);
   snap(turns ? 'Turns not marked from here' : 'New cube state section');
   const st = turns ? centersKept(stateAt(f)) : stateAt(f);
   if (ex) Object.assign(ex, { state: st, source: 'turns' }); else { secs.push({ f, state: st, source: turns ? 'turns' : 'manual' }); secs.sort((a, b) => a.f - b.f); }
   changed(); drawTimeline(); setTab('cube');
-  toast(turns ? `From frame ${f} only the centers count (turns not marked); before it the state holds.` : `New section from frame ${f}, in the state the cube is in here: set it with the buttons or the net; earlier frames keep theirs.`, 'ok');
+  toast(turns ? `From frame ${f} only the centers count (turns not marked); before it the state holds.` : `From frame ${f} the cube is worked out from here. It starts as the cube on this frame; change it with the net or the buttons. Earlier frames are not affected.`, 'ok');
 }
 function delSection() {
   const sc = sectionAt(); if (sc.i < 0) return;
   snap('Delete cube state section'); A.labels.cube.sections.splice(sc.i, 1); if (!A.labels.cube.sections.length) delete A.labels.cube.sections;
-  changed(); drawTimeline(); toast(`Section removed: frames ${sc.f0}–${sc.f1} now follow the section before.`, 'ok');
+  changed(); drawTimeline(); toast(`Starting point removed: frames ${sc.f0}–${sc.f1} are worked out from the one before.`, 'ok');
 }
 const SOURCE_TXT = { solved: 'solved', scramble: 'scramble', manual: 'set by hand', turns: 'turns not marked: centers only' };
 // the section frame f is in: { x (the labels.cube object for the start, else the section), i (-1 for the start), f0, f1 }
@@ -366,7 +366,7 @@ function movesSection() {
     ${n ? `<p class="mut sm">On this frame: after ${movesDone(A.cur).length} of ${n}${m ? `, <b>${esc(m.move)}</b> turning` : ''}.${end ? isSolved(end) ? ' After the last move the cube is solved.' : validate(end).unknown ? '' : ' After the last move the cube is not solved: a move may be missing or wrong.' : ''}${nu ? ` ${nu} not reviewed.` : ''}</p>
     <div class="mvlist">${ms.map(x => `<button data-mv="${x.id}" class="${x.id === sel ? 'sel' : ''}${unreviewedMove(x) ? ' unrev' : ''}${m === x ? ' now' : ''}" title="frames ${x.f0}–${x.f1}${unreviewedMove(x) ? ', not reviewed' : ''}">${esc(x.move)}</button>`).join('')}</div>` : ''}
     ${A.ref ? `<button class="btn sm" data-act="loadRef">${n ? 'Replace with' : 'Load'} the true moves (${A.ref.moves?.length || 0})</button>` : ''}
-    <p class="mut sm">The net below is the start state, before the first move. <kbd>X</kbd> adds a move at this frame (or changes the selected one); drag a move or its ends on the timeline; <kbd>Delete</kbd> removes the selected move; <kbd>,</kbd> / <kbd>.</kbd> go to the previous / next move.</p></div>`;
+    <p class="mut sm">The net below shows the cube on this frame, after the moves done by now. <kbd>X</kbd> adds a move at this frame (or changes the selected one); drag a move or its ends on the timeline; <kbd>Delete</kbd> removes the selected move; <kbd>,</kbd> / <kbd>.</kbd> go to the previous / next move.</p></div>`;
 }
 
 /* ================= 3D pose ================= */
@@ -2116,7 +2116,7 @@ function skipSuggested() { if (!A?.suggested) return; (A.skipSuggest ||= new Set
 function suggestFrame() {
   const N = A.frames.length, fps = A.meta.video?.fps_nominal || 30, moves = A.labels.moves, skip = A.skipSuggest ||= new Set();
   const inMove = f => moves.some(m => f >= m.f0 - 2 && f <= m.f1 + 2);
-  const labeled = [...new Set(truthKeys().map(x => x.k.f))].sort((x, y) => x - y);
+  const labeled = [...new Set([...truthKeys().map(x => x.k.f), ...pieces().map(x => x.f)])].sort((x, y) => x - y); // faces or parts (partial grids) by hand
   const gapTo = f => { let d = Infinity; for (const g of labeled) d = Math.min(d, Math.abs(g - f)); for (const g of skip) d = Math.min(d, Math.abs(g - f)); return d; }; // skipped frames push suggestions away too
   const spread = f => Math.min(1, gapTo(f) / (0.7 * fps));
   const ok = f => !inMove(f) && !skip.has(f) && !labeled.includes(f);
@@ -2409,7 +2409,27 @@ async function delTrack() {
   if (t.keyframes.length > 1 && !await confirmDialog({ title: 'Delete face track?', body: `This removes all ${t.keyframes.length} keyframes of the ${FACE_NAMES[t.face]} face track.`, ok: 'Delete', danger: true })) return;
   snap(`Delete ${FACE_NAMES[t.face]} face track`); A.labels.tracks = A.labels.tracks.filter(x => x !== t); A.sel = null; changed();
 }
-function toggleOcc(k) {
+// A paint that would make the cube impossible (a color 10 times, a piece that does not exist or appears twice) is
+// refused with the reason; Shift overrides (when the sticker painted before was the wrong one). Returns the reason or null.
+function paintProblem(before, after) {
+  const was = new Set(validate(before).errors), now = validate(after).errors.filter(e => !was.has(e));
+  return now.length ? now[0] : null;
+}
+const refusePaint = why => toast(`Not painted: ${why} The cube state would be impossible; Shift+click paints anyway (if a sticker painted earlier is the wrong one).`, 'error');
+// a sticker of the selected face painted from the Faces tab (its palette): written into the cube state of the section
+// this frame is in, taken back through the moves done since the section began, so it is this sticker as seen here
+function paintFaceSticker(k, color, force = false) {
+  const t = selTrack(), at = t && trackAt(t, A.cur); if (!at) return toast('The selected face is not labeled on this frame.');
+  if (k === 4) return toast('The centre names the face: to change which face this is, use the face buttons above (1–6).');
+  if (moveAt(A.cur)) return toast('A layer is turning on this frame: paint on a frame before or after the move.');
+  const st = stateAt(A.cur), cur = faceStickers(st, t.face, t.rot)[k]; if (cur === color) return;
+  const local = Array(9).fill(null); local[k] = color;
+  const sc = sectionAt(), now = setFaceFromLocal(st, t.face, t.rot, local), done = movesDone(A.cur).filter(m => sc.i < 0 || m.f1 > sc.f0).map(m => m.move).join(' ');
+  const next = done ? applyAlg(now, invertAlg(done)) : now, why = !force && paintProblem(sc.x.state, next); if (why) return refusePaint(why);
+  snap('Paint sticker'); sc.x.state = next; sc.x.source = 'manual'; changed();
+}
+function toggleOcc(k, force = false) {
+  if (A.fpaint) return paintFaceSticker(k, A.fpaint, force);
   const t = selTrack(), at = t && trackAt(t, A.cur); if (!at) return toast('The selected face is not labeled on this frame.');
   snap(at.occ.includes(k) ? 'Uncover sticker' : 'Mark sticker covered'); const occ = new Set(at.occ); occ.has(k) ? occ.delete(k) : occ.add(k);
   setKey(t, A.cur, at.corners.map(q => q.slice()), [...occ]); changed();
@@ -2799,7 +2819,8 @@ function renderFaces() {
       <div class="face-pick" role="group" aria-label="Which face is this">${FACES.split('').map((f, i) => { const c = COLORS[centerOf(f)]; return `<button data-face="${f}" aria-pressed="${f === t.face}" class="${used.has(f) ? 'used' : ''}" style="background:${c.hex};color:${c.ink}" title="${FACE_NAMES[f]} (${i + 1})">${f}<br>${i + 1}</button>`; }).join('')}</div>
       <p class="mut sm" style="margin:-4px 0 10px">${(() => { const sk = selectedKeys(t), seg = sk || segmentKeys(t, A.cur); return sk ? `1–6 and R apply to the ${sk.length} selected keyframe${sk.length === 1 ? '' : 's'}` : seg.length === ks.length ? 'Changes the whole track' : `Moves this appearance only (frames ${seg[0].f}–${seg.at(-1).f})`; })()}. Drag keyframes on the timeline to move them too.</p>
       <div class="ed-row">
-        <div class="mini" role="group" aria-label="Stickers as seen in the image; click to mark covered">${cols.map((c, k) => `<button data-occ="${k}" class="${occ.has(k) ? 'occ' : ''} ${chk?.[k] ? 'ck-' + chk[k].status : ''}" ${chk?.[k]?.det ? `data-det="${chk[k].det}"` : ''} style="background:${COLORS[c].hex};color:${COLORS[c].ink}" aria-pressed="${occ.has(k)}" title="${COLORS[c].name}${occ.has(k) ? ' (covered)' : ''}" ${at ? '' : 'disabled'}>${c}</button>`).join('')}</div>
+        <div class="mini-col"><div class="mini" role="group" aria-label="Stickers as seen in the image; click to mark covered, or to paint with the color picked below">${cols.map((c, k) => `<button data-occ="${k}" class="${occ.has(k) ? 'occ' : ''} ${chk?.[k] ? 'ck-' + chk[k].status : ''}" ${chk?.[k]?.det ? `data-det="${chk[k].det}"` : ''} style="background:${COLORS[c].hex};color:${COLORS[c].ink}" aria-pressed="${occ.has(k)}" title="${COLORS[c].name}${occ.has(k) ? ' (covered)' : ''}${A.fpaint ? ` – click to paint ${COLORS[A.fpaint].name}` : ' – click to mark covered'}" ${at ? '' : 'disabled'}>${c}</button>`).join('')}</div>
+        <div class="palette fpal" role="group" aria-label="Paint this face's stickers">${[...COLOR_KEYS, '?'].map(k => `<button data-fpaint="${k}" aria-pressed="${A.fpaint === k}" style="background:${COLORS[k].hex};color:${COLORS[k].ink}" title="Paint: pick ${COLORS[k].name}, then click stickers of this face (click again to stop)">${k}</button>`).join('')}</div></div>
         <div class="ed-actions">
           <div class="row"><button class="btn sm" data-act="rotL" title="Rotate left (Shift R)" aria-label="Rotate left"><svg style="transform:scaleX(-1)"><use href="#i-rot"/></svg></button><button class="btn sm" data-act="rotR" title="Rotate right (R)" aria-label="Rotate right"><svg><use href="#i-rot"/></svg></button></div>
           <button class="btn sm" data-act="fill" title="Turn this appearance to match the known colors and fill unknown stickers from the image (C)" ${at ? '' : 'disabled'}>Read colors <kbd>C</kbd></button>
@@ -2812,7 +2833,7 @@ function renderFaces() {
       ${(() => { const n = trackerCovers().length; return n ? `<p class="ccheck warn" id="coverWarn"><b>Covers from the tracker</b> · ${n} tracked keyframe${n > 1 ? 's have' : ' has'} stickers marked covered by an earlier version of the tracker, often wrongly (a cover also holds until the next keyframe). <button class="btn sm" data-act="clearCovers">Clear them</button></p>` : ''; })()}
       ${(() => { const tw = twists(segmentKeys(t, A.cur)); return tw.length ? `<p class="ccheck bad" id="twistWarn"><b>Corners turned</b> · ${tw.length === 1 ? `The keyframes before and at frame ${tw[0]} list` : `${tw.length} pairs of keyframes (at frames ${tw.join(', ')}) list`} their corners from different corners of the face, so the stickers of one are drawn turned (red on the timeline). <button class="btn sm" data-act="lineup">Line up corners</button></p>` : ''; })()}
       ${sum ? `<p class="ccheck ${sum.cls}" id="colorCheck"><b>Color check</b> · ${esc(sum.text)}</p>` : ''}
-      <p class="mut sm" style="margin:10px 0 0">${status}. Click a sticker to mark it covered by a finger.${checkOn ? ' Outer rings show the color the camera sees (V hides them).' : ''} To delete the whole track, use the bin by its row on the timeline (or Shift+Delete).</p>
+      <p class="mut sm" style="margin:10px 0 0">${status}. ${A.fpaint ? `Painting ${esc(COLORS[A.fpaint].name)}: click a sticker to change its color as seen on this frame; click ${A.fpaint} again to stop.` : 'Click a sticker to mark it covered by a finger; to change its color, pick one under the stickers, then click the sticker.'}${checkOn ? ' Outer rings show the color the camera sees (V hides them).' : ''} To delete the whole track, use the bin by its row on the timeline (or Shift+Delete).</p>
     </div>`;
   }
   // two opposite faces (U and D, R and L, F and B) can never both be in view: one of them is the wrong face
@@ -2861,8 +2882,12 @@ function poseSection() {
     <div class="det-row" style="margin-top:6px"><label class="switch" title="Between keyframes, faces follow the cube's 3D pose interpolated smoothly, instead of corners moving in straight lines"><input type="checkbox" data-act="poseInterp" ${poseInterp ? 'checked' : ''}><span></span>3D interpolation</label></div>
     ${cam ? `<p class="mut sm" style="margin:6px 0 0">${cam}</p>` : ''}</div>`;
 }
+// the moves done by frame f since the section it is in began (these turn the section's start state into frame f's)
+const movesInSection = (f = A.cur, sc = sectionAt(f)) => movesDone(f).filter(m => sc.i < 0 || m.f1 > sc.f0);
 function renderCube() {
-  const sc = sectionAt(), st = sc.x.state, v = validate(st), t = selTrack();
+  // the net shows the cube on this frame: the section's start state with its moves done by now; painting it changes
+  // the start state so that this frame shows the paint
+  const sc = sectionAt(), st = stateAt(A.cur), v = validate(st), t = selTrack(), nMv = movesInSection().length, mNow = moveAt(A.cur);
   const hl = t ? FACES.indexOf(t.face) : -1;
   const pos = { U: [3, 0], L: [0, 3], F: [3, 3], R: [6, 3], B: [9, 3], D: [3, 6] };
   let cells = '';
@@ -2874,16 +2899,17 @@ function renderCube() {
     : `<div class="valid ${v.errors.length ? 'bad' : ''}"><b>${v.errors.length ? 'Impossible state' : `${v.unknown} sticker${v.unknown === 1 ? '' : 's'} unknown`}</b>${v.errors.length ? `<ul>${v.errors.slice(0, 6).map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : '<br><span class="mut sm">Fill them with the palette, or select a face in the video and press <kbd>C</kbd> to read its colors from the image.</span>'}</div>`;
   const secs = [{ f: 0, x: A.labels.cube }, ...sections().map(x => ({ f: x.f, x }))];
   const secLine = (y, i) => { const f1 = (secs[i + 1]?.f ?? A.frames.length) - 1, cur = i === sc.i + 1; return `<button class="chip" aria-pressed="${cur}" data-sec="${y.f}" title="Go to frame ${y.f}">${y.f}–${f1}: ${esc(SOURCE_TXT[y.x.source] || y.x.source || '')}${y.x.scramble ? ' ' + esc(y.x.scramble.split(' ').length + ' moves') : ''}</button>`; };
-  const secSec = `<div class="sec" id="secSec"><h3>Cube state on frame ${A.cur} <span class="mut sm">section ${sc.f0}–${sc.f1}</span></h3>
-    <p class="mut sm" style="margin:0 0 6px">The net and the buttons below set the state of <b>this section</b> (frames ${sc.f0}–${sc.f1}), as it is at its first frame; moves you mark (X) change it from where they end. ${secs.length > 1 ? 'Other sections keep theirs.' : 'Start a new section where the cube changes without marked moves (turned, scrambled again).'}</p>
-    ${secs.length > 1 ? `<div class="chips" style="margin-bottom:6px">${secs.map(secLine).join('')}</div>` : ''}
-    <div class="det-row"><button class="btn sm" data-act="secNew" title="From this frame on, a state of its own (it starts as the state here)">New section from here (${A.cur})</button><button class="btn sm" data-act="secTurns" title="The layers start turning here and you will not mark the turns: from here only the centers count">Turns not marked from here</button>${sc.i >= 0 ? '<button class="btn sm" data-act="secDel" title="Frames of this section follow the section before">Delete this section</button>' : ''}</div></div>`;
+  const secSec = `<div class="sec" id="secSec"><h3>Cube on frame ${A.cur} <span class="mut sm">worked out from frame ${sc.f0} (frames ${sc.f0}–${sc.f1})</span></h3>
+    <p class="sm" style="margin:0 0 6px">This is the cube <b>as it looks on this frame</b>. It follows the moves you mark (<kbd>X</kbd>): step past a move and the net turns.${nMv ? ` ${nMv} marked move${nMv === 1 ? '' : 's'} done since frame ${sc.f0}.` : ''}${mNow ? ` <b>${esc(mNow.move)}</b> is turning now; the net shows the cube before it.` : ''} If a sticker is wrong, paint what you see here.</p>
+    <p class="mut sm" style="margin:0 0 6px">How it is worked out: the app takes the cube at frame ${sc.f0} (set with Set solved, Centers only or a scramble, below) and does your marked moves on it. If the cube changes in a way your moves don't cover (put down and scrambled again, turned without marking), press <b>Start again here</b> on that frame: from there on, the app starts from the cube you set at that frame.</p>
+    ${secs.length > 1 ? `<div class="chips" style="margin-bottom:6px"><span class="mut sm">Starting points:</span> ${secs.map(secLine).join('')}</div>` : ''}
+    <div class="det-row"><button class="btn sm" data-act="secNew" title="From this frame on, work the cube out from here (it starts as the cube here; change it with the buttons below)">Start again here (${A.cur})</button><button class="btn sm" data-act="secTurns" title="The layers start turning here and you will not mark the turns: from here only the centers count">Turns not marked from here</button>${sc.i >= 0 ? `<button class="btn sm" data-act="secDel" title="Frames ${sc.f0}–${sc.f1} are worked out from the starting point before">Remove the starting point at ${sc.f0}</button>` : ''}</div></div>`;
   $('#tab-cube').innerHTML = `${secSec}${movesSection()}${status}
     <div class="counts">${COLOR_KEYS.map(k => `<div><i style="background:${COLORS[k].hex};opacity:${v.counts[k] === 9 ? 1 : .45}"></i>${v.counts[k]}/9</div>`).join('')}</div>
     <div class="net" id="net">${cells}</div>
     <div class="palette" role="group" aria-label="Paint color">${[...COLOR_KEYS, '?'].map(k => `<button data-paint="${k}" aria-pressed="${A.paint === k}" style="background:${COLORS[k].hex};color:${COLORS[k].ink}" title="${COLORS[k].name}">${k}</button>`).join('')}</div>
     <div class="row" style="justify-content:center;margin-bottom:16px"><button class="btn sm" data-act="solved">Set solved</button><button class="btn sm" data-act="clear">Centers only</button></div>
-    ${sc.i < 0 ? '<div class="field"><span>Apply a scramble to a solved cube held with</span><div id="annOrient"></div></div>' : `<p class="mut sm">Solved and scrambles in this section: held as at the start (${esc(orientationText(A.labels.cube.orientation))}).</p>`}
+    ${sc.i < 0 ? '<div class="field"><span>Apply a scramble to a solved cube held with</span><div id="annOrient"></div></div>' : `<p class="mut sm">Solved and scrambles here: held as at frame 0 (${esc(orientationText(A.labels.cube.orientation))}).</p>`}
     <label class="field"><span>Scramble</span><textarea id="scr" rows="2" spellcheck="false">${esc(A.scrDraft ?? sc.x.scramble ?? '')}</textarea></label>
     <button class="btn sm" data-act="scramble">Apply scramble</button>
     <p class="mut sm" style="margin-top:14px">Source: <b>${esc(SOURCE_TXT[sc.x.source] || sc.x.source)}</b>${sc.x.source === 'scramble' && sc.i < 0 ? `, held with ${esc(orientationText(A.labels.cube.orientation))}` : ''}. The net shows Up on top, then Left, Front, Right, Back, then Down. Only the relative layout matters; each face is identified by its center color.</p>`;
@@ -2973,15 +2999,16 @@ const saveMeta = debounce(async () => { if (!A) return; try { await store.writeJ
 let painting = false;
 $('.ann-side').addEventListener('click', e => {
   if (!A) return;
-  const b = e.target.closest('[data-sel],[data-face],[data-pface],[data-pshape],[data-occ],[data-act],[data-paint],[data-bg],[data-mv],[data-tf],[data-sec],[data-psel]'); if (!b) return;
+  const b = e.target.closest('[data-sel],[data-face],[data-pface],[data-pshape],[data-occ],[data-act],[data-paint],[data-bg],[data-mv],[data-tf],[data-sec],[data-psel],[data-fpaint]'); if (!b) return;
   if (b.dataset.mv) { const m = A.labels.moves.find(x => x.id === b.dataset.mv); if (m) { A.msel = m.id; video.pause(); seek(m.f0); renderSide(); } }
   else if (b.dataset.sel) { A.psel = null; A.sel = b.dataset.sel; const t = selTrack(); if (!trackAt(t, A.cur)) seek(nearestKey(t, A.cur).f); renderSide(); drawTimeline(); requestRender(); }
   else if (b.dataset.psel) { const x = pieces().find(y => y.id === b.dataset.psel); if (x) { video.pause(); seek(x.f); A.psel = x.id; A.sel = null; A.ksel = null; renderSide(); requestRender(); drawTimeline(); } }
   else if (b.dataset.pshape !== undefined) setPieceShape(+b.dataset.pshape);
   else if (b.dataset.pface !== undefined) setPieceFace(b.dataset.pface || null);
   else if (b.dataset.face) setFace(b.dataset.face);
-  else if (b.dataset.occ) toggleOcc(+b.dataset.occ);
+  else if (b.dataset.occ) toggleOcc(+b.dataset.occ, e.shiftKey);
   else if (b.dataset.paint) { A.paint = b.dataset.paint; renderCube(); mountOrient(); }
+  else if (b.dataset.fpaint) { A.fpaint = A.fpaint === b.dataset.fpaint ? null : b.dataset.fpaint; renderSide(); if (A.fpaint) toast(`Click stickers of this face to paint them ${COLORS[A.fpaint].name} as seen on this frame. Click ${A.fpaint} again to go back to marking stickers covered.`); }
   else if (b.dataset.bg) { const c = A.meta.conditions = A.meta.conditions || {}; const s = new Set(c.background || []); s.has(b.dataset.bg) ? s.delete(b.dataset.bg) : s.add(b.dataset.bg); c.background = [...s]; b.setAttribute('aria-pressed', s.has(b.dataset.bg)); saveMeta(); }
   else {
     const a = b.dataset.act;
@@ -3038,13 +3065,17 @@ $('.ann-side').addEventListener('change', e => {
   if (m) { A.meta[m] = e.target.value || null; $('#annTitle').textContent = A.meta.name || A.id; saveMeta(); }
 });
 function paintCell(b) {
-  const i = +b.dataset.cell, sc = sectionAt(), st = sc.x.state;
-  if (st[i] === A.paint) return;
-  if (i % 9 === 4 && sc.i >= 0) return toast('The centers are the same in every section (they name the faces): change them in the first section.');
-  sc.x.state = st.slice(0, i) + A.paint + st.slice(i + 1); sc.x.source = 'manual';
+  const i = +b.dataset.cell, sc = sectionAt(), st = sc.x.state, here = stateAt(A.cur);
+  if (here[i] === A.paint) return;
+  if (i % 9 === 4 && sc.i >= 0) return toast('The centers never change (they name the faces): change them at frame 0.');
+  if (moveAt(A.cur)) { if (paintRefused !== 'move') toast('A layer is turning on this frame: paint on a frame before or after the move.'); paintRefused = 'move'; return; }
+  const done = movesInSection().map(m => m.move).join(' '), now = here.slice(0, i) + A.paint + here.slice(i + 1);
+  const next = done ? applyAlg(now, invertAlg(done)) : now, why = !paintForce && paintProblem(st, next); if (why) { if (why !== paintRefused) refusePaint(why); paintRefused = why; return; }
+  sc.x.state = next; sc.x.source = 'manual';
   b.style.background = COLORS[A.paint].hex; b.style.color = COLORS[A.paint].ink;
   A.dirty = true; setSave('busy', 'Unsaved'); saveNow(); requestRender(); drawTimeline();
 }
-$('.ann-side').addEventListener('pointerdown', e => { const b = e.target.closest('[data-cell]'); if (!b || !A) return; e.preventDefault(); snap('Paint stickers'); painting = true; paintCell(b); });
+let paintForce = false, paintRefused = null; // (Shift while painting the net: paint even if impossible; the last refusal shown)
+$('.ann-side').addEventListener('pointerdown', e => { const b = e.target.closest('[data-cell]'); if (!b || !A) return; e.preventDefault(); snap('Paint stickers'); painting = true; paintForce = e.shiftKey; paintRefused = null; paintCell(b); });
 $('.ann-side').addEventListener('pointerover', e => { const b = e.target.closest('[data-cell]'); if (b && painting && A) paintCell(b); });
 document.addEventListener('pointerup', () => { if (!painting) return; painting = false; if (A?.tab === 'cube') { renderCube(); mountOrient(); } });

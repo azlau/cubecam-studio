@@ -114,6 +114,14 @@ rows = expand(${JSON.stringify(tmp)}); print(json.dumps({r["frame"]: [r["cube_st
   await p.click('#tab-cube .mvlist button >> nth=1'); await p.waitForTimeout(150);
   await p.keyboard.press('x'); await p.waitForSelector('#dlg[open] .mvpick'); await p.click(`#dlg .mvpick button[value="U'"]`); await p.waitForTimeout(150);
   ms = await moves(); check(ms[1].reviewed === true && ms[0].reviewed === false, 'confirming a move in the picker marks it reviewed');
+  // the Cube tab's net shows the cube on the current frame: after a move, with the move done
+  { const { COLORS } = await import(path.join(__dirname, '..', 'js', 'cube.js'));
+    const ms2 = await moves(), after = ms2[0].f1 + 1; await go(after);
+    await p.click('.ann-side .tabs button[data-tab="cube"]'); await p.waitForTimeout(200);
+    const titles = await p.evaluate(() => [...document.querySelectorAll('#net [data-cell]')].map(b => b.title.split(': ')[1]));
+    const want = (await stateAt(after)).split('').map(c => COLORS[c].name);
+    check(titles.length === 54 && titles.every((t, i) => t === want[i]) && (await stateAt(after)) !== (await p.evaluate(() => window.__ann.labels.cube.state)), 'the net shows the cube on this frame, with the move done (not the start state)');
+    check(/1 marked move done/.test(await p.locator('#secSec').innerHTML()), 'and says how many marked moves are done'); }
   await p.screenshot({ path: SP + '/m1_moves.png' });
   check(!errs.length, 'no page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
   await b.close();
