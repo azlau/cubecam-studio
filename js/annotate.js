@@ -2641,7 +2641,7 @@ function bindTransport() {
 /* ================= timeline ================= */
 let tlGeo = null, tlDrag = null, tlHover = null; // tlHover: the face whose row label the pointer is on (its bin shows)
 function drawTimeline() {
-  if (!A) return;
+  if (!A?.frames) return; // (a resize can come while a recording is still opening)
   const dpr = devicePixelRatio || 1, W = tl.clientWidth, H = tl.clientHeight;
   if (tl.width !== Math.round(W * dpr) || tl.height !== Math.round(H * dpr)) { tl.width = Math.round(W * dpr); tl.height = Math.round(H * dpr); }
   const c = tctx; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);

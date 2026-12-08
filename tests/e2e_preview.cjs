@@ -109,6 +109,7 @@ const URL0 = 'http://127.0.0.1:8765/';
   check(!hid.show && !/^Tracker/.test(hid.bar.trim()) && Math.abs(hid.dh) < 1, `W hides the preview (the bar stays, the video keeps its size) ${JSON.stringify(hid)}`);
   await p.keyboard.press('w'); await p.waitForTimeout(200);
   check(await p.evaluate(() => window.__ann.preview.show), 'W shows it again');
+  await p.click('.ann-side .tabs button[data-tab="predict"]'); await p.waitForTimeout(200);
   await p.click('#copySec [data-act=previewApply]'); await p.waitForSelector('#dlg[open]'); await p.click('#dlg [value=ok]'); await p.waitForTimeout(500);
   const k1 = await nk();
   check(k1 > k0 + 20, `Apply (confirmed) adds the preview as keyframes (${k0} → ${k1})`);
