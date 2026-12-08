@@ -114,10 +114,14 @@ _PERM = {}
 
 
 def apply_moves(state, moves):
-    """Apply face turns ("R", "U'", "F2" ...; a list or a space-separated string) to a 54-sticker state."""
+    """Apply face turns ("R", "U'", "F2" ...; a list or a space-separated string) to a 54-sticker state. "?" is a turn
+    whose kind is not known (the annotator's X): after it only the centers are known."""
     if isinstance(moves, str):
         moves = moves.split()
     for m in moves:
+        if m == "?":
+            state = centers_only(state)
+            continue
         f, n = m[0], {"": 1, "2": 2, "'": 3}[m[1:]]
         perm = _PERM.get(f) or _PERM.setdefault(f, _turn_perm(f))
         for _ in range(n):
@@ -337,11 +341,12 @@ def expand(rec_dir):
             kf = next((x for x in t["keyframes"] if x["f"] == f), None) if is_key else None
             H = homography(corners)
             stickers, m = [], move_at(labels, f)
-            layer = layer_of(m["move"][0]) if m and f > m["f0"] else set()
+            unknown = bool(m) and m["move"] == "?" and f > m["f0"]  # a turn of unknown kind: any sticker but a center may move
+            layer = {i for i in range(54) if i % 9 != 4} if unknown else layer_of(m["move"][0]) if m and f > m["f0"] else set()
             for k in range(9):
                 u, v = (k % 3 + 0.5) / 3, (k // 3 + 0.5) / 3
                 moving = FACES.index(t["face"]) * 9 + local_to_canon(k // 3, k % 3, t["rot"]) in layer
-                if moving and t["face"] == m["move"][0]:  # the turning face spins about its center
+                if moving and not unknown and t["face"] == m["move"][0]:  # the turning face spins about its center
                     a = math.radians(turn_angle(m, f)); du, dv = u - 0.5, v - 0.5
                     u, v, moving = 0.5 + math.cos(a) * du - math.sin(a) * dv, 0.5 + math.sin(a) * du + math.cos(a) * dv, False
                 x, y = H(u, v)

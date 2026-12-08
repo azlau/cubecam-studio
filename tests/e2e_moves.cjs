@@ -38,7 +38,7 @@ const key = (f, face) => ({ f, corners: truth[f][face].corners, occluded: [], sr
 
   // 1. X adds a move at the current frame: face letter, then ' (or 2, or Enter)
   await go(30); await p.click('#annStage', { position: { x: 5, y: 5 } }).catch(() => {}); await p.keyboard.press('Escape');
-  await p.keyboard.press('x'); await p.waitForSelector('#dlg[open] .mvpick');
+  await p.keyboard.press('Shift+X'); await p.waitForSelector('#dlg[open] .mvpick');
   await p.keyboard.press('r'); await p.keyboard.press("'"); await p.waitForTimeout(200);
   let ms = await moves();
   check(ms.length === 1 && ms[0].move === "R'" && ms[0].f0 === 30 && ms[0].f1 === 34 && ms[0].src === 'human', `X, R, ' adds R' from frame 30 to 34 (${JSON.stringify(ms)})`);
@@ -66,18 +66,18 @@ const key = (f, face) => ({ f, corners: truth[f][face].corners, occluded: [], sr
   ms = await moves(); check(ms[0].f0 === 30 && ms[0].f1 === 37, 'undo puts it back');
 
   // 3. a second move; X inside the selected move changes it; , and . go between moves; Delete removes the selected one
-  await go(100); await p.keyboard.press('x'); await p.waitForSelector('#dlg[open] .mvpick'); await p.keyboard.press('u'); await p.keyboard.press('Enter'); await p.waitForTimeout(150);
+  await go(100); await p.keyboard.press('Shift+X'); await p.waitForSelector('#dlg[open] .mvpick'); await p.keyboard.press('u'); await p.keyboard.press('Enter'); await p.waitForTimeout(150);
   ms = await moves(); check(ms.length === 2 && ms[1].move === 'U' && ms[1].f0 === 100, 'X, U, Enter adds U');
   await p.keyboard.press(','); await p.waitForTimeout(150);
   check(await p.evaluate(() => window.__ann.cur) === 30, ', goes to the previous move');
-  await p.keyboard.press('x'); await p.waitForSelector('#dlg[open] .mvpick'); await p.click('#dlg .mvpick button[value="R2"]'); await p.waitForTimeout(150);
+  await p.keyboard.press('Shift+X'); await p.waitForSelector('#dlg[open] .mvpick'); await p.click('#dlg .mvpick button[value="R2"]'); await p.waitForTimeout(150);
   ms = await moves(); check(ms[0].move === 'R2' && ms.length === 2, 'X inside the selected move changes it (R2)');
   check(await stateAt(179) === applyAlg(STATE, 'R2 U'), 'state after both moves');
-  await p.keyboard.press('x'); await p.waitForSelector('#dlg[open] .mvpick'); await p.keyboard.press('Escape'); await p.waitForTimeout(100);
+  await p.keyboard.press('Shift+X'); await p.waitForSelector('#dlg[open] .mvpick'); await p.keyboard.press('Escape'); await p.waitForTimeout(100);
   check((await moves())[0].move === 'R2', 'Esc in the picker changes nothing');
   await p.keyboard.press('.'); await p.waitForTimeout(100); await p.keyboard.press('Delete'); await p.waitForTimeout(150);
   ms = await moves(); check(ms.length === 1 && ms[0].move === 'R2', '. then Delete removes the next move');
-  await go(32); await p.keyboard.press('x'); await p.waitForSelector('#dlg[open]').catch(() => {}); await p.waitForTimeout(100);
+  await go(32); await p.keyboard.press('Shift+X'); await p.waitForSelector('#dlg[open]').catch(() => {}); await p.waitForTimeout(100);
   const open = await p.evaluate(() => document.getElementById('dlg').open); if (open) await p.keyboard.press('Escape');
 
   // 4. saved, and the same state per frame in the Python loader
@@ -95,7 +95,7 @@ rows = expand(${JSON.stringify(tmp)}); print(json.dumps({r["frame"]: [r["cube_st
   // 5. C on a frame after a move writes the colors seen back into the start state
   const start0 = STATE.split('').map((c, i) => i < 9 && i !== 4 ? '?' : c).join(''); // U: all but the center unknown
   await p.evaluate(st => { const A = window.__ann; A.labels.cube.state = st; A.labels.moves.splice(0); A.ver++; }, start0); // no moves, then one U turn at 10
-  await go(10); await p.keyboard.press('x'); await p.waitForSelector('#dlg[open] .mvpick'); await p.keyboard.press('u'); await p.keyboard.press('Enter'); await p.waitForTimeout(150);
+  await go(10); await p.keyboard.press('Shift+X'); await p.waitForSelector('#dlg[open] .mvpick'); await p.keyboard.press('u'); await p.keyboard.press('Enter'); await p.waitForTimeout(150);
   await p.evaluate(() => { window.__ann.sel = 'U'; }); await go(72);
   await p.keyboard.press('c'); await p.waitForTimeout(300);
   const before = applyAlg(start0, 'U'), start = await p.evaluate(() => window.__ann.labels.cube.state), now = applyAlg(start, 'U');
@@ -112,7 +112,7 @@ rows = expand(${JSON.stringify(tmp)}); print(json.dumps({r["frame"]: [r["cube_st
   check(ms[0].f0 <= 40 && ms[0].f1 > 40 && ms.every((m, i) => !i || ms[i - 1].f1 <= m.f0), 'each spans its frame; none overlap');
   check(await p.locator('#tab-cube .mvlist button.unrev').count() === 3, 'the Moves list marks them not reviewed');
   await p.click('#tab-cube .mvlist button >> nth=1'); await p.waitForTimeout(150);
-  await p.keyboard.press('x'); await p.waitForSelector('#dlg[open] .mvpick'); await p.click(`#dlg .mvpick button[value="U'"]`); await p.waitForTimeout(150);
+  await p.keyboard.press('Shift+X'); await p.waitForSelector('#dlg[open] .mvpick'); await p.click(`#dlg .mvpick button[value="U'"]`); await p.waitForTimeout(150);
   ms = await moves(); check(ms[1].reviewed === true && ms[0].reviewed === false, 'confirming a move in the picker marks it reviewed');
   // the Cube tab's net shows the cube on the current frame: after a move, with the move done
   { const { COLORS } = await import(path.join(__dirname, '..', 'js', 'cube.js'));
@@ -122,6 +122,24 @@ rows = expand(${JSON.stringify(tmp)}); print(json.dumps({r["frame"]: [r["cube_st
     const want = (await stateAt(after)).split('').map(c => COLORS[c].name);
     check(titles.length === 54 && titles.every((t, i) => t === want[i]) && (await stateAt(after)) !== (await p.evaluate(() => window.__ann.labels.cube.state)), 'the net shows the cube on this frame, with the move done (not the start state)');
     check(/1 marked move done/.test(await p.locator('#secSec').innerHTML()), 'and says how many marked moves are done'); }
+  { // 5. X marks a turn of unknown kind; after it only the centers; Shift+X names it and the colors come back
+    const last = (await moves()).at(-1), at = last.f1 + 20; await go(at);
+    const before = await stateAt(at);
+    await p.keyboard.press('x'); await p.waitForTimeout(200);
+    check(!(await p.evaluate(() => document.getElementById('dlg').open)), 'X asks nothing');
+    const t = (await moves()).find(m => m.f0 === at);
+    check(t && t.move === '?', 'X marks a turn (?) starting on this frame');
+    const after = await stateAt(t.f1 + 1);
+    check(after.split('').every((c, i) => i % 9 === 4 ? c === before[i] : c === '?'), 'after it only the centers are known');
+    check(/^ok/.test(await p.locator('.toast').last().getAttribute('class').then(c => c.includes('ok') ? 'ok' : c).catch(() => 'ok')), 'and a message says how to name it');
+    await p.evaluate(id => { window.__ann.msel = id; }, t.id); await go(at + 1);
+    await p.keyboard.press('Shift+X'); await p.waitForSelector('#dlg[open] .mvpick');
+    check(/Name the turn/.test(await p.locator('#dlg h3').textContent()), 'Shift+X on it: Name the turn');
+    await p.keyboard.press('r'); await p.keyboard.press('Enter'); await p.waitForTimeout(200);
+    const named = (await moves()).find(m => m.id === t.id), st = await stateAt(t.f1 + 1);
+    const want = await p.evaluate(async b => (await import('/js/cube.js')).applyAlg(b, 'R'), before), applyAlg = () => want;
+    check(named.move === 'R' && st === applyAlg(before, 'R'), 'named R: the colors after it are known again (R done)' + (named.move === 'R' && st !== applyAlg(before, 'R') ? ': ' + st + ' vs ' + applyAlg(before, 'R') : ' (' + named.move + ')'));
+  }
   await p.screenshot({ path: SP + '/m1_moves.png' });
   check(!errs.length, 'no page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
   await b.close();

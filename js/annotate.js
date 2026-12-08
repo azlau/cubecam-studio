@@ -110,7 +110,7 @@ function normalize(l, id) {
   sortTracks(out.tracks);
   out.pieces = (Array.isArray(l.pieces) ? l.pieces : []).filter(x => Number.isInteger(x?.f) && x.corners?.length === 4 && PART_SIZES.some(([r, c]) => r === x.rows && c === x.cols))
     .map(x => ({ id: x.id || uid(), f: x.f, face: FACES.includes(x.face) ? x.face : null, rows: x.rows, cols: x.cols, corners: x.corners, ...gridIn(x.grid), ...(FACES.includes(x.face) && Array.isArray(x.center) && x.center.length === 2 && x.center[0] < x.rows && x.center[1] < x.cols ? { center: x.center } : FACES.includes(x.face) && x.center === null ? { center: null } : {}) }));
-  out.moves = (Array.isArray(l.moves) ? l.moves : []).filter(m => MOVE_RE.test(m?.move) && Number.isInteger(m.f0) && Number.isInteger(m.f1) && m.f1 > m.f0)
+  out.moves = (Array.isArray(l.moves) ? l.moves : []).filter(m => (MOVE_RE.test(m?.move) || m?.move === '?') && Number.isInteger(m.f0) && Number.isInteger(m.f1) && m.f1 > m.f0)
     .map(m => ({ id: m.id || uid(), move: m.move, f0: m.f0, f1: m.f1, src: m.src || 'human', ...(m.src && m.src !== 'human' ? { reviewed: m.reviewed !== false } : {}), ...(m.updated ? { updated: m.updated } : {}), ...(m.by ? { by: m.by } : {}) }))
     .sort((a, b) => a.f0 - b.f0);
   return out;
@@ -216,7 +216,7 @@ function serialize(a) {
 // from frame f0 (the layer starts turning) to f1 (it is done), sorted and not overlapping. The state on frame f is the
 // start state with every move done by then (f1 <= f) applied; during a move the state before it is used. Face tracks
 // follow the centers, which face turns never move, so they need no change.
-const MOVE_RE = /^[URFDLB](2|')?$/;
+const MOVE_RE = /^[URFDLB](2|')?$/; // a named move; '?' is a turn whose kind is not known (X), after which only the centers are
 // cube.sections: [{ f, state, source }] the cube's state set again from frame f (a solve whose turns are not marked,
 // a cube put down and scrambled again, …); a move counts in the section it ends in, after its start.
 const stateCache = new WeakMap();
@@ -226,7 +226,7 @@ function stateSteps(a = A) { // the state after each move and from each section 
   if (hit?.key === key) return hit.steps;
   const ev = [...l.moves.map(m => ({ f: m.f1, m })), ...secs.map(x => ({ f: x.f, x }))].sort((p, q) => p.f - q.f || (p.x ? 1 : 0) - (q.x ? 1 : 0));
   let s = l.cube.state; const steps = [];
-  for (const e of ev) { s = e.x ? e.x.state : applyAlg(s, e.m.move); steps.push({ f: e.f, s }); }
+  for (const e of ev) { s = e.x ? e.x.state : e.m.move === '?' ? centersKept(s) : applyAlg(s, e.m.move); steps.push({ f: e.f, s }); }
   stateCache.set(l, { key, steps }); return steps;
 }
 const centersKept = s => s.replace(/./g, (c, i) => i % 9 === 4 ? c : '?');
@@ -259,9 +259,12 @@ function sectionAt(f = A.cur) {
   return { x: i < 0 ? A.labels.cube : secs[i], i, f0: i < 0 ? 0 : secs[i].f, f1: (secs[i + 1]?.f ?? A.frames.length) - 1 };
 }
 const movesDone = f => A.labels.moves.filter(m => m.f1 <= f);
+// an unnamed turn (X) done by frame f in the section f is in: the colors there are not known from the section's start
+const unnamedBefore = (f = A.cur) => { const sc = sectionAt(f); return movesDone(f).filter(m => m.move === '?' && (sc.i < 0 || m.f1 > sc.f0)).at(-1) || null; };
+const unnamedMsg = m => `The turn at frame ${m.f0} is not named, so the colors after it are not known. Name it (click it on the timeline, Shift+X), or press Start again here to set the cube from this frame.`;
 const moveAt = f => A.labels.moves.find(m => m.f0 <= f && f < m.f1);
 // The layer turning on frame f (layerTurn(): face, stickers, rotation, angle), or null between moves.
-function turnAt(f = A.cur) { const m = moveAt(f); return m && f > m.f0 ? layerTurn(m, turnProgress(m, f)) : null; }
+function turnAt(f = A.cur) { const m = moveAt(f); return m && m.move !== '?' && f > m.f0 ? layerTurn(m, turnProgress(m, f)) : null; }
 // Where local cell k of track t is drawn, in the face's own 0..1 coordinates: turned with the layer when the face is the
 // one turning (it spins about its center), null when the sticker sits on a side face's turning strip (it has left
 // the face's plane: only the 3D pose can place it).
@@ -298,15 +301,25 @@ function moveCaption() {
   return ` · after ${movesDone(A.cur).length} of ${n} moves${m ? ` · ${m.move} turning` : ''}`;
 }
 function moveDur() { return Math.max(2, Math.round((A.meta.video?.fps_nominal || 30) * 0.12)); }
-// X: add a move starting on this frame, or change the selected move when this frame is inside it
+// X: a turn starting on this frame, its kind not known (Shift+X names it). After it only the centers are known, until
+// it is named.
+function addTurn() {
+  const busy = moveAt(A.cur); if (busy) { A.msel = busy.id; drawTimeline(); renderSide(); return toast(`A turn${busy.move === '?' ? '' : ` (${busy.move})`} is already marked on this frame. Shift+X names it; drag it or its ends on the timeline.`); }
+  if (A.cur >= A.frames.length - 1) return toast('No room for a turn on the last frame.');
+  const next = A.labels.moves.find(m => m.f0 > A.cur), f1 = Math.min(A.cur + moveDur(), next ? next.f0 : A.frames.length - 1);
+  if (f1 <= A.cur) return toast('No room here: the next turn starts on the next frame.');
+  snap('Mark a turn'); const m = { id: uid(), move: '?', f0: A.cur, f1, src: 'human' }; touchMove(m);
+  A.labels.moves.push(m); A.labels.moves.sort((a, b) => a.f0 - b.f0); A.msel = m.id; changed();
+  toast(`Turn marked at frame ${A.cur}. Drag it on the timeline to where the layer turns; Shift+X names it (R, U', …) if you know it.`, 'ok');
+}
+// Shift+X: add a named move starting on this frame, or name / change the selected move when this frame is inside it
 function movePicker() {
-  const cur = selMove(), edit = cur && A.cur >= cur.f0 && A.cur <= cur.f1 ? cur : null;
+  const cur = selMove(), edit = cur && A.cur >= cur.f0 && A.cur <= cur.f1 ? cur : moveAt(A.cur); // the selected move, or the one turning here
   if (!edit) {
-    const busy = moveAt(A.cur); if (busy) return toast(`${busy.move} is already turning on this frame. Click it on the timeline to select it, then press X to change it.`);
     if (A.cur >= A.frames.length - 1) return toast('No room for a move on the last frame.');
   }
   const d = $('#dlg'), names = [...FACES].flatMap(f => [f, f + "'", f + '2']);
-  d.innerHTML = `<form method="dialog"><h3>${edit ? `Change move ${esc(edit.move)}` : `Add a move at frame ${A.cur}`}</h3>
+  d.innerHTML = `<form method="dialog"><h3>${edit ? edit.move === '?' ? `Name the turn at frame ${edit.f0}` : `Change move ${esc(edit.move)}` : `Add a move at frame ${A.cur}`}</h3>
     <div class="mvpick">${names.map(n => `<button class="btn${edit?.move === n ? ' primary' : ''}" value="${n}" type="submit">${n}</button>`).join('')}</div>
     <p class="mut sm">Type the face (U R F D L B), then <kbd>'</kbd> or <kbd>2</kbd>, or Enter for a clockwise quarter turn. A move means the layer with that center color turns, seen from that face.</p>
     <div class="dlg-actions"><button class="btn" value="">Cancel</button></div></form>`;
@@ -316,11 +329,11 @@ function movePicker() {
     const k = e.key.toUpperCase();
     if ('URFDLB'.includes(k) && k.length === 1) { e.preventDefault(); face = k; d.querySelectorAll('.mvpick button').forEach(b => b.classList.toggle('primary', b.value === face)); }
     else if (face && (e.key === "'" || e.key === '2')) { e.preventDefault(); done(face + e.key); }
-    else if (e.key === 'Enter' && !e.target.closest?.('button')) { e.preventDefault(); if (face) done(face); }
+    else if (e.key === 'Enter' && (face || !e.target.closest?.('button'))) { e.preventDefault(); if (face) done(face); } // a typed face wins over the focused button
   };
   d.onclose = () => {
     d.onkeydown = null; const v = d.returnValue; if (!MOVE_RE.test(v)) return;
-    if (edit) { if (v === edit.move && !unreviewedMove(edit)) return; snap(`Change move to ${v}`); edit.move = v; touchMove(edit); }
+    if (edit) { if (v === edit.move && !unreviewedMove(edit)) return; snap(edit.move === '?' ? `Name the turn ${v}` : `Change move to ${v}`); edit.move = v; touchMove(edit); }
     else {
       const next = A.labels.moves.find(m => m.f0 > A.cur), f1 = Math.min(A.cur + moveDur(), next ? next.f0 : A.frames.length - 1);
       if (f1 <= A.cur) return toast('No room here: the next move starts on the next frame.');
@@ -336,7 +349,7 @@ function delMove() {
   snap(`Delete move ${m.move}`); A.labels.moves = A.labels.moves.filter(x => x !== m); A.msel = null; changed(); return true;
 }
 function jumpMove(dir) {
-  const ms = A.labels.moves; if (!ms.length) return toast('No moves yet. Press X to add one at this frame.');
+  const ms = A.labels.moves; if (!ms.length) return toast('No turns yet. Press X to mark one at this frame.');
   const m = dir > 0 ? ms.find(x => x.f0 > A.cur) : [...ms].reverse().find(x => x.f0 < A.cur);
   if (!m) return toast(dir > 0 ? 'No later move.' : 'No earlier move.');
   A.msel = m.id; video.pause(); seek(m.f0); renderSide();
@@ -366,7 +379,7 @@ function movesSection() {
     ${n ? `<p class="mut sm">On this frame: after ${movesDone(A.cur).length} of ${n}${m ? `, <b>${esc(m.move)}</b> turning` : ''}.${end ? isSolved(end) ? ' After the last move the cube is solved.' : validate(end).unknown ? '' : ' After the last move the cube is not solved: a move may be missing or wrong.' : ''}${nu ? ` ${nu} not reviewed.` : ''}</p>
     <div class="mvlist">${ms.map(x => `<button data-mv="${x.id}" class="${x.id === sel ? 'sel' : ''}${unreviewedMove(x) ? ' unrev' : ''}${m === x ? ' now' : ''}" title="frames ${x.f0}–${x.f1}${unreviewedMove(x) ? ', not reviewed' : ''}">${esc(x.move)}</button>`).join('')}</div>` : ''}
     ${A.ref ? `<button class="btn sm" data-act="loadRef">${n ? 'Replace with' : 'Load'} the true moves (${A.ref.moves?.length || 0})</button>` : ''}
-    <p class="mut sm">The net below shows the cube on this frame, after the moves done by now. <kbd>X</kbd> adds a move at this frame (or changes the selected one); drag a move or its ends on the timeline; <kbd>Delete</kbd> removes the selected move; <kbd>,</kbd> / <kbd>.</kbd> go to the previous / next move.</p></div>`;
+    <p class="mut sm">The net below shows the cube on this frame, after the moves done by now. <kbd>X</kbd> marks a turn at this frame (its kind need not be known: shown as ?); <kbd>Shift</kbd>+<kbd>X</kbd> adds a named move, or names / changes the selected one; drag a move or its ends on the timeline; <kbd>Delete</kbd> removes the selected move; <kbd>,</kbd> / <kbd>.</kbd> go to the previous / next move.</p></div>`;
 }
 
 /* ================= 3D pose ================= */
@@ -2525,6 +2538,7 @@ function paintFaceSticker(k, color, force = false) {
   const t = selTrack(), at = t && trackAt(t, A.cur); if (!at) return toast('The selected face is not labeled on this frame.');
   if (k === 4) return toast('The centre names the face: to change which face this is, use the face buttons above (1–6).');
   if (moveAt(A.cur)) return toast('A layer is turning on this frame: paint on a frame before or after the move.');
+  const ub = unnamedBefore(); if (ub) return toast(unnamedMsg(ub));
   const st = stateAt(A.cur), cur = faceStickers(st, t.face, t.rot)[k]; if (cur === color) return;
   const local = Array(9).fill(null); local[k] = color;
   const sc = sectionAt(), now = setFaceFromLocal(st, t.face, t.rot, local), done = movesDone(A.cur).filter(m => sc.i < 0 || m.f1 > sc.f0).map(m => m.move).join(' ');
@@ -2560,7 +2574,8 @@ async function fillFromImage() {
   snap(rot !== t.rot ? 'Turn appearance to match colors' : 'Read colors from image');
   const d = (rot - t.rot + 4) % 4;
   if (d) { if (whole) t.rot = rot; else seg.forEach(k => Object.assign(k, reexpress(k, rot, t.rot))); seg.forEach(touch); }
-  if (n) { // the colors seen on this frame, taken back through the moves before it to the start state
+  if (n && unnamedBefore()) toast(unnamedMsg(unnamedBefore()));
+  else if (n) { // the colors seen on this frame, taken back through the moves before it to the start state
     const sc = sectionAt(), now = setFaceFromLocal(st, t.face, t.rot, write.map((g, k) => g)), done = movesDone(A.cur).filter(m => m.f1 > sc.f0 || sc.i < 0).map(m => m.move).join(' ');
     sc.x.state = done ? applyAlg(now, invertAlg(done)) : now; sc.x.source = 'manual';
   }
@@ -2868,7 +2883,7 @@ function bindKeys() {
       Escape: () => A.gridEdit ? toggleGridEdit(false) : A.psel && A.mode !== 'new' ? (A.psel = null, renderSide(), requestRender()) : A.cube ? toggleCube() : A.ghost ? (A.ghost = null, requestRender()) : A.mode === 'new' ? cancelNew() : A.quad ? toggleQuad() : props()?.length ? dismissProps() : A.msel ? (A.msel = null, drawTimeline(), renderSide()) : A.ksel ? (A.ksel = null, drawTimeline()) : (A.sel = null, renderSide(), drawTimeline(), requestRender()),
       r: () => cycleCenter(1) || rotate(1), R: () => cycleCenter(-1) || rotate(-1), t: () => runTrack(1), T: () => runTrack(-1), h: gotoHint, H: gotoHint, k: addKey, K: addKey, g: () => A.mode === 'new' ? setPartSize(partSize + 1) : toggleGap(), G: () => A.mode === 'new' ? setPartSize(partSize - 1) : toggleGap(), j: nextToLabel, J: nextToLabel, u: usePreviewHere, U: usePreviewHere,
       Delete: () => e.shiftKey ? delTrack() : resetGridPoint() || delPiece() || delMove() || delKey(), Backspace: () => e.shiftKey ? delTrack() : resetGridPoint() || delPiece() || delMove() || delKey(),
-      '[': () => jumpKey(-1), ']': () => jumpKey(1), x: movePicker, X: movePicker, ',': () => jumpMove(-1), '.': () => jumpMove(1), Tab: cycleTrack, f: fit, F: fit, p: togglePose, P: togglePose, m: toggleCube, M: toggleCube, b: () => runCube(1), B: () => runCube(-1), w: togglePreview, W: togglePreview, c: fillFromImage, '?': showHelp,
+      '[': () => jumpKey(-1), ']': () => jumpKey(1), x: addTurn, X: movePicker, ',': () => jumpMove(-1), '.': () => jumpMove(1), Tab: cycleTrack, f: fit, F: fit, p: togglePose, P: togglePose, m: toggleCube, M: toggleCube, b: () => runCube(1), B: () => runCube(-1), w: togglePreview, W: togglePreview, c: fillFromImage, '?': showHelp,
     };
     if (mod && (k === 'z' || k === 'Z')) { e.preventDefault(); return undo(e.shiftKey); }
     if (mod && k === 'y') { e.preventDefault(); return undo(true); }
@@ -2882,7 +2897,7 @@ function bindKeys() {
 function showHelp() {
   const d = $('#dlg'); d.className = 'wide';
   const rows = [['S', 'Detect faces on this frame; click one to accept (Enter: all, Esc: dismiss)'], ['N', 'Label a new face: click its 4 corners, going around it; at the 4th the 3×3 grid follows the pointer (I hides / shows it)'], ['N, then G', 'Part of a face (2×3, 3×2, 1×3, 3×1, 2×2, 1×2, 2×1, 1×1; the picture shows its cells, the dot is where you start and its top edge the first side you click): for a layer turned part of the way, pulled apart or partly hidden; click its corners starting along its long side. 1–6 sets its face only if its centre sticker is in it (a ring marks the centre; R switches it to the other cell it could be), 0 clears it'], ['Y', 'Edit grid points of the selected face or part: every groove crossing and groove end is a label; drag the ones that are off (a keyframe is made here). Delete puts back the one under the pointer, or all of them on this face here. Y or Esc stops (then a drag inside a face moves the whole face)'], ['Drag corner / face', 'Adjust; creates a keyframe on this frame'], ['Double-click sticker', 'Mark as covered (occluded)'],
-    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['B / Shift B', 'Track the whole cube forward / back from the last cube pose on a keyframe to the next one (or the end) and add unreviewed keyframes for every face where needed (Esc stops, keeping what was tracked). With no cube pose labeled yet but the cube state (and moves) known, the cube is found by its colors instead'], ['W', 'Preview tracking: track the cube by its colors over the whole video and show the result (green dashed) next to your labels, without changing them; then W hides / shows it. The bar under the video compares it with your faces; apply or discard it in the Faces tab'], ['M', 'Fit cube: place the whole cube by dragging its corners (or inside it to move it); writes keyframes for every face facing the camera'], ['P', '3D pose: show / hide the cube outline and the faces it predicts (with 2 or more faces labeled); click a predicted face to add it'], ['X', 'Add a move (layer turn) starting on this frame, or change the selected move'], [', / .', 'Previous / next move'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['U', 'Use the preview here: its faces on this frame become keyframes (not reviewed) to correct'], ['J', 'Next to label: the frame where a label helps the tracker most (where the preview, W, loses the cube or is unsure; away from frames you labeled)'], ['Delete', 'Delete the selected move, or the keyframe here (Shift: whole track)'],
+    ['R / Shift R', 'Rotate sticker layout of this appearance (or of the selected keyframes)'], ['1 – 6', 'Move this appearance (or the selected keyframes) to face U R F D L B'], ['Drag on timeline', "Drag a keyframe or a bar to another face's row"], ['Shift drag on timeline', 'Select a range of keyframes (Esc clears)'], ['C', 'Read colors: turn this appearance to match the known colors, fill unknown stickers'], ['T / Shift T', 'Track the selected face to this frame from its previous / next keyframe and put an unreviewed keyframe here (Esc stops)'], ['H', 'After T: go to the frame where interpolation is furthest from the tracked path'], ['B / Shift B', 'Track the whole cube forward / back from the last cube pose on a keyframe to the next one (or the end) and add unreviewed keyframes for every face where needed (Esc stops, keeping what was tracked). With no cube pose labeled yet but the cube state (and moves) known, the cube is found by its colors instead'], ['W', 'Preview tracking: track the cube by its colors over the whole video and show the result (green dashed) next to your labels, without changing them; then W hides / shows it. The bar under the video compares it with your faces; apply or discard it in the Faces tab'], ['M', 'Fit cube: place the whole cube by dragging its corners (or inside it to move it); writes keyframes for every face facing the camera'], ['P', '3D pose: show / hide the cube outline and the faces it predicts (with 2 or more faces labeled); click a predicted face to add it'], ['X', 'Mark a turn (a layer turning) starting on this frame; its kind need not be known'], ['Shift X', 'Add a named move (R, U\', …) starting on this frame, or name / change the selected turn'], [', / .', 'Previous / next move'], ['K', 'Add keyframe here (on a detected keyframe: mark it reviewed)'], ['U', 'Use the preview here: its faces on this frame become keyframes (not reviewed) to correct'], ['J', 'Next to label: the frame where a label helps the tracker most (where the preview, W, loses the cube or is unsure; away from frames you labeled)'], ['Delete', 'Delete the selected move, or the keyframe here (Shift: whole track)'],
     ['G', 'Hide / show the selected face between the two keyframes around this frame (on a keyframe: the stretch before it)'], ['Shift', 'Hold while dragging a corner for fine adjustment'],
     ['← / →', 'Previous / next frame (Shift: 10)'], ['A / D', 'Previous / next frame, left hand (Shift: 10)'], ['Wheel on timeline', 'Step frames (Shift: 10 · Ctrl or pinch: zoom the timeline)'],
     ['Shift wheel on video', 'Step frames (or swipe sideways on a trackpad)'], ['[ / ]', 'Previous / next keyframe'], ['Space', 'Play / pause'], ['Tab', 'Select next face'],
@@ -3004,7 +3019,7 @@ function renderCube() {
   const secs = [{ f: 0, x: A.labels.cube }, ...sections().map(x => ({ f: x.f, x }))];
   const secLine = (y, i) => { const f1 = (secs[i + 1]?.f ?? A.frames.length) - 1, cur = i === sc.i + 1; return `<button class="chip" aria-pressed="${cur}" data-sec="${y.f}" title="Go to frame ${y.f}">${y.f}–${f1}: ${esc(SOURCE_TXT[y.x.source] || y.x.source || '')}${y.x.scramble ? ' ' + esc(y.x.scramble.split(' ').length + ' moves') : ''}</button>`; };
   const secSec = `<div class="sec" id="secSec"><h3>Cube on frame ${A.cur} <span class="mut sm">worked out from frame ${sc.f0} (frames ${sc.f0}–${sc.f1})</span></h3>
-    <p class="sm" style="margin:0 0 6px">This is the cube <b>as it looks on this frame</b>. It follows the moves you mark (<kbd>X</kbd>): step past a move and the net turns.${nMv ? ` ${nMv} marked move${nMv === 1 ? '' : 's'} done since frame ${sc.f0}.` : ''}${mNow ? ` <b>${esc(mNow.move)}</b> is turning now; the net shows the cube before it.` : ''} If a sticker is wrong, paint what you see here.</p>
+    <p class="sm" style="margin:0 0 6px">This is the cube <b>as it looks on this frame</b>. It follows the moves you mark (<kbd>X</kbd>; named with <kbd>Shift</kbd>+<kbd>X</kbd>): step past a move and the net turns; after a turn not named (?) only the centers are known.${nMv ? ` ${nMv} marked move${nMv === 1 ? '' : 's'} done since frame ${sc.f0}.` : ''}${mNow ? ` <b>${esc(mNow.move)}</b> is turning now; the net shows the cube before it.` : ''} If a sticker is wrong, paint what you see here.</p>
     <p class="mut sm" style="margin:0 0 6px">How it is worked out: the app takes the cube at frame ${sc.f0} (set with Set solved, Centers only or a scramble, below) and does your marked moves on it. If the cube changes in a way your moves don't cover (put down and scrambled again, turned without marking), press <b>Start again here</b> on that frame: from there on, the app starts from the cube you set at that frame.</p>
     ${secs.length > 1 ? `<div class="chips" style="margin-bottom:6px"><span class="mut sm">Starting points:</span> ${secs.map(secLine).join('')}</div>` : ''}
     <div class="det-row"><button class="btn sm" data-act="secNew" title="From this frame on, work the cube out from here (it starts as the cube here; change it with the buttons below)">Start again here (${A.cur})</button><button class="btn sm" data-act="secTurns" title="The layers start turning here and you will not mark the turns: from here only the centers count">Turns not marked from here</button>${sc.i >= 0 ? `<button class="btn sm" data-act="secDel" title="Frames ${sc.f0}–${sc.f1} are worked out from the starting point before">Remove the starting point at ${sc.f0}</button>` : ''}</div></div>`;
@@ -3173,6 +3188,7 @@ function paintCell(b) {
   if (here[i] === A.paint) return;
   if (i % 9 === 4 && sc.i >= 0) return toast('The centers never change (they name the faces): change them at frame 0.');
   if (moveAt(A.cur)) { if (paintRefused !== 'move') toast('A layer is turning on this frame: paint on a frame before or after the move.'); paintRefused = 'move'; return; }
+  const ub = unnamedBefore(); if (ub) { if (paintRefused !== 'unnamed') toast(unnamedMsg(ub)); paintRefused = 'unnamed'; return; }
   const done = movesInSection().map(m => m.move).join(' '), now = here.slice(0, i) + A.paint + here.slice(i + 1);
   const next = done ? applyAlg(now, invertAlg(done)) : now, why = !paintForce && paintProblem(st, next); if (why) { if (why !== paintRefused) refusePaint(why); paintRefused = why; return; }
   sc.x.state = next; sc.x.source = 'manual';
