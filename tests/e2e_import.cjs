@@ -38,7 +38,7 @@ let fails = 0; const check = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m
     for await (const [id, d] of r.entries()) { out[id] = {}; for await (const [n, h] of d.entries()) { const f = await h.getFile(); out[id][n] = n.endsWith('.json') ? JSON.parse(await f.text()) : f.size; } }
     return out;
   });
-  check(await p.isVisible('#libImport'), 'Import recordings button in the library');
+  if (!(await p.$eval('#libMore', d => d.open))) await p.click('#libMore > summary'); check(await p.isVisible('#libImport'), 'Import recordings button in the library');
 
   // importing the open dataset into itself is refused
   await p.evaluate(async () => { window.__r0 = await window.__importFrom(await navigator.storage.getDirectory()); });

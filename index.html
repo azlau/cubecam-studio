@@ -77,10 +77,12 @@
         <div><h1>Library</h1><p class="mut" id="libSummary">Loading…</p></div>
         <div class="row"><label class="btn try-only filebtn"><svg><use href="#i-folder"/></svg>Open a video…<input type="file" id="libOpenFile" accept="video/*,.mkv,.mov"></label>
         <label class="btn try-only filebtn touch-only"><svg><use href="#i-rec"/></svg>Record with the camera app<input type="file" id="libCamFile" accept="video/*" capture="environment"></label>
-        <button class="btn" id="libDemo" title="Download a real solve from the cubed-data-v1 dataset on Hugging Face"><svg><use href="#i-demo"/></svg>Load a demo…</button>
-        <button class="btn folder-only" id="libImport" title="Copy recordings from another dataset folder, e.g. one labeled on another computer"><svg><use href="#i-folder"/></svg>Import recordings…</button>
         <button class="btn folder-only" id="libAddVideo" title="Add a clip from YouTube or a video file, to annotate or to test the app with"><svg><use href="#i-plus"/></svg>Add video…</button>
-        <button class="btn folder-only" id="libUpgrade" title="Line up every recording's face corners from the cube's shape (a backup of each changed labels.json is kept)">Bring labels up to date</button>
+        <details class="menu" id="libMore"><summary class="btn" title="More: demos, import, bring labels up to date">More ▾</summary><div class="menu-pop">
+          <button class="btn" id="libDemo" title="Download a real solve from the cubed-data-v1 dataset on Hugging Face"><svg><use href="#i-demo"/></svg>Load a demo…</button>
+          <button class="btn folder-only" id="libImport" title="Copy recordings from another dataset folder, e.g. one labeled on another computer"><svg><use href="#i-folder"/></svg>Import recordings…</button>
+          <button class="btn folder-only" id="libUpgrade" title="Line up every recording's face corners from the cube's shape (a backup of each changed labels.json is kept)">Bring labels up to date</button>
+        </div></details>
         <button class="btn primary rec-only" data-go="record"><svg><use href="#i-rec"/></svg>New recording</button></div>
       </header>
       <div class="card try-intro try-only">
@@ -92,16 +94,17 @@
         </ol>
         <p class="mut sm">Nothing is saved: videos and labels are gone when you close or reload this page. To keep the labels, download them from Annotate → Details. Today's detector looks for the 3×3 grid of sticker colors; a detector trained on labeled videos is on the roadmap and will plug in here.</p>
       </div>
-      <div class="stats folder-only" id="libStats"></div>
-      <div class="cov card folder-only" id="libCoverage"></div>
+      <p class="stats-line folder-only" id="libStats"></p>
       <div class="toolbar">
         <input type="search" id="libSearch" placeholder="Search name, location, cube, notes" aria-label="Search recordings">
         <select id="libLight" aria-label="Filter by lighting"><option value="">All lighting</option></select>
         <select id="libStatus" aria-label="Filter by label status">
           <option value="">All label status</option><option value="none">Not labeled</option><option value="partial">Partly labeled</option><option value="full">All 6 faces labeled</option>
         </select>
+        <div class="chips view-pick" id="libView" role="group" aria-label="Show recordings as"><button class="chip" data-view="list" aria-pressed="true">List</button><button class="chip" data-view="grid" aria-pressed="false">Grid</button></div>
       </div>
-      <div class="cards" id="libCards"></div>
+      <div class="cards list" id="libCards"></div>
+      <details class="card more cov-wrap folder-only" id="libCovWrap"><summary><h3>Dataset coverage <span class="mut sm">lighting, background, light direction</span></h3></summary><div class="cov" id="libCoverage"></div></details>
       <div class="empty-state" id="libEmpty" hidden>
         <svg viewBox="0 0 24 24"><use href="#i-rec"/></svg>
         <h2 class="folder-only">No recordings yet</h2><h2 class="try-only">No video yet</h2>

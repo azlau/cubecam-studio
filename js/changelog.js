@@ -3,6 +3,10 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 73, date: '2026-12-08', title: 'A tidier Library', items: [
+    'Recordings are listed one per row: thumbnail, name, date and setup, which faces are labeled, and Annotate. <b>Grid</b> (next to the filters) brings back the cards.',
+    'The totals are one line under the title (hover them for more), the less used buttons are under <b>More ▾</b>, and the dataset coverage is folded below the list.',
+  ] },
   { id: 72, date: '2026-12-08', title: 'X marks a turn; Shift+X names it', items: [
     '<b>X</b> now marks a turn starting on this frame without asking what kind it is (shown as <b>?</b> on the Moves row). Drag it or its ends to where the layer turns. Roughly right is fine.',
     '<b>Shift+X</b> adds a named move (R, U\', …), or names the selected turn. After a turn that is not named, only the centers are known (as with Turns not marked from here); name it and the colors after it come back.',

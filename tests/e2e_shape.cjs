@@ -61,7 +61,11 @@ const key = (f, face) => ({ f, corners: shift(truth[f][face].corners, BAD[face +
   { // Library → Bring labels up to date: the same recording written again with the corners listed wrong
     await p.goto('http://127.0.0.1:8765/?storage=opfs'); await p.waitForSelector('.rcard');
     await write(); await p.reload(); await p.waitForSelector('.rcard');
-    await p.click('#libUpgrade'); await p.click('#dlg button[value="ok"]');
+    check(await p.locator('#libCards.list .rrow').count() >= 1 && /keyframes/.test(await p.textContent('#libStats')), 'the Library lists recordings in rows under one summary line');
+    await p.click('#libView [data-view=grid]'); const g = await p.locator('#libCards:not(.list) .rcard:not(.rrow)').count(); await p.click('#libView [data-view=list]');
+    check(g >= 1 && await p.locator('#libCards.list .rrow').count() >= 1, 'the Grid/List switch changes the layout');
+    await p.click('#libMore > summary'); check(await p.isVisible('#libUpgrade'), 'More opens the menu'); await p.click('#libStats'); check(!(await p.isVisible('#libUpgrade')), 'a click elsewhere closes it');
+    if (!(await p.$eval('#libMore', d => d.open))) await p.click('#libMore > summary'); await p.click('#libUpgrade'); await p.click('#dlg button[value="ok"]');
     await p.waitForSelector('#upgradeRes', { timeout: 30000 });
     const txt = await p.locator('#upgradeRes').textContent();
     check(/Shape test/.test(txt) && /4 keyframes lined up/.test(txt), 'the library lines up the 4 keyframes: ' + txt.replace(/\s+/g, ' ').slice(0, 120));

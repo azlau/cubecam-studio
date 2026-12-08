@@ -18,6 +18,7 @@ export const setTurn = o => { TURN = { ...TURN, ...o }; };
 // the stickers (0..53) on the layer face f turns: its own 9 and the 12 around it (their centers lie in its layer)
 const CENTER = i => { const f = FACES[Math.floor(i / 9)], k = i % 9; return facePt(f, k % 3 - 1, Math.floor(k / 3) - 1); };
 export const LAYER = Object.fromEntries(FACES.split('').map(f => { const n = faceNormal(f); return [f, new Set([...Array(54).keys()].filter(i => dot(CENTER(i), n) > 0.25))]; }));
+const REST = Object.fromEntries(Object.entries(LAYER).map(([f, L]) => [f, new Set([...Array(54).keys()].filter(i => !L.has(i)))]));
 export const maskLayer = (state, f) => state.replace(/./g, (c, i) => LAYER[f].has(i) ? '?' : c);
 const layerR = (f, deg) => rodrigues(faceNormal(f).map(x => -x * deg * Math.PI / 180));
 
@@ -30,9 +31,9 @@ function mapAt(M, k, x, y) {
 // how well the layer of face f turned by deg shows its stickers' colors (state: the cube before the turn): each sticker
 // facing the camera (after the turn) scores its color's likelihood at its turned cell, weighted by how directly it faces
 // the camera. Returns { s, w } (sum and weight).
-export function layerScore(pose, M, state, f, deg, cx, cy) {
+export function layerScore(pose, M, state, f, deg, cx, cy, which = LAYER[f]) {
   const Rl = layerR(f, deg), G = TURN.grid; let s = 0, w = 0;
-  for (const i of LAYER[f]) {
+  for (const i of which) {
     const k = KEYS.indexOf(state[i]); if (k < 0) continue;
     const sf = FACES[Math.floor(i / 9)], c = i % 9, r = Math.floor(c / 3), col = c % 3;
     const n = mv(pose.R, mv(Rl, faceNormal(sf))), X = mv(Rl, facePt(sf, col - 1, r - 1)), cc = mv(pose.R, X).map((v, j) => v + pose.t[j]);
@@ -72,7 +73,8 @@ export function followTurn(rgba, w, h, starts, state, move, { center = null, R, 
     const q = move && move !== '?' ? (move.endsWith("'") ? -1 : move.endsWith('2') ? 2 : 1) : null;
     const a = q == null ? bestAngle(body.pose, M, state, f, cx, cy)
       : bestAngle(body.pose, M, state, f, cx, cy, u == null ? q * 45 : q * 90 * u, u == null ? Math.abs(q) * 45 + TURN.near : TURN.near + 10);
-    const total = body.score + TURN.layerW * a.s;
+    // the same measure for every face tried: all 54 stickers where this turn puts them (the body's at angle 0)
+    const total = layerScore(body.pose, M, state, f, 0, cx, cy, REST[f]).s + TURN.layerW * a.s;
     if (!best || total > best.total) best = { pose: body.pose, M, face: f, deg: a.deg, score: body.score, layer: a.s / Math.max(1e-9, a.w), match: body.match, total };
   }
   return best;

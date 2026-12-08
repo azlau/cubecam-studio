@@ -449,3 +449,33 @@ details.more .sub > h4 { margin: 0 0 6px; font-size: 13px; display: flex; justif
 .mini-col { display: flex; flex-direction: column; gap: 6px; }
 .palette.fpal { justify-content: flex-start; gap: 3px; margin: 0; width: 140px; }
 .palette.fpal button { width: 17px; height: 17px; border-radius: 4px; font-size: 9px; padding: 0; border-width: 1px; }
+
+/* library: one summary line, a More menu, recordings as a list (or grid), coverage folded away */
+.stats-line { margin: -8px 0 14px; color: var(--mut); font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.stats-line b { color: var(--ink); font-weight: 620; font-variant-numeric: tabular-nums; }
+details.menu { position: relative; }
+details.menu > summary { list-style: none; } details.menu > summary::-webkit-details-marker { display: none; }
+details.menu .menu-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; gap: 2px; min-width: 230px; padding: 6px; background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r); box-shadow: 0 10px 30px rgba(0, 0, 0, .45); }
+details.menu .menu-pop .btn { justify-content: flex-start; background: transparent; border-color: transparent; }
+details.menu .menu-pop .btn:hover { background: var(--surface-2); }
+body.trying details.menu > summary { display: none; }
+body.trying details.menu .menu-pop { position: static; flex-direction: row; min-width: 0; padding: 0; background: none; border: 0; box-shadow: none; }
+body.trying details.menu .menu-pop .btn { background: var(--surface-2); border-color: var(--line-2); }
+.view-pick { align-items: center; margin-left: auto; }
+.cards.list { display: flex; flex-direction: column; gap: 6px; }
+.rcard.rrow { flex-direction: row; align-items: center; gap: 14px; padding: 6px 10px 6px 6px; }
+.rrow .rthumb { width: 120px; flex: none; border-radius: 6px; overflow: hidden; }
+.rrow .rthumb .dur { right: 4px; bottom: 4px; font-size: 11px; }
+.rrow .rmain { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.rrow .rlab { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.rrow .ractions { margin: 0; padding: 0; flex: none; }
+.rrow .ractions .btn { flex: none; }
+.cov-wrap { margin-top: 18px; }
+.cov-wrap .cov { margin: 14px 0 0; }
+@media (max-width: 640px) {
+  .rcard.rrow { flex-wrap: wrap; }
+  .rrow .rthumb { width: 96px; }
+  .rrow .rmain { flex: 1 1 150px; }
+  .rrow .rlab { flex: 1 1 auto; align-items: center; flex-direction: row; flex-wrap: wrap; }
+  .view-pick { margin-left: 0; }
+}

@@ -105,7 +105,7 @@ const FACE = { W: 'U', R: 'R', G: 'F', Y: 'D', O: 'L', B: 'B' };
   // ---- the Library offers it too ----
   await p.click('.navbtn[data-view=library]'); await p.waitForFunction(() => document.querySelectorAll('.rcard').length >= 2, null, { timeout: 5000 }).catch(() => {});
   check(await p.isVisible('#libDemo') && (await p.$$('.rcard')).length === 2, 'the try-mode Library has "Load a demo…" and lists both demos');
-  await p.click('#libDemo'); await p.waitForSelector('dialog.demo-dlg[open]');
+  if (!(await p.$eval('#libMore', d => d.open))) await p.click('#libMore > summary'); await p.click('#libDemo'); await p.waitForSelector('dialog.demo-dlg[open]');
   await p.click('dialog.demo-dlg [data-close]');
   check(!(await p.$('dialog.demo-dlg')), 'Close closes the dialog');
   // ---- ?try&demo opens it straight away ----
@@ -113,7 +113,7 @@ const FACE = { W: 'U', R: 'R', G: 'F', Y: 'D', O: 'L', B: 'B' };
   check(!new URL(p.url()).searchParams.has('demo'), 'a link with ?try&demo opens the demo dialog');
   // ---- in a dataset folder (here the browser's private folder): the clip is added as a recording, saved there ----
   await p.goto(URL0 + '?storage=opfs'); await p.waitForSelector('#v-library:not([hidden])');
-  check(await p.isVisible('#libDemo'), 'a dataset folder\'s Library offers "Load a demo…" too');
+  if (!(await p.$eval('#libMore', d => d.open))) await p.click('#libMore > summary'); check(await p.isVisible('#libDemo'), 'a dataset folder\'s Library offers "Load a demo…" too');
   await p.click('#libDemo'); await p.waitForSelector('dialog.demo-dlg[open]');
   check((await p.$$('dialog.demo-dlg [data-demo]')).length === 1 && /added to your dataset folder/.test(await p.textContent('dialog.demo-dlg')), 'there it offers the built-in clip, added to the folder');
   await p.click('dialog.demo-dlg [data-demo=clip]');
@@ -127,7 +127,7 @@ const FACE = { W: 'U', R: 'R', G: 'F', Y: 'D', O: 'L', B: 'B' };
   await p.goto(URL0 + '?storage=opfs'); await p.waitForSelector('#v-library:not([hidden])');
   await p.waitForFunction(() => document.querySelectorAll('.rcard').length >= 1, null, { timeout: 5000 }).catch(() => {});
   const nrec = (await p.$$('.rcard')).length;
-  await p.click('#libDemo'); await p.waitForSelector('dialog.demo-dlg[open]'); await p.click('dialog.demo-dlg [data-demo=clip]');
+  if (!(await p.$eval('#libMore', d => d.open))) await p.click('#libMore > summary'); await p.click('#libDemo'); await p.waitForSelector('dialog.demo-dlg[open]'); await p.click('dialog.demo-dlg [data-demo=clip]');
   await p.waitForFunction(() => window.__ann && document.querySelector('#annVideo').readyState >= 2, null, { timeout: 20000 });
   await p.goto(URL0 + '?storage=opfs'); await p.waitForSelector('#v-library:not([hidden])'); await p.waitForTimeout(800);
   const nrec2 = (await p.$$('.rcard')).length;

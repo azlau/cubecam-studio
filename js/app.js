@@ -77,7 +77,7 @@ async function boot() {
 // MediaStreamTrackProcessor (desktop Chrome/Edge, Chrome on Android); elsewhere the phone's camera app records instead.
 async function enterTry() {
   await store.useMemory();
-  document.body.classList.add('trying'); document.body.classList.toggle('no-rec', !supported());
+  document.body.classList.add('trying'); $('#libMore').open = true; document.body.classList.toggle('no-rec', !supported());
   $('.navbtn[data-view=record]').hidden = !supported();
   $('#switchDs').textContent = 'Use a folder instead'; $('#switchDs').hidden = !window.showDirectoryPicker;
   $('.ds-label').textContent = 'Try mode';
@@ -280,10 +280,11 @@ async function renderLibrary() {
   const keys = library.reduce((s, r) => s + r.sum.keys, 0), lframes = library.reduce((s, r) => s + r.sum.frames, 0);
   const full = library.filter(r => r.sum.faces.size === 6).length;
   $('#libSummary').textContent = store.memory ? `Try mode: ${library.length ? `${library.length} video${library.length === 1 ? '' : 's'}, ` : ''}nothing is saved` : library.length ? `${library.length} recording${library.length === 1 ? '' : 's'} in ${store.name}` : `Dataset folder: ${store.name}`;
+  $('#libStats').hidden = !library.length;
   $('#libStats').innerHTML = [
-    [library.length, 'Recordings'], [fmtDur(secs), 'Footage'], [fmtBytes(bytes), 'On disk'],
-    [secs ? `${fmtBytes(bytes / (secs / 60))}` : '–', 'Average per minute'], [keys.toLocaleString(), 'Keyframes labeled'], [lframes.toLocaleString(), 'Labeled face-frames'], [`${full}/${library.length}`, 'All 6 faces labeled'],
-  ].map(([b, s]) => `<div class="stat"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
+    [fmtDur(secs), 'of video', `${fmtBytes(bytes)} on disk, ${secs ? fmtBytes(bytes / (secs / 60)) : '–'} per minute`], [keys.toLocaleString(), 'keyframes', `${lframes.toLocaleString()} labeled face-frames`],
+    [`${full} of ${library.length}`, 'with all 6 faces labeled'],
+  ].map(([b, s, t]) => `<span title="${esc(t || '')}"><b>${esc(b)}</b> ${esc(s)}</span>`).join('');
   const countBy = (key, opts, multi) => {
     const m = Object.fromEntries(opts.map(o => [o, 0]));
     for (const r of library) { const v = r.meta.conditions?.[key]; (multi ? v || [] : [v]).forEach(x => { if (x) m[x] = (m[x] || 0) + 1; }); }
@@ -291,7 +292,7 @@ async function renderLibrary() {
     return Object.entries(m).map(([k, n]) => `<div class="bar-row"><span>${esc(k)}</span><div class="bar"><i style="width:${n / max * 100}%"></i></div><b>${n}</b></div>`).join('');
   };
   const locs = [...new Set(library.map(r => r.meta.conditions?.location).filter(Boolean))];
-  $('#libCoverage').hidden = !library.length;
+  $('#libCovWrap').hidden = !library.length;
   $('#libCoverage').innerHTML = `<div><h3>Lighting coverage</h3>${countBy('lighting', LIGHTING)}</div><div><h3>Background coverage</h3>${countBy('background', BACKGROUNDS, true)}</div>
     <div><h3>Light direction</h3>${countBy('light_direction', DIRECTION)}<p class="mut sm" style="margin-top:10px">${locs.length} location${locs.length === 1 ? '' : 's'}${locs.length ? ': ' + esc(locs.slice(0, 6).join(', ')) + (locs.length > 6 ? '…' : '') : ''}</p></div>`;
   const sel = $('#libLight'), cur = sel.value;
@@ -311,10 +312,20 @@ function drawCards() {
     return true;
   });
   $('#libEmpty').hidden = library.length > 0;
+  const asList = libView() === 'list';
+  $('#libCards').className = 'cards' + (asList ? ' list' : '');
+  $$('#libView [data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === libView())));
   $('#libCards').innerHTML = list.map(r => {
     const m = r.meta, c = m.conditions || {}, v = r.sum.valid;
     const st = !v ? '<span class="tag">No state</span>' : v.ok ? '<span class="tag ok">State verified</span>' : v.errors.length ? '<span class="tag bad">State invalid</span>' : `<span class="tag warn">State ${54 - v.unknown}/54</span>`;
     const faces = FACES.split('').map(f => `<i class="${r.sum.faces.has(f) ? 'on' : ''}" style="background:${COLORS[(r.labels?.cube?.state || '')[FACES.indexOf(f) * 9 + 4]]?.hex || COLORS['?'].hex}" title="${f}"></i>`).join('');
+    const src = m.source ? `<span class="tag src" title="${esc([m.source.title, m.source.channel].filter(Boolean).join(' · '))}">${m.source.kind === 'url' ? esc(m.source.site || 'Web') : m.source.kind === 'dataset' ? 'Dataset' : 'Video file'}</span>` : '';
+    if (asList) return `<article class="rcard rrow" data-id="${esc(r.id)}">
+      <button class="rthumb" data-open="${esc(r.id)}" aria-label="Annotate ${esc(m.name || r.id)}">${r.thumb ? `<img src="${r.thumb}" alt="">` : ''}<span class="dur">${fmtDur(m.video?.duration_s)}</span></button>
+      <div class="rmain"><div class="rtitle" title="${esc(r.id)}">${esc(m.name || r.id)}</div>
+        <div class="rmeta"><span>${fmtDate(m.created)}</span>${[c.lighting, c.location, c.cube].filter(Boolean).map(t => `<span>${esc(t)}</span>`).join('')}${src}${m.video?.dropped_frames ? `<span class="tag warn">${m.video.dropped_frames} dropped</span>` : ''}</div></div>
+      <div class="rlab"><span class="tag"><span class="faces6">${faces}</span>${r.sum.keys} keyframes</span>${st}</div>
+      <div class="ractions"><button class="btn sm primary" data-open="${esc(r.id)}">Annotate</button><button class="btn sm" data-del="${esc(r.id)}" aria-label="Delete ${esc(r.id)}" title="Delete"><svg><use href="#i-trash"/></svg></button></div></article>`;
     return `<article class="rcard" data-id="${esc(r.id)}">
       <button class="rthumb" data-open="${esc(r.id)}" aria-label="Annotate ${esc(m.name || r.id)}">${r.thumb ? `<img src="${r.thumb}" alt="">` : ''}<span class="dur">${fmtDur(m.video?.duration_s)}</span></button>
       <div class="rbody">
@@ -327,6 +338,11 @@ function drawCards() {
   }).join('') || (library.length ? '<p class="mut">No recordings match the filters.</p>' : '');
 }
 ['#libSearch', '#libLight', '#libStatus'].forEach(s => $(s).addEventListener('input', drawCards));
+const libView = () => prefs.get('libView', 'list');
+$('#libView').onclick = e => { const b = e.target.closest('[data-view]'); if (!b) return; prefs.set('libView', b.dataset.view); drawCards(); };
+// the More menu: closes after a choice or a click elsewhere; in try mode its few buttons show in the row instead
+$('#libMore').addEventListener('click', e => { if (e.target.closest('.menu-pop .btn') && !document.body.classList.contains('trying')) $('#libMore').open = false; });
+document.addEventListener('click', e => { const m = $('#libMore'); if (m?.open && !document.body.classList.contains('trying') && !m.contains(e.target)) m.open = false; });
 $('#libCards').onclick = async e => {
   const o = e.target.closest('[data-open]'), d = e.target.closest('[data-del]');
   if (o) openRecording(o.dataset.open);
