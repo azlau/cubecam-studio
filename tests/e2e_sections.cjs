@@ -60,7 +60,7 @@ const key = (f, face) => ({ f, corners: truth[f][face].corners, occluded: [], sr
   await p.keyboard.press('Control+z'); await p.waitForTimeout(200);
   await p.keyboard.press('Control+z'); await p.waitForTimeout(200);
   check(await stateAt(60) === STATE && await stateAt(120) === centers, 'and back further: only the centers section left');
-  await p.click('.ann-side .tabs button[data-tab="faces"]'); await p.waitForTimeout(150);
+  await p.click('.ann-side .tabs button[data-tab="predict"]'); await p.waitForTimeout(150);
   check(await p.locator('#previewSec [data-act="preview"]:not([disabled])').count() === 1, 'preview tracking still offered (the start state is known)');
   await cubeTab(); await p.screenshot({ path: SP + '/tf_cube.png' });
   await p.click('#secSec .chip[data-sec="100"]'); await p.waitForTimeout(300);

@@ -61,6 +61,8 @@ const FRAMES = [20, 50, 80, 110, 140];
   await p.keyboard.press('p'); await p.waitForTimeout(150);
   // 3D view: drawn as the camera sees it; dragging turns it, double-click goes back
   await go(80);
+  await p.click('.ann-side .tabs button[data-tab="predict"]'); await p.waitForTimeout(200);
+  check(/from your labeled faces/.test(await p.locator('#predSrc').textContent()), 'the Prediction tab shows the cube from your labeled faces');
   const snap3 = () => p.evaluate(() => document.getElementById('cube3d').toDataURL());
   const v0 = await snap3();
   const lit = await p.evaluate(() => { const c = document.getElementById('cube3d'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 0 && (d[i] > 120 || d[i + 1] > 120 || d[i + 2] > 120)) n++; return n / (d.length / 4); });
@@ -74,6 +76,7 @@ const FRAMES = [20, 50, 80, 110, 140];
   await p.locator('#cube3d').dblclick(); check(await snap3() === v0, 'double-click returns to the camera view');
   await p.screenshot({ path: SP + '/pose_3d.png' });
   // a turned face is reported
+  await p.click('.ann-side .tabs button[data-tab="faces"]'); await p.waitForTimeout(200);
   await go(110);
   await p.evaluate(() => { const A = window.__ann, k = A.labels.tracks.find(t => t.face === 'F').keyframes.find(k => k.f === 110); k.corners = [...k.corners.slice(1), k.corners[0]]; A.ver = (A.ver || 0) + 1; });
   await go(111); await go(110);

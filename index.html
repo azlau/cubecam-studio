@@ -227,7 +227,7 @@
             <button class="icon-btn" id="tTrack" title="Track the selected face to this frame from its previous keyframe and add a keyframe here (T; Shift+T or Shift+click: from its next keyframe; Esc stops)" aria-label="Track face"><svg><use href="#i-track"/></svg></button>
             <button class="icon-btn" id="tDetect" title="Detect faces on this frame (S)" aria-label="Detect faces"><svg><use href="#i-scan"/></svg></button>
             <button class="btn primary sm" id="tNew" title="Label a new face (N)"><svg><use href="#i-plus"/></svg><span class="t-long">New face</span><span class="t-short">New</span></button>
-            <button class="btn sm" id="tTodo" title="Go to the frame where a label helps the tracker most (J): where the preview (W) loses the cube or is unsure, away from frames you labeled"><span class="t-long">Next to label</span><span class="t-short">Next</span> <kbd>J</kbd></button>
+            <button class="btn sm" id="tTodo" title="Go to the frame where a label helps the tracker most (J): where the cube tracker (W) loses the cube or is unsure, away from frames you labeled"><span class="t-long">Next to label</span><span class="t-short">Next</span> <kbd>J</kbd></button>
           </div>
           <canvas id="timeline" class="timeline" aria-label="Timeline of labeled face tracks"></canvas>
         </div>
@@ -235,10 +235,12 @@
           <div class="tabs" role="tablist">
             <button role="tab" data-tab="faces" aria-selected="true">Faces</button>
             <button role="tab" data-tab="cube" aria-selected="false">Cube state</button>
+            <button role="tab" data-tab="predict" aria-selected="false" title="What the app predicts about the cube (never changes your labels by itself)">Prediction</button>
             <button role="tab" data-tab="details" aria-selected="false">Details</button>
           </div>
           <div class="tabpanel" id="tab-faces"></div>
           <div class="tabpanel" id="tab-cube" hidden></div>
+          <div class="tabpanel" id="tab-predict" hidden></div>
           <div class="tabpanel" id="tab-details" hidden></div>
         </aside>
       </div>

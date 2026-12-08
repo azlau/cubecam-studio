@@ -26,9 +26,9 @@ const URL0 = 'http://127.0.0.1:8765/';
   await p.fill('#tFrame', '350'); await p.press('#tFrame', 'Enter'); await p.waitForTimeout(400);
   await p.click('#tDetect'); await p.waitForFunction(() => window.__ann.props?.f === 350, null, { timeout: 20000 }).catch(() => {});
   if (await p.evaluate(() => window.__ann.props?.list.length || 0)) { await p.click('#modePill [data-pact=all]'); await p.waitForTimeout(300); }
-  await p.click('.ann-side .tabs button[data-tab="faces"]'); await p.waitForTimeout(200);
+  await p.click('.ann-side .tabs button[data-tab="predict"]'); await p.waitForTimeout(200);
   check(await railW() < 80, 'the folded side bar stays folded after a reload');
-  check(await p.isVisible('#previewSec [data-act=preview]'), 'the Faces tab offers Preview tracking');
+  check(await p.isVisible('#previewSec [data-act=preview]'), 'the Prediction tab offers the cube tracker');
   // the video keeps its size: the bar under it is always there, on one line, the transport too
   const stageH = () => p.evaluate(() => document.querySelector('#annStage').getBoundingClientRect().height);
   const oneLine = sel => p.evaluate(s => { const e = document.querySelector(s); return e.scrollHeight <= e.clientHeight + 1 && e.getBoundingClientRect().height < 48; }, sel);
@@ -43,7 +43,7 @@ const URL0 = 'http://127.0.0.1:8765/';
   await p.waitForFunction(() => window.__ann.trk?.preview, null, { timeout: 10000 });
   await p.waitForTimeout(800);
   const stopTxt = (await p.textContent('#modePill')).replace(/\s+/g, ' ');
-  check(/^Preview: forward \(pass 1\/2\) · frame \d+\/479/.test(stopTxt.trim()) && !/ frames ·/.test(stopTxt), `the bar says what the preview is doing ("${stopTxt.trim().slice(0, 70)}")`);
+  check(/^Cube tracker: forward \(pass 1\/2\) · frame \d+\/479/.test(stopTxt.trim()) && !/ frames ·/.test(stopTxt), `the bar says what the preview is doing ("${stopTxt.trim().slice(0, 70)}")`);
   const btn0 = await p.$('#modePill [data-pact=stop]'); await p.waitForTimeout(300);
   check(await btn0.evaluate(b => b.isConnected), 'the Stop button stays while the frames go by');
   await btn0.click();
@@ -56,7 +56,7 @@ const URL0 = 'http://127.0.0.1:8765/';
   check(await p.evaluate(() => window.__ann.mode !== 'new'), 'Cancel in the bar leaves New face');
   await p.keyboard.press('w');
   await p.waitForFunction(() => window.__ann.trk?.preview, null, { timeout: 10000 });
-  check(/^Preview: /.test((await p.textContent('#modePill')).trim()), 'W starts the preview run (the bar says so)');
+  check(/^Cube tracker: /.test((await p.textContent('#modePill')).trim()), 'W starts the preview run (the bar says so)');
   await p.waitForFunction(() => window.__ann.preview && !window.__ann.trk, null, { timeout: 300000 });
   const pv = await p.evaluate(() => ({ n: window.__ann.preview.followed, st: window.__ann.preview.labels.stretches, show: window.__ann.preview.show, mine: window.__ann.preview.mine }));
   check(pv.n > 300 && pv.show && pv.mine, `the preview covers most of the clip (${pv.n} frames, ${pv.st.length} stretches), shown with your labels`);
@@ -64,7 +64,7 @@ const URL0 = 'http://127.0.0.1:8765/';
   await p.fill('#tFrame', '340'); await p.press('#tFrame', 'Enter'); await p.waitForTimeout(400);
   check(Math.abs(await stageH() - h0) < 1 && await oneLine('#infoBar'), 'with the preview shown, the video keeps its size and the bar keeps its height');
   const bar = (await p.textContent('#ibMain')).replace(/\s+/g, ' ');
-  check(await p.isVisible('#infoBar') && /Preview/.test(bar) && await p.isHidden('#modePill'), `the preview's status is in the bar under the video, not over it ("${bar.slice(0, 60)}")`);
+  check(await p.isVisible('#infoBar') && /Tracker/.test(bar) && await p.isHidden('#modePill'), `the preview's status is in the bar under the video, not over it ("${bar.slice(0, 60)}")`);
   await p.click('#infoBar [data-ib=err][data-dir="1"]'); await p.waitForTimeout(400);
   const fe = await p.evaluate(() => window.__ann.cur), bar2 = (await p.textContent('#ibMain')).replace(/\s+/g, ' ');
   check(fe === 350 ? /vs yours: [URFDLB] /.test(bar2) : fe === 340, `Next large error goes to a labeled frame the preview misses, if any (frame ${fe}: "${bar2.slice(0, 80)}")`);
@@ -75,10 +75,10 @@ const URL0 = 'http://127.0.0.1:8765/';
   await p.click('#infoBar label.switch'); await p.waitForTimeout(200);
   check(await p.evaluate(() => !window.__ann.preview.mine), 'My labels in the bar hides your labels under the preview');
   await p.click('#infoBar label.switch'); await p.waitForTimeout(200);
-  check(/Followed on/.test(await p.textContent('#previewSec')) && !(await p.$('#previewSec .btn.primary')), 'the Faces tab summarizes the preview; Apply is not a primary button');
+  check(/Followed on/.test(await p.textContent('#previewSec')) && !(await p.$('#previewSec .btn.primary')), 'the Prediction tab summarizes the tracker; no primary button once it has run');
   // against your labels (what the cube tracking test gave): the summary, then each face and a report to download
   const sum = k0 ? (await p.textContent('#pvSummary')).replace(/\s+/g, ' ') : '';
-  check(!k0 || /Against your \d+ labeled face/.test(sum) && /readable/.test(sum), `the Faces tab gives the preview's error against your labels ("${sum.slice(0, 90)}")`);
+  check(!k0 || /Against your \d+ labeled face/.test(sum) && /readable/.test(sum), `the Prediction tab gives the preview's error against your labels ("${sum.slice(0, 90)}")`);
   if (k0) {
     await p.click('#previewSec [data-act=previewReport]'); await p.waitForSelector('#dlg[open] #ctDl');
     const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#ctDl')]);
@@ -87,7 +87,7 @@ const URL0 = 'http://127.0.0.1:8765/';
     await p.click('#dlg [value=ok]'); await p.waitForTimeout(200);
   }
   // More tools (detect, fit, track, 3D pose, colors) is folded by default; the preview is what the tab is about
-  check(await p.evaluate(() => !document.querySelector('#moreTools').open) && !(await p.isVisible('[data-act=calibrate]')) && /Cube lost/.test(await p.textContent('#ibMain')) && /Big error/.test(await p.textContent('#ibMain')), 'More tools is folded; the bar names its steps (Cube lost, Big error)');
+  check(await p.evaluate(() => !document.querySelector('#moreTools')?.open) && !(await p.isVisible('[data-act=calibrate]')) && /Cube lost/.test(await p.textContent('#ibMain')) && /Big error/.test(await p.textContent('#ibMain')), 'More tools is folded; the bar names its steps (Cube lost, Big error)');
   // U / Use here: the preview's faces on this frame become keyframes, not reviewed, to correct; Ctrl+Z takes them back
   await p.fill('#tFrame', '200'); await p.press('#tFrame', 'Enter'); await p.waitForTimeout(400);
   const nu = await p.evaluate(() => window.__ann.labels.tracks.filter(t => t.keyframes.some(k => k.f === 200)).length);
@@ -106,10 +106,10 @@ const URL0 = 'http://127.0.0.1:8765/';
   check(sg2 !== sg.f, `Skip suggests another frame (${sg2})`);
   await p.keyboard.press('w'); await p.waitForTimeout(200);
   const hid = { show: await p.evaluate(() => window.__ann.preview.show), bar: (await p.textContent('#ibMain')).replace(/\s+/g, ' '), dh: await stageH() - h0 };
-  check(!hid.show && !/^Preview/.test(hid.bar.trim()) && Math.abs(hid.dh) < 1, `W hides the preview (the bar stays, the video keeps its size) ${JSON.stringify(hid)}`);
+  check(!hid.show && !/^Tracker/.test(hid.bar.trim()) && Math.abs(hid.dh) < 1, `W hides the preview (the bar stays, the video keeps its size) ${JSON.stringify(hid)}`);
   await p.keyboard.press('w'); await p.waitForTimeout(200);
   check(await p.evaluate(() => window.__ann.preview.show), 'W shows it again');
-  await p.click('#previewSec [data-act=previewApply]'); await p.waitForSelector('#dlg[open]'); await p.click('#dlg [value=ok]'); await p.waitForTimeout(500);
+  await p.click('#copySec [data-act=previewApply]'); await p.waitForSelector('#dlg[open]'); await p.click('#dlg [value=ok]'); await p.waitForTimeout(500);
   const k1 = await nk();
   check(k1 > k0 + 20, `Apply (confirmed) adds the preview as keyframes (${k0} → ${k1})`);
   await p.keyboard.press('Control+z'); await p.waitForTimeout(400);
@@ -127,8 +127,8 @@ const URL0 = 'http://127.0.0.1:8765/';
   await p.click('dialog.demo-dlg [data-demo=clip]'); await p.waitForFunction(() => window.__ann?.preview && document.querySelector('#annVideo').readyState >= 2, null, { timeout: 20000 });
   await p.keyboard.press('w'); await p.waitForTimeout(200);
   check(await p.isVisible('#infoBar [data-ib=rerun]'), 'a preview saved by an older tracker is marked, with Run again');
-  await p.click('.ann-side .tabs button[data-tab="faces"]'); await p.waitForTimeout(200);
-  check(/older version of the tracker/.test(await p.textContent('#previewSec')), 'and the Faces tab says so');
+  await p.click('.ann-side .tabs button[data-tab="predict"]'); await p.waitForTimeout(200);
+  check(/older version of the tracker/.test(await p.textContent('#previewSec')), 'and the Prediction tab says so');
   await p.click('#previewSec [data-act=previewDiscard]'); await p.waitForTimeout(300);
   check(await p.evaluate(() => !window.__ann.preview && !localStorage.getItem('cubecam.preview.demo.' + window.__ann.meta.demo)) && await p.isVisible('#previewSec [data-act=preview]'), 'Discard drops the preview (also from the browser)');
   // two opposite faces labeled on one frame: flagged in the Faces tab, with a button to the frame

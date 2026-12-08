@@ -3,6 +3,10 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 74, date: '2026-12-08', title: 'Predictions have their own tab', items: [
+    'A new <b>Prediction</b> tab shows what the app predicts about the cube, apart from your labels: the predicted cube in 3D (the cube tracker\'s where it follows the cube, else the one your labeled faces fit) and the cube tracker (W, was Preview tracking) with its error against your labels. <b>Nothing on it changes your labels</b>, except the two buttons under <b>Copy into your labels</b>: This frame (U) and Whole video.',
+    'The <b>Faces</b> tab is now only for labeling. Its More tools are the helpers that write keyframes: Detect faces, the whole cube from your faces (Outline, P: click a dashed face to add it; Fit cube, M; Track cube, B) and colors.',
+  ] },
   { id: 73, date: '2026-12-08', title: 'A tidier Library', items: [
     'Recordings are listed one per row: thumbnail, name, date and setup, which faces are labeled, and Annotate. <b>Grid</b> (next to the filters) brings back the cards.',
     'The totals are one line under the title (hover them for more), the less used buttons are under <b>More ▾</b>, and the dataset coverage is folded below the list.',

@@ -69,6 +69,7 @@ const med = a => a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)];
   const cc = await p.locator('#colorCheck').textContent();
   check(/6 of 6 stickers match/.test(cc), `color check during R skips F's right column (${cc.slice(14, 70)}…)`);
   // the 3D view: the layer turned
+  await p.click('.ann-side .tabs button[data-tab="predict"]'); await p.waitForTimeout(200);
   const px = async () => p.evaluate(() => { const c = document.getElementById('cube3d'); return c ? c.toDataURL() : ''; });
   await go(29); const before = await px(); await go(42); const mid = await px();
   check(before && mid && before !== mid, '3D view redraws with the layer turned');
