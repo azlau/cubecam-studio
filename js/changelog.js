@@ -3,6 +3,10 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 69, date: '2026-12-08', title: 'Line up corners from the cube\'s shape', items: [
+    'On a solved or stickerless cube the colors cannot tell which corner of a face is which, so keyframes far apart can list a face\'s corners from different corners, and then the faces fit no cube pose (no 3D pose, no predicted faces). The 3D pose panel now says how many frames with 2 or more faces fit no cube, with links to them.',
+    '<b>Line up from the cube\'s shape</b> there turns those keyframes: on each frame with 2 or more faces only one way of listing the corners fits a cube; a keyframe of one face alone follows the pose around it. Ctrl+Z undoes. A face with the wrong name (1–6) or loose corners it leaves for you.',
+  ] },
   { id: 68, date: '2026-12-08', title: 'The Cube state tab shows this frame; paint stickers from the Faces tab', items: [
     'The net in the Cube state tab now shows the cube <b>on the current frame</b>, with the moves marked so far done (it changes as you step through the video, and when you mark a move). Painting a sticker there sets it as seen on this frame; the moves are taken back for you. The tab says in plain words how the cube is worked out: from a starting point (Set solved, Centers only or a scramble at that frame) with your marked moves done on it. New section is now <b>Start again here</b>.',
     'Under the selected face\'s stickers in the Faces tab there is a row of colors: pick one, then click a sticker to change its color as seen on this frame. Click the color again to go back to marking stickers covered.',

@@ -706,6 +706,60 @@ function lineUp() {
   changed();
   toast(`Turned ${fix.length} keyframe${fix.length > 1 ? 's' : ''} (frame${fix.length > 1 ? 's' : ''} ${fix.map(k => k.f).join(', ')}) to line up with the rest. If all stickers now look turned, press R.`, 'ok');
 }
+// Line up corners from the cube's shape. On a solved or stickerless cube the colors cannot tell which corner of a face
+// is which, and keyframes far apart (the cube turned in the hand) cannot be lined up by where their corners are. The
+// cube's shape can: on a frame with 2 or more keyed faces only one way of listing each face's corners fits one cube
+// (the next best is off by tens of px). Keyframes of one face alone follow the pose interpolated from those frames.
+// Returns the keyframes to turn: [{ t, k, s, f }] (shiftKey(k, s)), and how many frames were judged.
+function shapeShifts(a) {
+  const { W, H } = vidSize(a), byF = new Map(), out = [], anchors = [], fixed = new Set();
+  for (const t of a.labels.tracks) for (const k of t.keyframes) { if (!byF.has(k.f)) byF.set(k.f, []); byF.get(k.f).push({ t, k }); }
+  const fs = [...byF.keys()].sort((x, y) => x - y);
+  let judged = 0;
+  for (const f of fs) {
+    const xs = byF.get(f); if (xs.length < 2 || xs.length > 4) continue;
+    const res = [];
+    for (let m = 0; m < 4 ** xs.length; m++) {
+      const sh = xs.map((_, i) => Math.floor(m / 4 ** i) % 4);
+      const p = fitPose(xs.map(({ t, k }, i) => ({ face: t.face, corners: canonPose(shiftKey(k, sh[i]), t.face, t.rot).corners })), { W, H });
+      if (p) res.push({ p, sh });
+    }
+    res.sort((x, y) => x.p.rms - y.p.rms);
+    const [b, c] = res;
+    // the order is judged by how much better it fits than the next: loose corners (a fit up to twice the usual limit) still say which
+    if (!b || b.p.rms > 2 * POSE_MAX_RMS || (c && c.p.rms < Math.max(3 * b.p.rms, 25))) continue; // no fit, or not clear which
+    judged++; if (b.p.rms <= POSE_MAX_RMS) anchors.push({ ...b.p, f });
+    xs.forEach((x, i) => { fixed.add(x.k); if (b.sh[i]) out.push({ ...x, s: b.sh[i], f }); });
+  }
+  for (const f of fs) {
+    const xs = byF.get(f); if (xs.length !== 1 || fixed.has(xs[0].k)) continue;
+    const ip = interpPose(anchors, f); if (!ip) continue;
+    const i = anchors.findIndex(n => n.f > f); if (i > 0 && anchors[i].f - anchors[i - 1].f > 120 && !anchors.some(n => n.f === f)) continue; // too far apart to trust
+    const { t, k } = xs[0], pred = projFace(ip, t.face, t.rot); if (!pred) continue;
+    const ar = W / H, cost = sh => pred.reduce((sum, q, j) => sum + Math.hypot((k.corners[(j + sh) % 4][0] - q[0]) * ar, k.corners[(j + sh) % 4][1] - q[1]), 0);
+    const cs = [0, 1, 2, 3].map(cost), best = cs.indexOf(Math.min(...cs)), next = Math.min(...cs.filter((_, j) => j !== best));
+    judged++;
+    if (best && next > 2 * cs[best]) out.push({ t, k, s: best, f });
+  }
+  return { out, judged };
+}
+// frames with 2 or more keyed faces that fit no cube as labeled (shown with the Line up from the cube's shape button)
+function unfitFrames(a) {
+  const N = poseNodes(a), fs = new Map();
+  for (const t of a.labels.tracks) for (const k of t.keyframes) fs.set(k.f, (fs.get(k.f) || 0) + 1);
+  const multi = [...fs].filter(([, n]) => n >= 2).map(([f]) => f);
+  const bad = multi.filter(f => !N.byF.has(f)).sort((x, y) => x - y);
+  return { multi: multi.length, bad: bad.length, frames: bad };
+}
+function shapeLineUp() {
+  const { out, judged } = shapeShifts(A);
+  if (!out.length) return toast(judged ? `The corners already fit the cube's shape on the ${judged} keyframe frames it could judge.` : 'No frame with 2 or more faces fits one cube in any corner order: check which face each one is (1–6).');
+  snap('Line up corners from the cube');
+  for (const { k, s } of out) { Object.assign(k, shiftKey(k, s)); touch(k); }
+  changed();
+  const fr = [...new Set(out.map(x => x.f))].sort((x, y) => x - y);
+  toast(`Turned ${out.length} keyframe${out.length > 1 ? 's' : ''} (frame${fr.length > 1 ? 's' : ''} ${fr.slice(0, 12).join(', ')}${fr.length > 12 ? ', …' : ''}) to fit the cube's shape. Ctrl+Z undoes.`, 'ok');
+}
 function reexpress(key, fromRot, toRot) { // same stickers in the same places, written for another track rotation
   perms();
   for (let s = 0; s < 4; s++) {
@@ -2880,6 +2934,7 @@ function poseSection() {
     <div class="det-row" style="margin-top:8px"><button class="btn sm" data-act="cubeMode" aria-pressed="${!!A.cube}" title="Place the whole cube by dragging its corners (M)">${A.cube ? 'Done' : 'Fit cube'} <kbd>M</kbd></button>
     <button class="btn sm" data-act="cubeBack" title="Track the whole cube back from the next cube keyframe; with none, find it by its colors (needs the cube state) (Shift B)">◀ Track cube</button><button class="btn sm" data-act="cubeFwd" title="Track the whole cube forward from the last cube keyframe; with none, find it by its colors (needs the cube state) (B)">Track cube ▶ <kbd>B</kbd></button></div>
     <div class="det-row" style="margin-top:6px"><label class="switch" title="Between keyframes, faces follow the cube's 3D pose interpolated smoothly, instead of corners moving in straight lines"><input type="checkbox" data-act="poseInterp" ${poseInterp ? 'checked' : ''}><span></span>3D interpolation</label></div>
+    ${(() => { const u = unfitFrames(A); return u.bad ? `<div class="ccheck warn" id="unfitWarn" style="margin-top:8px"><b>${u.bad} of ${u.multi} frames</b> with 2 or more faces do not fit one cube as labeled: ${u.frames.slice(0, 12).map(f => `<button class="chip" data-sec="${f}" title="Go to frame ${f}">${f}</button>`).join(' ')}${u.bad > 12 ? ' …' : ''}<br><span class="sm">A face's corners listed from a different corner on some keyframes (the colors of a solved or stickerless cube cannot tell): the button fixes that. A face with the wrong name (1–6), or corners a few px off: fix them by hand.</span> <button class="btn sm" data-act="shapeLineUp">Line up from the cube's shape</button></div>` : ''; })()}
     ${cam ? `<p class="mut sm" style="margin:6px 0 0">${cam}</p>` : ''}</div>`;
 }
 // the moves done by frame f since the section it is in began (these turn the section's start state into frame f's)
@@ -3032,7 +3087,7 @@ $('.ann-side').addEventListener('click', e => {
     if (a === 'previewReport') showCubeTest();
     if (b.dataset.tf) seek(+b.dataset.tf);
     if (a === 'forgetDemo') confirmDialog({ title: 'Forget the labels on this demo?', body: 'They are removed from this browser now; the labels open here stay until you reload or open the demo again. Download them first to keep a copy.', ok: 'Forget them', danger: true }).then(ok => { if (!ok || !A) return; try { localStorage.removeItem(DEMO_LABELS + A.meta.demo); } catch { /* */ } A.meta = { ...A.meta, demo: null }; renderSide(); toast('Forgotten: the next time you open this demo it starts empty.', 'ok'); });
-    if (a === 'addKey') addKey(); if (a === 'delKey') delKey(); if (a === 'delTrack') delTrack(); if (a === 'detect') detect(); if (a === 'lineup') lineUp(); if (a === 'calibrate') calibrateColors();
+    if (a === 'addKey') addKey(); if (a === 'delKey') delKey(); if (a === 'delTrack') delTrack(); if (a === 'detect') detect(); if (a === 'lineup') lineUp(); if (a === 'shapeLineUp') shapeLineUp(); if (a === 'calibrate') calibrateColors();
     const o = A.orientDraft || A.labels.cube.orientation;
     if (a === 'secNew' || a === 'secTurns') addSection(a === 'secTurns');
     if (a === 'secDel') delSection();
