@@ -283,10 +283,10 @@ export function detectAll(rgba, w, h, { state = null, refs, detect, focal, cente
 // of the cell next to them. The likelihood comes from per-pixel color maps (bilinear, so the score changes with
 // fractions of a pixel). The colors are learned on the video itself (each color's mean over the cell centers where
 // accepted poses put it), so the light, the camera and the cube's plastic do not matter much.
-export let ALIGN = { lw: 0.4, floor: -0.1, minFacing: 0.3, rampW: 0.4, base: 0.35, sigma: 14, other: 30, grid: 5, extent: 0.85, band: [0.2, 0.4], outW: 0.5, borderW: 0.3, border: [0.47, 0.5], learn: 0.3, levels: 5, ang: 0.04, px: 4, iters: 6, keep: 4, shifts: true };
+export let ALIGN = { anyW: 0, lw: 0.4, floor: -0.1, minFacing: 0.3, rampW: 0.4, base: 0.35, sigma: 14, other: 30, grid: 5, extent: 0.85, band: [0.2, 0.4], outW: 0.5, borderW: 0.3, border: [0.47, 0.5], learn: 0.3, levels: 5, ang: 0.04, px: 4, iters: 6, keep: 4, shifts: true };
 export const setAlign = o => { ALIGN = { ...ALIGN, ...o }; };
 // raised whenever the tracker's results change: a preview saved by an older tracker is marked as such (Run again)
-export const TRACKER_VERSION = 6;
+export const TRACKER_VERSION = 7;
 const NEIGH = Object.fromEntries(FACES.split('').map(f => {
   const F = FRAME[f], dirOf = v => { const n = Math.hypot(...v); return FACES.split('').find(g => dot(faceNormal(g), v) / n > 0.9); };
   return [f, { ap: dirOf(F.u), an: dirOf(F.u.map(x => -x)), bp: dirOf(F.v), bn: dirOf(F.v.map(x => -x)) }];
@@ -341,6 +341,7 @@ export function buildPlate(samples, w, h, center) {
   return { lab, w, h, frames: use.length, covered: ok.reduce((n, v) => n + v, 0) / N };
 }
 function mapAt(M, k, x, y) {
+  if (k === 6) { let a = 0; for (let j = 0; j < 6; j++) a += mapAt(M, j, x, y); return Math.min(1, a); } // any color
   const fx = x - M.x0, fy = y - M.y0, ix = Math.floor(fx), iy = Math.floor(fy);
   if (ix < 0 || iy < 0 || ix >= M.bw - 1 || iy >= M.bh - 1) return 0;
   const u = fx - ix, v = fy - iy, o = k * M.n + iy * M.bw + ix, m = M.maps;
@@ -375,25 +376,26 @@ export function alignScore(pose, M, state, cx, cy, { light = false, read = false
     const wf = vis[f]; if (!wf) continue;
     const base = FACES.indexOf(f) * 9, nb = NEIGH[f], cellP = [];
     for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
-      const k = KEYS.indexOf(state[base + 3 * r + c]); if (k < 0) { cellP.push(null); continue; }
+      const ch = state[base + 3 * r + c], k = ch === '?' && ALIGN.anyW ? 6 : KEYS.indexOf(ch); if (k < 0) { cellP.push(null); continue; }
+      const wc = k === 6 ? wf * ALIGN.anyW : wf;
       let cs = 0;
       for (let i = 0; i < G; i++) for (let j = 0; j < G; j++) {
         const q = project(pose, facePt(f, c - 1 + ((i + 0.5) / G - 0.5) * ALIGN.extent, r - 1 + ((j + 0.5) / G - 0.5) * ALIGN.extent), cx, cy); if (q) cs += mapAt(M, k, q[0], q[1]);
       }
-      cs /= G * G; cellP.push(cs); s += wf * Math.max(ALIGN.floor, cs - ALIGN.base); wsum += wf;
+      cs /= G * G; cellP.push(cs); s += wc * Math.max(ALIGN.floor, cs - ALIGN.base); wsum += wc;
       if (ALIGN.borderW) { // gaps between tiles, rim at the cube's edge
         let bs = 0, nn = 0;
         for (const d of light ? [0.5] : ALIGN.border) for (const t of GRID3) for (const [a, b] of [[d, t], [-d, t], [t, d], [t, -d]]) {
           const q = project(pose, facePt(f, c - 1 + a, r - 1 + b), cx, cy); if (q) { bs += mapAt(M, k, q[0], q[1]); nn++; }
         }
-        if (nn) s -= ALIGN.borderW * wf * bs / nn;
+        if (nn) s -= ALIGN.borderW * wc * bs / nn;
       }
       if (light || !ALIGN.outW) continue;
       const out = []; // outline band: beyond the face's edge next to this cell, where no visible face continues
       if (c === 2) out.push([nb.ap, (d, t) => [1.5 + d, r - 1 + t]]); if (c === 0) out.push([nb.an, (d, t) => [-1.5 - d, r - 1 + t]]);
       if (r === 2) out.push([nb.bp, (d, t) => [c - 1 + t, 1.5 + d]]); if (r === 0) out.push([nb.bn, (d, t) => [c - 1 + t, -1.5 - d]]);
       for (const [g, at] of out) {
-        const wo = wf * (1 - vis[g]); if (wo <= 0) continue;
+        const wo = wc * (1 - vis[g]); if (wo <= 0) continue;
         let bs = 0, nn = 0;
         for (const d of ALIGN.band) for (const t of GRID3) { const [a, b] = at(d, t), q = project(pose, facePt(f, a, b), cx, cy); if (q) { bs += mapAt(M, k, q[0], q[1]); nn++; } }
         if (nn) s -= ALIGN.outW * wo * bs / nn;
@@ -501,7 +503,7 @@ export function refineFaces(pose, M, state, cx, cy, { minFacing = 0.3 } = {}) {
   for (const f of FACES) {
     if (facing(pose, f) < minFacing) continue;
     const q0 = [[-1.5, -1.5], [1.5, -1.5], [1.5, 1.5], [-1.5, 1.5]].map(([a, b]) => project(pose, facePt(f, a, b), cx, cy)); if (q0.some(p => !p)) continue;
-    const colors = [...state.slice(FACES.indexOf(f) * 9, FACES.indexOf(f) * 9 + 9)].map(ch => KEYS.indexOf(ch));
+    const colors = [...state.slice(FACES.indexOf(f) * 9, FACES.indexOf(f) * 9 + 9)].map(ch => ch === '?' && ALIGN.anyW ? 6 : KEYS.indexOf(ch));
     const r = REFINE.on ? refineQuad(q0, M, colors) : { corners: q0 };
     out.push({ face: f, corners: r.corners, pose: q0 });
   }
@@ -553,7 +555,7 @@ export function lockPose(pose, ev, state) {
   }
   return best;
 }
-export let TRACK = { minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true, recheck: 10, recheckBelow: 0.65, recheckTurns: [0.6, 1.0], recheckMargin: 0.3, gridPose: true, gridFacing: 0.1, reacq: true, reacqEvery: Infinity, reacqMargin: 0.03, steepBelow: 0.5, steepRep: 1, thin: false, thinDom: 0.6, thinOther: 0.4, thinFacing: 0.05, thinRamp: 0.25, thinMargin: 0.05, thinGrid: 0.03 };
+export let TRACK = { learn: false, learnFacing: 0.5, learnDecay: 0.85, learnMin: 1.2, learnShare: 0.6, carry: 3, minMatch: 0.45, lockMatch: 0.5, lostAfter: 1, retryEvery: 2, half: true, turns: [0.15, 0.3, 0.5], bigTurns: [], locks: 3, faceMean: 0.45, cellP: 0.35, moved: true, recheck: 10, recheckBelow: 0.65, recheckTurns: [0.6, 1.0], recheckMargin: 0.3, gridPose: true, gridFacing: 0.1, reacq: true, reacqEvery: Infinity, reacqMargin: 0.03, steepBelow: 0.5, steepRep: 1, thin: false, thinDom: 0.6, thinOther: 0.4, thinFacing: 0.05, thinRamp: 0.25, thinMargin: 0.05, thinGrid: 0.03 };
 // R and R turned by each of TRACK.turns (radians) either way about each camera axis
 const turnsOf = (R, big = false) => [R, ...[0, 1, 2].flatMap(k => (big ? [...TRACK.turns, ...TRACK.bigTurns] : TRACK.turns).flatMap(a => [a, -a].map(sg => mm(rodrigues([0, 1, 2].map(j => j === k ? sg : 0)), R))))];
 export const setTrack = o => { TRACK = { ...TRACK, ...o }; };
@@ -624,7 +626,7 @@ function alignedFaces(pose, faces, state, cx, cy, M, img = null) {
     const k = FACES.indexOf(f.face);
     let corners = ref.get(f.face) || [[-1.5, -1.5], [1.5, -1.5], [1.5, 1.5], [-1.5, 1.5]].map(([a, b]) => project(pose, facePt(f.face, a, b), cx, cy));
     if (img && REFINE.grid) { const g = findGrid(img.rgba, img.w, img.h, corners); if (g?.corners) corners = g.corners; } // the grooves between tiles, where found
-    let cells = f.cellP.map((p, i) => p != null && p >= TRACK.cellP ? state[k * 9 + i] : null);
+    let cells = f.cellP.map((p, i) => p != null && p >= TRACK.cellP && state[k * 9 + i] !== '?' ? state[k * 9 + i] : null);
     const fixed = corners.map(p => p.slice()); // the face's own corner order (cells 0, 2, 8, 6), as pose.js predictFaces
     const [a, b, , d] = corners, cr = (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]);
     if (cr < 0) { corners = [corners[0], corners[3], corners[2], corners[1]]; cells = [0, 3, 6, 1, 4, 7, 2, 5, 8].map(i => cells[i]); }
@@ -683,6 +685,41 @@ export function trackerOpts({ plateFrom, ...o }) {
 }
 export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
   let pose = null, shown = null, prev = null, weak = 0, sinceTry = Infinity, sinceCheck = 0, sinceAcq = 0, R = refs ? [...KEYS].map(k => refs[k]) : REFS0;
+  // Unknown stickers (turns not marked: only the centers known): learned from the video as it goes. Each tracked frame
+  // reads the stickers of the faces it sees well (per color, the cell's mean likelihood) into votes that fade
+  // (learnDecay per frame seen), so a sticker a turn has changed is read anew. Where the known state turns into one
+  // with unknown stickers and the centers agree, the last full state starts the votes (carry). TRACK.learn.
+  let lastFull = null, votes = null;
+  const working = given => {
+    if (!/\?/.test(given)) { lastFull = given; votes = null; return given; }
+    if (!TRACK.learn) return null;
+    if (!votes) {
+      votes = new Float32Array(54 * 6);
+      if (lastFull && [4, 13, 22, 31, 40, 49].every(i => given[i] === '?' || given[i] === lastFull[i]))
+        for (let i = 0; i < 54; i++) { const k = KEYS.indexOf(lastFull[i]); if (given[i] === '?' && k >= 0) votes[i * 6 + k] = TRACK.carry; }
+    }
+    return given.replace(/\?/g, (_, i) => {
+      let b = -1, bv = 0, tot = 0; for (let k = 0; k < 6; k++) { const v = votes[i * 6 + k]; tot += v; if (v > bv) { bv = v; b = k; } }
+      return bv >= TRACK.learnMin && bv >= TRACK.learnShare * tot ? KEYS[b] : '?';
+    });
+  };
+  const learnFrom = (pose, M, given, cx, cy) => {
+    if (!votes || !M) return;
+    const G = 3;
+    for (const f of FACES) {
+      if (facing(pose, f) < TRACK.learnFacing) continue;
+      const base = FACES.indexOf(f) * 9;
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+        const i = base + 3 * r + c; if (given[i] !== '?') continue;
+        const pk = new Array(6).fill(0);
+        for (let a = 0; a < G; a++) for (let b = 0; b < G; b++) {
+          const q = project(pose, facePt(f, c - 1 + ((a + 0.5) / G - 0.5) * 0.6, r - 1 + ((b + 0.5) / G - 0.5) * 0.6), cx, cy); if (!q) continue;
+          for (let k = 0; k < 6; k++) pk[k] += mapAt(M, k, q[0], q[1]) / (G * G);
+        }
+        for (let k = 0; k < 6; k++) votes[i * 6 + k] = votes[i * 6 + k] * TRACK.learnDecay + pk[k];
+      }
+    }
+  };
   const predict = () => {
     if (!prev) return pose;
     const dR = mm(pose.R, tr3(prev.R));
@@ -697,7 +734,7 @@ export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
     get pose() { return shown || pose; }, // (the pose shown on the last frame; tracking goes on from its own)
     get colors() { return Object.fromEntries([...KEYS].map((k, i) => [k, R[i]])); },
     seed(p) { pose = p; prev = shown = null; weak = 0; sinceTry = Infinity; }, // (tests: track on from this pose)
-    reset() { pose = prev = shown = null; weak = 0; sinceTry = Infinity; },
+    reset() { pose = prev = shown = null; weak = 0; sinceTry = Infinity; lastFull = votes = null; },
     step(rgba, w, h, opts = {}) { PLATE.cur = plate; try { return this.step0(rgba, w, h, opts); } finally { PLATE.cur = null; } }, // (colorMaps reads the plate while this frame is fitted)
     // the cube found from scratch on this frame: a whole-cube fit, locked to the state by the colors, then aligned
     acquire(rgba, w, h, state, cx, cy) {
@@ -726,7 +763,8 @@ export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
       return r;
     },
     step0(rgba, w, h, { state, moving = false, alt = [] } = {}) {
-      if (!state || /\?/.test(state)) return { status: 'no-state', faces: [] };
+      if (!state) return { status: 'no-state', faces: [] };
+      const given = state; state = working(given); if (!state) return { status: 'no-state', faces: [] };
       if (moving) { prev = null; return { status: 'move', faces: [] }; }
       const [cx, cy] = center || [w / 2, h / 2];
       sinceTry++;
@@ -777,6 +815,7 @@ export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
           prev = pose; pose = r.pose; weak = 0;
           // what is shown may be tipped the other way (thinSides); the tracker goes on from its own pose
           const ro = r.M && TRACK.thin ? thinSides(r, rgba, w, h, state, cx, cy) : r; shown = ro.pose;
+          if (given !== state || /\?/.test(given)) learnFrom(r.pose, r.M, given, cx, cy);
           return { status: 'tracked', score: ro.score, match: ro.match, flipped: !!ro.flipped, faces: accept(r, rgba, w, h, state, cx, cy, ro) };
         }
         weak++; prev = null; shown = null;
@@ -787,6 +826,7 @@ export function cubeTracker({ focal, center, refs, seams, plate = null } = {}) {
       const r = this.acquire(rgba, w, h, state, cx, cy);
       if (!r || r.match < TRACK.lockMatch) return { status: pose ? 'weak' : 'lost', match: r?.match, faces: [] };
       pose = r.pose; shown = null; prev = null; weak = 0;
+      if (/\?/.test(given)) learnFrom(r.pose, r.M, given, cx, cy);
       return { status: 'acquired', score: r.score, match: r.match, faces: accept(r, rgba, w, h, state, cx, cy) };
     },
   };

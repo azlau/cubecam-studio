@@ -1903,6 +1903,8 @@ async function runCube(dir) {
 // { path: [{ f, pose, faces }] (in tracking order, video-pixel poses where the cube was followed; faces: refined outlines), labels (trackedLabels), reason }.
 // The color cube tracker in a worker (js/cubeworker.js), or on the page where workers cannot load modules; step()
 // resolves with { r: { status, faces }, pose }. The frame's pixels are handed over to the worker (not copied).
+// the recording's calibrated colors (Calibrate colors), as the tracker starts from them; null: its typical colors
+const trackRefs = a => { const c = a.labels.color_model?.colors; return c && 'WYROGB'.split('').every(k => c[k]?.mean?.length === 3) ? Object.fromEntries('WYROGB'.split('').map(k => [k, c[k].mean])) : null; };
 function trackerClient(opts) {
   let w = null, local = null, id = 0, ok = false; const waiting = new Map();
   try {
@@ -1943,7 +1945,7 @@ async function colorTrack(a, { f0, end, dir = 1, force = null, stop = () => fals
         if (stop()) { fr.bmp.close(); reason = 'stopped'; break; }
         if ((fr.i - f0) % step && !force?.has(fr.i)) { fr.bmp.close(); continue; }
         if (n === 0) last = fr.i;
-        tracker ||= trackerClient({ ...(rf ? { focal: rf * fr.scale } : {}), ...(n === 1 && plateFrom.samples.length ? { plateFrom } : {}) });
+        tracker ||= trackerClient({ ...(rf ? { focal: rf * fr.scale } : {}), ...(trackRefs(a) ? { refs: trackRefs(a) } : {}), ...(n === 1 && plateFrom.samples.length ? { plateFrom } : {}) });
         const keep = n === 0 && COLOR_BOTH && fr.i % every === 0 ? fr.rgba.slice() : null; // (the step hands the frame to the worker)
         const { r, pose: p } = await tracker.step(fr.rgba, fr.w, fr.h, { state: stateAt(fr.i, a), moving: !!a.labels.moves.find(m => m.f0 <= fr.i && fr.i < m.f1) });
         let pose = null;

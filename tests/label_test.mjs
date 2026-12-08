@@ -82,7 +82,11 @@ function drawFrame(rgba, f, r) {
   execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-i', '-', DRAWOUT], { input: img });
   console.log(`drew frame ${f} (${r.status}, match ${r.match?.toFixed?.(2)}, faces ${(r.faces || []).map(q => q.face).join('')}) to ${DRAWOUT}`);
 }
-const t0 = performance.now(), tracker = cubeTracker(focal ? { focal } : {}), tpath = [], status = {}, raw = new Map(), line = [];
+// env CM=1: the tracker starts from the recording's calibrated colors (labels color_model), as the app can
+const CMREFS = process.env.CM && L.color_model?.colors ? Object.fromEntries(Object.entries(L.color_model.colors).map(([k, v]) => [k, v.mean])) : null;
+if (CMREFS) console.log('refs from color_model', JSON.stringify(CMREFS));
+const TOPT = { ...(focal ? { focal } : {}), ...(CMREFS ? { refs: CMREFS } : {}) };
+const t0 = performance.now(), tracker = cubeTracker(TOPT), tpath = [], status = {}, raw = new Map(), line = [];
 let processed = 0;
 const PATHF = opt('--path', null); // cache of the tracked path (--path file: reused if it exists, else written)
 if (PATHF && fs.existsSync(PATHF)) { const c = JSON.parse(fs.readFileSync(PATHF, 'utf8')); tpath.push(...c.tpath); for (const x of c.tpath) raw.set(x.f, x); Object.assign(status, c.status); processed = c.processed; }
@@ -108,7 +112,7 @@ if (PLM && !(PATHF && fs.existsSync(PATHF))) {
   for await (const { i, rgba } of frames()) if (i % EV === 0 && byF.has(i)) samples.push({ rgba, pose: byF.get(i).pose });
   const tp = performance.now(); plate = buildPlate(samples, W, H); console.log(`plate: ${plate.frames} frames, ${Math.round(plate.covered * 100)}% of the picture, ${Math.round(performance.now() - tp)} ms`);
   if (+PLM >= 2) {
-    const fw = cubeTracker({ ...(focal ? { focal } : {}), plate }), cur = new Map(tpath.map(p => [p.f, p])); let took = 0;
+    const fw = cubeTracker({ ...TOPT, plate }), cur = new Map(tpath.map(p => [p.f, p])); let took = 0;
     for await (const { i: f, rgba } of frames()) {
       if (f < FA || f > FB || ((f - FA) % STEP && !truthFrames.has(f))) continue;
       const r = fw.step(rgba, W, H, { state: stateAt(f), moving: moving(f) });
@@ -122,7 +126,7 @@ if (PLM && !(PATHF && fs.existsSync(PATHF))) {
   }
 }
 if (!process.argv.includes('--one-way') && !(PATHF && fs.existsSync(PATHF))) {
-  const back = cubeTracker({ ...(focal ? { focal } : {}), plate }), fwd = new Map(tpath.map(p => [p.f, p])), CH = 120;
+  const back = cubeTracker({ ...TOPT, plate }), fwd = new Map(tpath.map(p => [p.f, p])), CH = 120;
   let nb = 0, took = 0;
   for (let b = FB; b >= FA; b -= CH) {
     const a = Math.max(FA, b - CH + 1), chunk = [];

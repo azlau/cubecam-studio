@@ -3,6 +3,9 @@
 import { $, esc, prefs } from './util.js';
 
 export const CHANGES = [
+  { id: 71, date: '2026-12-08', title: 'Preview tracking uses your recording\'s colors', items: [
+    'Once a recording\'s colors are calibrated (Faces tab → Calibrate colors), Preview tracking (W) starts from those colors instead of typical ones (tracker version 7). On your labelled videos: in odd light (20261207_173024, first half) faces within half a sticker 39% → 47%, and the cube drawn spilling past your faces on 38% → 11% of frames; on 20261206_222212, 95% → 97%. Run the preview again to see it.',
+  ] },
   { id: 70, date: '2026-12-08', title: 'Corners line up by themselves as you label', items: [
     'After you add or change a face on a frame where another face is labeled, the app checks the cube\'s shape and, when the corners clearly fit only if listed from another corner, re-lists them at once (no corner moves; a message says so). Ctrl+Z takes it back for good. So you no longer need to mind which corner you click first.',
     'Library → <b>Bring labels up to date</b> does the same to every recording in the folder: each labels.json that changes is first copied to labels.backup-&lt;date&gt;.json, and a table lists what changed and the frames that still fit no cube (a face with the wrong name, or loose corners).',
